@@ -1,6 +1,7 @@
 #include "process.h"
 
 #include "kernel/arch/cpu_features.h"
+#include "kernel/perf.h"
 #include "kernel/arch/power.h"
 #include "kernel/arch/thread_pointer.h"
 #include "kernel/config.h"
@@ -223,8 +224,20 @@ bool AllocateLoaderPage(UserProgram* program, uint64_t* physical_address)
     return AllocateProgramPage(program, physical_address);
 }
 
+bool MapUserSegmentPages(void* context, uint64_t virtual_address, uint64_t memory_size,
+                         uint32_t segment_flags);
+
 bool MapUserSegment(void* context, uint64_t virtual_address, uint64_t memory_size,
                     uint32_t segment_flags)
+{
+    const uint64_t start = Perf::Now();
+    const bool mapped = MapUserSegmentPages(context, virtual_address, memory_size, segment_flags);
+    Perf::Add(Perf::Event::ProgramMap, start, memory_size / Memory::PageSize);
+    return mapped;
+}
+
+bool MapUserSegmentPages(void* context, uint64_t virtual_address, uint64_t memory_size,
+                         uint32_t segment_flags)
 {
     auto* program = static_cast<UserProgram*>(context);
     if (memory_size == 0)
@@ -323,8 +336,11 @@ bool WriteProgramBytes(UserProgram* program, uint64_t virtual_address, const uin
 
 bool CopyUserSegment(void* context, uint64_t virtual_address, const uint8_t* source, uint64_t size)
 {
-    return source != nullptr &&
-           WriteProgramBytes(static_cast<UserProgram*>(context), virtual_address, source, size);
+    const uint64_t start = Perf::Now();
+    const bool copied = source != nullptr && WriteProgramBytes(static_cast<UserProgram*>(context),
+                                                               virtual_address, source, size);
+    Perf::Add(Perf::Event::ProgramCopy, start, size);
+    return copied;
 }
 
 bool ZeroUserSegment(void* context, uint64_t virtual_address, uint64_t size)
@@ -488,7 +504,10 @@ bool ImageOverlapsReserved(const ELF::Image& image, const UserLayout& layout)
 
 bool ReadProgramFile(void* context, uint64_t offset, void* buffer, uint64_t size)
 {
-    return static_cast<Files::ProgramFile*>(context)->ReadAt(offset, buffer, size);
+    const uint64_t start = Perf::Now();
+    const bool read = static_cast<Files::ProgramFile*>(context)->ReadAt(offset, buffer, size);
+    Perf::Add(Perf::Event::ProgramFileRead, start, size);
+    return read;
 }
 
 bool MapProgramPages(const ELF::Image& image, const ELF::Source& source,
@@ -506,8 +525,10 @@ bool MapProgramPages(const ELF::Image& image, const ELF::Source& source,
     };
     const uint64_t load_bias = image.position_independent ? program->layout.image_base : 0;
     auto* buffer = static_cast<uint8_t*>(Memory::Allocate(ProgramLoadBufferSize));
+    const uint64_t load_start = Perf::Now();
     const bool loaded = buffer != nullptr && ELF::LoadSegments(image, source, load_bias, operations,
                                                                buffer, ProgramLoadBufferSize);
+    Perf::Add(Perf::Event::ProgramLoad, load_start);
     if (buffer != nullptr)
     {
         Memory::Deallocate(buffer);
@@ -1747,6 +1768,7 @@ uint64_t ExtendHeapSyscall(void* context, uint64_t increment)
     {
         return ShrinkHeap(program, 0 - increment);
     }
+    const uint64_t start = Perf::Now();
     Sync::SpinLockGuard guard(program.memory_lock);
     const uint64_t previous_break = program.heap_break;
     // The heap may grow up to, but never into, the lowest thread stack slot's guard page or the
@@ -1767,6 +1789,7 @@ uint64_t ExtendHeapSyscall(void* context, uint64_t increment)
     {
         return User::SyscallErrorNoMemory;
     }
+    const uint64_t grown_pages = (page_end - page_address) / page_size;
     for (; page_address < page_end; page_address += page_size)
     {
         // A call that ran out of physical memory part-way leaves its pages mapped above the
@@ -1793,6 +1816,7 @@ uint64_t ExtendHeapSyscall(void* context, uint64_t increment)
         }
     }
     program.heap_break = new_break;
+    Perf::Add(Perf::Event::HeapGrow, start, grown_pages);
     return previous_break;
 }
 
@@ -5078,7 +5102,7 @@ void Initialize(uint64_t offset)
                        Storage::FormatPartitions, DescribeMaps, ProcessFrom, VFS::DescribeVolume,
                        Storage::FormatDiskStats, Network::FormatInterfaceStats, DescribeView,
                        Accounts::Format, Power::FormatEvents, Arch::Power::FirmwareTables,
-                       Arch::Power::FormatBattery});
+                       Arch::Power::FormatBattery, Perf::Format});
 #ifdef FEATHEROS_PROBE
     Procfs::SetRequestHandler(Network::Device::Debug);
 #endif
@@ -5157,9 +5181,28 @@ bool HandleUserPageFault(UserExecutionContext* context, uint64_t fault_address)
     {
         return false;
     }
+    const uint64_t start = Perf::Now();
     auto* program = static_cast<UserProgram*>(context->program);
     Sync::SpinLockGuard guard(program->memory_lock);
-    return GrowStackLocked(program, fault_address);
+    const bool grown = GrowStackLocked(program, fault_address);
+    Perf::Add(Perf::Event::PageFault, start);
+    return grown;
+}
+
+void SampleUser(UserExecutionContext* context, uint64_t pc)
+{
+    Perf::user_samples.fetch_add(1, std::memory_order_relaxed);
+    if (context == nullptr || context->program == nullptr)
+    {
+        return;
+    }
+    const auto* program = static_cast<const UserProgram*>(context->program);
+    const uint64_t pages = (program->image_end - program->image_start) / Memory::PageSize;
+    const uint64_t bias = program->layout.image_base;
+    if (pc >= bias && pc < program->image_end)
+    {
+        Perf::Sample(pages != 0 ? pages : 1, pc - bias);
+    }
 }
 
 bool CopyToCurrentUser(UserExecutionContext* context, uint64_t address, const void* source,

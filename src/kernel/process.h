@@ -171,6 +171,8 @@ bool LoadUserProgram(const ELF::Image& image, const ELF::Source& source,
                      const User::ProgramArguments& arguments, UserProgram* program);
 // Maps a stack page for a not-present user fault in the growable stack region.
 bool HandleUserPageFault(UserExecutionContext* context, uint64_t fault_address);
+// Records the user program counter an interrupt found in /proc/perf's profile.
+void SampleUser(UserExecutionContext* context, uint64_t pc);
 // For signal frames: copy between kernel memory and the current program's memory, mapping
 // stack pages on demand. False for memory the program cannot write or read.
 bool CopyToCurrentUser(UserExecutionContext* context, uint64_t address, const void* source,

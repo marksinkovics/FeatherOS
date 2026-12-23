@@ -46,6 +46,7 @@ from smoke.cases.ondevice_real import OndeviceReal
 from smoke.cases.ondevice_toolkit import OndeviceToolkit
 from smoke.cases.panic import Panic
 from smoke.cases.pci import Pci
+from smoke.cases.perf import Perf
 from smoke.cases.pixels import Pixels
 from smoke.cases.polish import PolishCase
 from smoke.cases.power import Power
@@ -187,6 +188,11 @@ SWITCHES = {
         "Compile calc (calculator.cpp, calc.cpp, command_line.cpp of "
         "src/user) with clang++ -O2 on the FEATHERTOOLS disk, link it and "
         "run it",
+    ),
+    "perf": (
+        Perf,
+        "Profile clang++ starting and compiling a C++ file on the "
+        "FEATHERTOOLS disk from /proc/perf, inside page bounds",
     ),
     "llvm-ar-mc": (
         LlvmArMc,

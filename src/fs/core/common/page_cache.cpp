@@ -14,6 +14,8 @@ namespace
 // Pages freed or scanned per hold of the lock, which bounds how long a reader can be kept waiting.
 constexpr std::size_t FreeBatch = 32;
 constexpr std::size_t ScanSpan = 512;
+// Most pages one device read can fetch for a read that covers several uncached pages.
+constexpr std::size_t RunPages = 16;
 
 constexpr std::uint64_t Smaller(std::uint64_t left, std::uint64_t right)
 {
@@ -318,6 +320,70 @@ Status PageCache::ReadPage(CachedDevice& device, const Geometry& geometry, std::
     return {};
 }
 
+std::size_t PageCache::ReadRun(CachedDevice& device, const Geometry& geometry, std::uint64_t page,
+                               std::size_t most, std::span<std::uint8_t> out)
+{
+    std::size_t run = 0;
+    Host::Acquire(*lock);
+    while (run < most && run < RunPages && Find(device.id, page + run) == None)
+    {
+        ++run;
+    }
+    const std::uint64_t epoch = device.epoch;
+    const std::uint64_t era = generation;
+    if (run >= 2)
+    {
+        counters.misses += run;
+    }
+    Host::Release(*lock);
+    if (run < 2)
+    {
+        return 0;
+    }
+    const std::size_t page_bytes = CachePageSize;
+    const std::uint64_t first = page * geometry.sectors_per_page;
+    if (!device.lower->Read(first, out.first(run * page_bytes)))
+    {
+        return 0;
+    }
+    for (std::size_t index = 0; index < run; ++index)
+    {
+        std::uint8_t* frame = nullptr;
+        if (pages < limit && source->Headroom() > 0)
+        {
+            frame = source->AllocatePage();
+        }
+        if (frame == nullptr)
+        {
+            frame = TakeVictimFrame();
+        }
+        if (frame == nullptr)
+        {
+            CountBypass();
+            continue;
+        }
+        CopyBytes(frame, out.data() + index * page_bytes, page_bytes);
+        std::uint8_t* spare = frame;
+        std::uint8_t* evicted = nullptr;
+        Host::Acquire(*lock);
+        if (device.epoch == epoch && generation == era && Find(device.id, page + index) == None)
+        {
+            evicted = Insert(device.id, page + index, frame);
+            spare = nullptr;
+        }
+        Host::Release(*lock);
+        if (spare != nullptr)
+        {
+            source->FreePage(spare);
+        }
+        if (evicted != nullptr)
+        {
+            source->FreePage(evicted);
+        }
+    }
+    return run;
+}
+
 Status PageCache::Read(CachedDevice& device, std::uint64_t first_sector,
                        std::span<std::uint8_t> buffer)
 {
@@ -335,6 +401,21 @@ Status PageCache::Read(CachedDevice& device, std::uint64_t first_sector,
     for (std::uint64_t page = first_sector / geometry.sectors_per_page;
          page * geometry.sectors_per_page < end; ++page)
     {
+        if (first_sector <= page * geometry.sectors_per_page &&
+            (page + 1) * geometry.sectors_per_page < end)
+        {
+            const std::uint64_t whole =
+                (end - page * geometry.sectors_per_page) / geometry.sectors_per_page;
+            if (const std::size_t run =
+                    ReadRun(device, geometry, page, static_cast<std::size_t>(whole),
+                            buffer.subspan((page * geometry.sectors_per_page - first_sector) *
+                                           sector_size));
+                run != 0)
+            {
+                page += run - 1;
+                continue;
+            }
+        }
         const std::uint64_t low = Larger(first_sector, page * geometry.sectors_per_page);
         const std::uint64_t high = Smaller(end, (page + 1) * geometry.sectors_per_page);
         const Status read = ReadPage(

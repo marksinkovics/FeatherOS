@@ -43,12 +43,12 @@ void* memmove(void* destination, const void* source, size_t count)
     auto* to = static_cast<unsigned char*>(destination);
     const auto* from = static_cast<const unsigned char*>(source);
     // Copying backwards is safe when the destination overlaps the end of the source.
-    if (reinterpret_cast<uintptr_t>(to) <= reinterpret_cast<uintptr_t>(from))
+    if (reinterpret_cast<uintptr_t>(to) <= reinterpret_cast<uintptr_t>(from) ||
+        reinterpret_cast<uintptr_t>(to) - reinterpret_cast<uintptr_t>(from) >= count)
     {
-        for (size_t index = 0; index < count; ++index)
-        {
-            to[index] = from[index];
-        }
+        // Word copies read each word before writing the bytes behind it, so a forward overlap
+        // (destination below source) is safe; a destination at or past the end cannot overlap.
+        FeatherOS::LibC::CopyBytes(to, from, count);
     }
     else
     {
@@ -63,9 +63,21 @@ void* memmove(void* destination, const void* source, size_t count)
 void* memset(void* destination, int value, size_t count)
 {
     auto* to = static_cast<unsigned char*>(destination);
-    for (size_t index = 0; index < count; ++index)
+    const auto byte = static_cast<unsigned char>(value);
+    size_t index = 0;
+    while (index < count && (reinterpret_cast<uintptr_t>(to + index) & 7) != 0)
     {
-        to[index] = static_cast<unsigned char>(value);
+        to[index++] = byte;
+    }
+    typedef uint64_t Aliased __attribute__((may_alias));
+    const uint64_t pattern = byte * 0x0101010101010101ULL;
+    for (; index + 8 <= count; index += 8)
+    {
+        *reinterpret_cast<Aliased*>(to + index) = pattern;
+    }
+    for (; index < count; ++index)
+    {
+        to[index] = byte;
     }
     return destination;
 }
@@ -74,7 +86,17 @@ int memcmp(const void* left, const void* right, size_t count)
 {
     const auto* first = static_cast<const unsigned char*>(left);
     const auto* second = static_cast<const unsigned char*>(right);
-    for (size_t index = 0; index < count; ++index)
+    typedef uint64_t Aliased __attribute__((may_alias));
+    size_t index = 0;
+    if (((reinterpret_cast<uintptr_t>(first) | reinterpret_cast<uintptr_t>(second)) & 7) == 0)
+    {
+        while (index + 8 <= count && *reinterpret_cast<const Aliased*>(first + index) ==
+                                         *reinterpret_cast<const Aliased*>(second + index))
+        {
+            index += 8;
+        }
+    }
+    for (; index < count; ++index)
     {
         if (first[index] != second[index])
         {

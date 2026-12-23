@@ -89,6 +89,8 @@ private:
 
     Status ReadPage(CachedDevice& device, const Geometry& geometry, std::uint64_t page,
                     std::uint32_t first_sector, std::span<std::uint8_t> out);
+    std::size_t ReadRun(CachedDevice& device, const Geometry& geometry, std::uint64_t page,
+                        std::size_t most, std::span<std::uint8_t> out);
     void UpdatePage(const CachedDevice& device, const Geometry& geometry, std::uint64_t page,
                     std::uint32_t first_sector, std::span<const std::uint8_t> bytes, bool written);
     std::uint8_t* TakeVictimFrame();

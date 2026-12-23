@@ -1046,7 +1046,7 @@ TEST_CASE("/proc lists processes and generates their status and meminfo")
     REQUIRE(List("/proc") ==
             std::vector<std::string>{"meminfo", "stat", "mounts", "usb", "kmsg", "partitions",
                                                      "fsstat", "diskstats", "netstat", "accounts",
-                                                     "power", "acpi", "battery", "1/", "4/", "12/"});
+                                                     "power", "acpi", "battery", "perf", "1/", "4/", "12/"});
     REQUIRE(List("/proc/4") == std::vector<std::string>{"status", "maps", "view"});
     REQUIRE(ReadAll("/proc/12/status") ==
             "Name:\tshell\nState:\tR (running)\nPid:\t12\nPPid:\t1\nPgid:\t4\nPages:\t37\n"
@@ -2634,7 +2634,7 @@ TEST_CASE("a process that exits during a walk of /proc makes it skip no other",
         }
     }
     REQUIRE(seen == std::vector<std::string>{"meminfo", "stat", "mounts", "usb", "kmsg",
-                                             "partitions", "fsstat", "diskstats", "netstat", "accounts", "power", "acpi", "battery", "1",
+                                             "partitions", "fsstat", "diskstats", "netstat", "accounts", "power", "acpi", "battery", "perf", "1",
                                              "4", "12", "20"});
     UseFakeProcesses();
 }

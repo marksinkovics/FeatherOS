@@ -4,6 +4,7 @@
 #include "kernel/arch/serial.h"
 #include "kernel/backtrace.h"
 #include "kernel/exception.h"
+#include "kernel/perf.h"
 #include "kernel/process.h"
 #include "kernel/panic.h"
 #include "kernel/scheduler.h"
@@ -300,6 +301,16 @@ bool ReturnFromSignal(FeatherOS::UserExecutionContext* user_context, uint64_t* r
 
 extern "C" void FeatherOS_AArch64_InterruptReturn(InterruptContext* context)
 {
+    if ((context->spsr & 0xF) == 0)
+    {
+        FeatherOS::Process::SampleUser(static_cast<FeatherOS::UserExecutionContext*>(
+                                           FeatherOS::Scheduler::CurrentUserContext()),
+                                       context->elr);
+    }
+    else
+    {
+        FeatherOS::Perf::SampleKernel(context->elr);
+    }
     DeliverSignals(
         static_cast<FeatherOS::UserExecutionContext*>(FeatherOS::Scheduler::CurrentUserContext()),
         context->registers, &context->elr, &context->spsr);

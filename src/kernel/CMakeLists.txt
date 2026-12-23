@@ -137,6 +137,7 @@ set(SRC
     ${SRCROOT}/poll.cpp
     ${SRCROOT}/signals.cpp
     ${SRCROOT}/power.cpp
+    ${SRCROOT}/perf.cpp
     ${SRCROOT}/process.cpp
     ${SRCROOT}/process_arguments.cpp
     ${SRCROOT}/scheduler.cpp

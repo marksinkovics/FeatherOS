@@ -9,9 +9,9 @@
 #include <stdint.h>
 
 // The generated files mounted at /proc: "meminfo", "stat", "mounts", "usb", "kmsg", "partitions",
-// "fsstat", "diskstats", "netstat", "accounts", "power", "acpi", "battery", and a directory per
-// process holding "status", "maps" and "view". Paths are relative to the mount ("" is the root). A
-// file's text is made when it is opened, so a reader sees one consistent snapshot.
+// "fsstat", "diskstats", "netstat", "accounts", "power", "acpi", "battery", "perf", and a directory
+// per process holding "status", "maps" and "view". Paths are relative to the mount ("" is the
+// root). A file's text is made when it is opened, so a reader sees one consistent snapshot.
 namespace FeatherOS::Procfs
 {
 
@@ -28,6 +28,7 @@ constexpr size_t MaximumMountsFileSize = 20 * 1024;
 constexpr size_t MaximumFsstatFileSize = 20 * 1024;
 // "diskstats" holds a line per disk, at most 16, of a name, a sector size and two counters.
 constexpr size_t MaximumDiskstatsFileSize = 2048;
+constexpr size_t MaximumPerfFileSize = 24576;
 // "accounts" holds one line for uid 0 and one for each of 32 accounts, of at most 84 bytes; its
 // size is reported as 0 like Linux's.
 constexpr size_t MaximumAccountsFileSize = 33 * 84 + 1;
@@ -206,6 +207,8 @@ struct Source
     uint64_t (*firmware_tables)(uint8_t* buffer, uint64_t capacity) = nullptr;
     // Writes /proc/battery's text; returns its length.
     size_t (*battery)(char* buffer, size_t capacity) = nullptr;
+    // Writes /proc/perf's lines (src/kernel/perf.h); returns the length.
+    size_t (*perf)(char* buffer, size_t capacity) = nullptr;
 };
 
 // Runs a request written to /proc/nicdbg and writes the NUL-terminated reply; returns its length.

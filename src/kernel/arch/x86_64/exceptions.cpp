@@ -10,6 +10,7 @@
 #if defined(FEATHEROS_KERNEL_TESTS)
 #include "kernel/kernel_test_mode.h"
 #endif
+#include "kernel/perf.h"
 #include "kernel/process.h"
 #include "kernel/scheduler.h"
 #include "kernel/cpu.h"
@@ -504,8 +505,26 @@ bool ReturnFromSignal(ExceptionContext* context, FeatherOS::UserExecutionContext
 
 } // namespace
 
+static void SampleInterrupted(const ExceptionContext* context)
+{
+    if ((context->code_segment & 3) == 3)
+    {
+        FeatherOS::Process::SampleUser(static_cast<FeatherOS::UserExecutionContext*>(
+                                           FeatherOS::Scheduler::CurrentUserContext()),
+                                       context->instruction_pointer);
+    }
+    else
+    {
+        FeatherOS::Perf::SampleKernel(context->instruction_pointer);
+    }
+}
+
 extern "C" void FeatherOS_x86_64_ExceptionDispatch(ExceptionContext* context)
 {
+    if (context->vector >= 32)
+    {
+        SampleInterrupted(context);
+    }
     if (context->vector >= 32 && context->vector < 48)
     {
         FeatherOS_x86_64_HandleHardwareInterrupt(context->vector);

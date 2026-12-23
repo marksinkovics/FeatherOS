@@ -84,6 +84,7 @@ public:
 
     FeatherDisk::Status Read(std::uint64_t first_sector, std::span<std::uint8_t> buffer) override
     {
+        ++reads;
         std::memcpy(buffer.data(), bytes.data() + first_sector * 512, buffer.size());
         return {};
     }
@@ -99,6 +100,7 @@ public:
     }
 
     std::vector<std::uint8_t> bytes;
+    std::size_t reads = 0;
 };
 
 bool ReadPage(FeatherDisk::CachedDevice& device, const RamDevice& ram, std::size_t page)
@@ -417,4 +419,40 @@ TEST_CASE("T17 the kernel's cache gives its frames back to a failing allocation"
     device.Detach();
     cache.InvalidateAll();
     CHECK(Memory::FreeFrameCount() == free_before);
+}
+
+TEST_CASE("a read over several uncached pages is one device read, and fills the cache",
+          "[page-cache][readahead]")
+{
+    FakeSource source(200, 0);
+    FeatherDisk::PageCache cache;
+    REQUIRE(cache.Initialize(source, 64));
+    RamDevice ram(64);
+    FeatherDisk::CachedDevice device;
+    device.Attach(&cache, ram);
+
+    std::vector<std::uint8_t> buffer(16 * CachePageSize);
+    REQUIRE(device.Read(8, buffer));
+    CHECK(ram.reads == 1);
+    CHECK(std::memcmp(buffer.data(), ram.bytes.data() + CachePageSize, buffer.size()) == 0);
+    CHECK(cache.Statistics().pages == 16);
+
+    ram.reads = 0;
+    REQUIRE(device.Read(8, buffer));
+    CHECK(ram.reads == 0);
+
+    SECTION("a cached page ends the run")
+    {
+        std::vector<std::uint8_t> wide(24 * CachePageSize);
+        REQUIRE(device.Read(8, wide));
+        CHECK(std::memcmp(wide.data(), ram.bytes.data() + CachePageSize, wide.size()) == 0);
+        CHECK(ram.reads == 1);
+    }
+    SECTION("an unaligned read still returns the right bytes")
+    {
+        std::vector<std::uint8_t> odd(5 * CachePageSize + 1024);
+        REQUIRE(device.Read(8 * 30 + 4, odd));
+        CHECK(std::memcmp(odd.data(), ram.bytes.data() + 30 * CachePageSize + 2048,
+                          odd.size()) == 0);
+    }
 }

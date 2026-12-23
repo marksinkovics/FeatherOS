@@ -1,6 +1,7 @@
 #include "disk.h"
 
 #include "kernel/klogger.h"
+#include "kernel/perf.h"
 #include "kernel/storage/worker.h"
 #include "kernel/string/format.h"
 
@@ -159,8 +160,10 @@ FeatherDisk::Status Disk::Transfer(uint64_t first_sector, uint8_t* in, const uin
     while (remaining != 0)
     {
         const uint32_t count = static_cast<uint32_t>(std::min<uint64_t>(remaining, per_chunk));
+        const uint64_t start = Perf::Now();
         const FeatherDisk::Status status =
             out != nullptr ? driver_.Write(sector, count, out) : driver_.Read(sector, count, in);
+        Perf::Add(out != nullptr ? Perf::Event::DiskWrite : Perf::Event::DiskRead, start, count);
         if (!status)
         {
             if (status.error() == FeatherDisk::Error::ReadOnly)

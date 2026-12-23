@@ -94,3 +94,7 @@ Reading a trace:
 - A function that faults before its prologue has no frame on the chain, so its caller would be missing; the kernel is built with `-fno-shrink-wrap` to keep the frame on every path (found in Release, where the `exception` case lost `BacktraceTestOuter` on x86-64).
 - Optimised builds (`BUILD_TYPE=Release`) keep frame pointers, but inlining and tail calls remove frames: an inlined callee has no line of its own (its code is attributed to the caller), and a function that ends in a tail call is replaced by its callee, so the caller of the caller can appear in its place. Read a Release trace as "the functions on the way", not as the exact call chain.
 - The table slot is 768 KiB (`SymbolTableCapacity`); `embed_symbols.py` fails the build when the table does not fit.
+
+### /proc/perf (PERF_TEST)
+
+`/proc/perf` (`src/kernel/perf.h`) lists `freq` and `now` (fine-counter ticks), `syscall <n> <calls> <ticks>`, `event <name> <calls> <ticks> <units>` (`page_fault`, `program_read`, `program_copy`, `program_map`, `program_load`, `heap_grow`, `disk_read`, `disk_write`; units are bytes, pages or sectors) and `samples user <n> kernel <n>` with `sample <tag> <offset> <count>` bins (tag: the image's page count, or 65535 for kernel code) taken at every timer tick. The counters are atomics bumped on each syscall, event or tick; nothing allocates. `tools/smoke/cases/perf.py` reads them.

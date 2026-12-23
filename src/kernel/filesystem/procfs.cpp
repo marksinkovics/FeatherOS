@@ -25,6 +25,7 @@ enum class Kind : uint8_t
     PowerEvents,
     FirmwareTables,
     Battery,
+    Perf,
     NicDebug,
     ProcessDirectory,
     ProcessStatusFile,
@@ -45,14 +46,15 @@ constexpr char AccountsName[] = "accounts";
 constexpr char PowerName[] = "power";
 constexpr char FirmwareTablesName[] = "acpi";
 constexpr char BatteryName[] = "battery";
+constexpr char PerfName[] = "perf";
 constexpr const char* FixedNames[] = {
     MemoryInfoName, SystemStatName,     MountsName,    UsbName,     KernelLogName,
     PartitionsName, FsstatName,         DiskStatsName, NetStatName, AccountsName,
-    PowerName,      FirmwareTablesName, BatteryName};
+    PowerName,      FirmwareTablesName, BatteryName,   PerfName};
 constexpr Kind FixedKinds[] = {
     Kind::MemoryInfo,  Kind::SystemStat,     Kind::Mounts,    Kind::UsbDevices, Kind::KernelLog,
     Kind::Partitions,  Kind::Fsstat,         Kind::DiskStats, Kind::NetStat,    Kind::Accounts,
-    Kind::PowerEvents, Kind::FirmwareTables, Kind::Battery};
+    Kind::PowerEvents, Kind::FirmwareTables, Kind::Battery,   Kind::Perf};
 #ifdef FEATHEROS_PROBE
 constexpr char NicDebugName[] = "nicdbg";
 #endif
@@ -163,6 +165,10 @@ Kind Classify(const char* path, uint64_t* process_id)
     {
         return Kind::Battery;
     }
+    if (Equals(path, PerfName))
+    {
+        return Kind::Perf;
+    }
 #ifdef FEATHEROS_PROBE
     if (Equals(path, NicDebugName))
     {
@@ -254,6 +260,8 @@ uint64_t SerialNumber(Kind kind, uint64_t process_id)
         return RootSerialNumber + 13;
     case Kind::Battery:
         return RootSerialNumber + 14;
+    case Kind::Perf:
+        return RootSerialNumber + 15;
     case Kind::NicDebug:
         return RootSerialNumber + 11;
     case Kind::ProcessDirectory:
@@ -697,6 +705,14 @@ bool Generate(const char* path, char* buffer, size_t* length)
         }
         formatted = true;
         break;
+    case Kind::Perf:
+        buffer[0] = '\0';
+        if (source.perf != nullptr)
+        {
+            source.perf(buffer, MaximumPerfFileSize);
+        }
+        formatted = true;
+        break;
     case Kind::FirmwareTables:
         // Binary: the length is the copy's, not up to a NUL.
         *length =
@@ -767,6 +783,8 @@ size_t FileCapacity(const char* path)
         return MaximumFsstatFileSize;
     case Kind::DiskStats:
         return MaximumDiskstatsFileSize;
+    case Kind::Perf:
+        return MaximumPerfFileSize;
     case Kind::Accounts:
         return MaximumAccountsFileSize;
     case Kind::FirmwareTables:

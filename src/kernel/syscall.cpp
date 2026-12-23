@@ -1,5 +1,6 @@
 #include "syscall.h"
 
+#include "kernel/perf.h"
 #include "kernel/security/rights.h"
 
 namespace FeatherOS::Syscall
@@ -513,7 +514,13 @@ Result Dispatch(const Request& request, const Handlers& handlers, void* context)
             return {Action::Return, User::SyscallErrorNotPermitted};
         }
     }
-    return Route(request, handlers, context);
+    const uint64_t start = Perf::Now();
+    const Result result = Route(request, handlers, context);
+    if (request.number < Perf::SyscallSlots)
+    {
+        Perf::Add(Perf::syscall_slots[request.number], start);
+    }
+    return result;
 }
 
 } // namespace FeatherOS::Syscall
