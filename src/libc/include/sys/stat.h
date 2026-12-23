@@ -75,11 +75,22 @@ int mkdir(const char* path, mode_t mode);
 // the caller is not in; EBUSY for a set-ID bit added to a file open for writing; EPERM on FAT16 and
 // the virtual filesystems, EROFS on a read-only one.
 int chmod(const char* path, mode_t mode);
-// Not supported: the kernel changes a mode by path only. EBADF for a bad descriptor, else ENOSYS.
+// chmod on the open file's node; EBADF for a bad descriptor.
 int fchmod(int descriptor, mode_t mode);
 // chmod from the working directory (AT_FDCWD) or by an absolute path; AT_SYMLINK_NOFOLLOW gives
 // ENOTSUP.
 int fchmodat(int directory, const char* path, mode_t mode, int flags);
+// For utimensat and futimens' times: the current time, or leave the time as it is.
+#define UTIME_NOW 0x3fffffff
+#define UTIME_OMIT 0x3ffffffe
+// times is two timespecs (access, modification) or null for both UTIME_NOW. The owner and uid 0 set
+// any time; anyone else with write access only UTIME_NOW or UTIME_OMIT (EACCES without write
+// access, EPERM for another value). EINVAL for tv_nsec past 999999999 that is not UTIME_*, EROFS on
+// a read-only mount, EPERM on FAT16 and the virtual filesystems, which store no times; the
+// status-change time becomes the present time. Relative paths only from AT_FDCWD or as absolute
+// ones; flags may hold AT_SYMLINK_NOFOLLOW.
+int utimensat(int directory, const char* path, const struct timespec times[2], int flags);
+int futimens(int descriptor, const struct timespec times[2]);
 // Sets the file mask (mask & 0777) that open, creat and mkdir clear from the modes they are given,
 // and returns the previous one. It starts at 022 and a spawned program inherits it.
 mode_t umask(mode_t mask);

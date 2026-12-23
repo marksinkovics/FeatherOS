@@ -9,8 +9,10 @@
 #include "kernel/sync/mutex.h"
 #include "kernel/terminal/pseudo_terminal.h"
 #include "kernel/terminal/terminal.h"
+#include "kernel/time/wall_clock.h"
 
 #include <atomic>
+#include <type_traits>
 
 namespace FeatherOS::Files
 {
@@ -4052,7 +4054,14 @@ template <typename Change> uint64_t WithOpenFile(Table* table, uint64_t descript
     uint64_t result;
     {
         const VolumeHold hold(DriverOf(file));
-        result = change(file->handle);
+        if constexpr (std::is_invocable_v<Change, VFS::FileHandle&, bool>)
+        {
+            result = change(file->handle, file->writable);
+        }
+        else
+        {
+            result = change(file->handle);
+        }
     }
     DropHold(file);
     return result;
@@ -4120,6 +4129,175 @@ uint64_t FileChangeOwner(Table* table, uint64_t descriptor, uint64_t ids, const 
             if (!change.owner && !change.group)
             {
                 return 0;
+            }
+            return VFS::SetAttributes(&handle, change) ? 0 : VFS::LastError();
+        });
+}
+
+namespace
+{
+
+bool IsSpecialTime(uint32_t nanoseconds)
+{
+    return nanoseconds == User::TimeNow || nanoseconds == User::TimeOmit;
+}
+
+std::optional<Filesystem::Timestamp> WallClockNow()
+{
+    uint64_t nanoseconds = 0;
+    if (!Time::ReadWallClock(&nanoseconds))
+    {
+        return std::nullopt;
+    }
+    constexpr uint64_t PerSecond = 1000000000;
+    return Filesystem::Timestamp{static_cast<int64_t>(nanoseconds / PerSecond),
+                                 static_cast<uint32_t>(nanoseconds % PerSecond)};
+}
+
+} // namespace
+
+uint64_t ResolveFileTimes(const User::FileTimeChange* request,
+                          const std::optional<Filesystem::Timestamp>& now, bool owner,
+                          Filesystem::AttributeChange* change)
+{
+    const User::FileTimeChange both_now = {{0, User::TimeNow, 0}, {0, User::TimeNow, 0}};
+    const User::FileTime parts[2] = {(request != nullptr ? *request : both_now).access_time,
+                                     (request != nullptr ? *request : both_now).modify_time};
+    bool explicit_time = false;
+    for (const User::FileTime& part : parts)
+    {
+        if (!IsSpecialTime(part.nanoseconds))
+        {
+            if (part.nanoseconds >= 1000000000 || part.reserved != 0)
+            {
+                return User::SyscallErrorInvalidArgument;
+            }
+            explicit_time = true;
+        }
+    }
+    if (explicit_time && !owner)
+    {
+        return User::SyscallErrorNotPermitted;
+    }
+    std::optional<Filesystem::Timestamp>* targets[2] = {&change->access_time, &change->modify_time};
+    bool any = false;
+    for (int index = 0; index < 2; ++index)
+    {
+        const User::FileTime& part = parts[index];
+        if (part.nanoseconds == User::TimeOmit)
+        {
+            continue;
+        }
+        if (part.nanoseconds == User::TimeNow)
+        {
+            if (!now)
+            {
+                return User::SyscallErrorFailed;
+            }
+            *targets[index] = *now;
+        }
+        else
+        {
+            *targets[index] = Filesystem::Timestamp{part.seconds, part.nanoseconds};
+        }
+        any = true;
+    }
+    if (any)
+    {
+        change->change_time = now;
+    }
+    return 0;
+}
+
+uint64_t SetFileTimes(const char* path, const User::FileTimeChange* request, uint64_t flags,
+                      const Caller& caller)
+{
+    if (path == nullptr || caller.credentials == nullptr || (flags & ~User::ChangeNoFollow) != 0)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    Authorized authorized;
+    const uint64_t walked = authorized.Enter(
+        caller, path, (flags & User::ChangeNoFollow) != 0 ? VFS::Follow::NotLast : VFS::Follow::All,
+        Want::Stat);
+    if (walked != 0)
+    {
+        return walked;
+    }
+    path = authorized.Path();
+    VFS::FileInfo info;
+    if (!VFS::Stat(path, &info))
+    {
+        return NotFoundError(path);
+    }
+    const bool owner = caller.credentials->user == 0 || caller.credentials->user == info.owner;
+    Filesystem::AttributeChange change;
+    if (const uint64_t planned = ResolveFileTimes(request, WallClockNow(), owner, &change);
+        planned != 0)
+    {
+        return planned;
+    }
+    if (VFS::IsReadOnly(path))
+    {
+        return User::SyscallErrorReadOnly;
+    }
+    if (!owner)
+    {
+        if (const uint64_t denied = authorized.Also(Want::Write); denied != 0)
+        {
+            return denied;
+        }
+    }
+    if (!change.access_time && !change.modify_time)
+    {
+        return 0;
+    }
+    if (!VFS::StoresAttributes(path))
+    {
+        return User::SyscallErrorNotPermitted;
+    }
+    return VFS::SetAttributes(path, change) ? 0 : VFS::LastError();
+}
+
+uint64_t FileSetFileTimes(Table* table, uint64_t descriptor, const User::FileTimeChange* request,
+                          const Caller& caller)
+{
+    if (caller.credentials == nullptr)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    return WithOpenFile(
+        table, descriptor,
+        [&](VFS::FileHandle& handle, bool opened_for_write) NO_THREAD_SAFETY_ANALYSIS -> uint64_t
+        {
+            VFS::FileInfo info;
+            if (!VFS::StatOpen(handle, &info))
+            {
+                return User::SyscallErrorFailed;
+            }
+            const bool owner =
+                caller.credentials->user == 0 || caller.credentials->user == info.owner;
+            Filesystem::AttributeChange change;
+            if (const uint64_t planned = ResolveFileTimes(request, WallClockNow(), owner, &change);
+                planned != 0)
+            {
+                return planned;
+            }
+            if (handle.driver->IsMountedReadOnly())
+            {
+                return User::SyscallErrorReadOnly;
+            }
+            if (!owner && !opened_for_write)
+            {
+                return User::SyscallErrorAccessDenied;
+            }
+            if (!change.access_time && !change.modify_time)
+            {
+                return 0;
+            }
+            if (!handle.driver->StoresAttributes())
+            {
+                return User::SyscallErrorNotPermitted;
             }
             return VFS::SetAttributes(&handle, change) ? 0 : VFS::LastError();
         });

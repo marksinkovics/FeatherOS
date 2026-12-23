@@ -87,6 +87,10 @@ struct AttributeChange
     std::optional<uint32_t> mode;
     std::optional<uint32_t> owner;
     std::optional<uint32_t> group;
+    std::optional<Timestamp> access_time;
+    std::optional<Timestamp> modify_time;
+    // Only for a driver that stores no clock of its own; the shared core stamps it itself.
+    std::optional<Timestamp> change_time;
 };
 
 enum class MountMode : uint8_t

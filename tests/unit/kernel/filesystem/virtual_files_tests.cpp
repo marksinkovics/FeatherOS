@@ -1795,6 +1795,114 @@ TEST_CASE("fchmod and fchown judge the open file by the path rules (T11)")
     FeatherOS::Tmpfs::Reset();
 }
 
+TEST_CASE("file times resolve NOW, OMIT and explicit values by who asks (T11)")
+{
+    namespace Files = FeatherOS::Files;
+    namespace User = FeatherOS::User;
+    using FeatherOS::Filesystem::AttributeChange;
+    using FeatherOS::Filesystem::Timestamp;
+    const std::optional<Timestamp> now = Timestamp{5000, 7};
+    const User::FileTime omit = {0, User::TimeOmit, 0};
+    const User::FileTime present = {0, User::TimeNow, 0};
+
+    AttributeChange change;
+    REQUIRE(Files::ResolveFileTimes(nullptr, now, false, &change) == 0);
+    REQUIRE(change.access_time->seconds == 5000);
+    REQUIRE(change.modify_time->nanoseconds == 7);
+    REQUIRE(change.change_time->seconds == 5000);
+
+    const User::FileTimeChange explicit_times = {{10, 20, 0}, {30, 40, 0}};
+    change = {};
+    REQUIRE(Files::ResolveFileTimes(&explicit_times, now, true, &change) == 0);
+    REQUIRE(change.access_time->seconds == 10);
+    REQUIRE(change.access_time->nanoseconds == 20);
+    REQUIRE(change.modify_time->seconds == 30);
+    change = {};
+    REQUIRE(Files::ResolveFileTimes(&explicit_times, now, false, &change) ==
+            User::SyscallErrorNotPermitted);
+    REQUIRE_FALSE(change.access_time);
+
+    const User::FileTimeChange mixed = {omit, present};
+    change = {};
+    REQUIRE(Files::ResolveFileTimes(&mixed, now, false, &change) == 0);
+    REQUIRE_FALSE(change.access_time);
+    REQUIRE(change.modify_time->seconds == 5000);
+
+    const User::FileTimeChange nothing = {omit, omit};
+    change = {};
+    REQUIRE(Files::ResolveFileTimes(&nothing, now, false, &change) == 0);
+    REQUIRE_FALSE(change.access_time);
+    REQUIRE_FALSE(change.modify_time);
+    REQUIRE_FALSE(change.change_time);
+
+    const User::FileTimeChange bad = {{0, 1000000000, 0}, omit};
+    REQUIRE(Files::ResolveFileTimes(&bad, now, true, &change) == User::SyscallErrorInvalidArgument);
+    const User::FileTimeChange reserved = {{0, 0, 1}, omit};
+    REQUIRE(Files::ResolveFileTimes(&reserved, now, true, &change) ==
+            User::SyscallErrorInvalidArgument);
+    // No clock: NOW fails, an explicit time does not.
+    change = {};
+    REQUIRE(Files::ResolveFileTimes(nullptr, std::nullopt, true, &change) ==
+            User::SyscallErrorFailed);
+    REQUIRE(Files::ResolveFileTimes(&explicit_times, std::nullopt, true, &change) == 0);
+}
+
+TEST_CASE("tmpfs stores times set by path and by descriptor, and refuses non-owners (T11)")
+{
+    namespace Files = FeatherOS::Files;
+    namespace User = FeatherOS::User;
+    FeatherOS::Tmpfs::Reset();
+    const Subject alice(1000, 100, 077);
+    const Subject bob(2000, 200, 022);
+    FeatherOS::Files::Table table{};
+    const uint64_t file =
+        Files::Open(&table, "/tmp/a", OpenWrite | OpenCreate, alice.Caller(), nullptr);
+    REQUIRE_FALSE(User::IsSyscallError(file));
+    const auto times = [](const char* path)
+    {
+        FeatherOS::VFS::FileInfo info;
+        REQUIRE(FeatherOS::VFS::Stat(path, &info));
+        return info;
+    };
+    REQUIRE(times("/tmp/a").modify_time.seconds == 0);
+
+    const User::FileTimeChange stamp = {{1000, 0, 0}, {2000, 0, 0}};
+    REQUIRE(Files::SetFileTimes("/tmp/a", &stamp, 0, alice.Caller()) == 0);
+    REQUIRE(times("/tmp/a").access_time.seconds == 1000);
+    REQUIRE(times("/tmp/a").modify_time.seconds == 2000);
+
+    REQUIRE(Files::SetFileTimes("/tmp/a", &stamp, 0, bob.Caller()) ==
+            User::SyscallErrorNotPermitted);
+    REQUIRE(Files::SetFileTimes("/tmp/a", nullptr, 0, bob.Caller()) ==
+            User::SyscallErrorAccessDenied);
+    REQUIRE(Files::ChangeMode("/tmp/a", 0666, 0, alice.Caller()) == 0);
+    REQUIRE(Files::SetFileTimes("/tmp/a", nullptr, 0, bob.Caller()) == 0);
+    REQUIRE(times("/tmp/a").modify_time.seconds != 2000);
+
+    REQUIRE(Files::FileSetFileTimes(&table, file, &stamp, alice.Caller()) == 0);
+    REQUIRE(times("/tmp/a").modify_time.seconds == 2000);
+    REQUIRE(Files::FileSetFileTimes(&table, file, &stamp, bob.Caller()) ==
+            User::SyscallErrorNotPermitted);
+    // Opened for writing, so a non-owner may ask for now.
+    REQUIRE(Files::FileSetFileTimes(&table, file, nullptr, bob.Caller()) == 0);
+    REQUIRE(times("/tmp/a").modify_time.seconds != 2000);
+    REQUIRE(Files::FileSetFileTimes(&table, 99, nullptr, alice.Caller()) ==
+            User::SyscallErrorBadDescriptor);
+    REQUIRE(Files::SetFileTimes("/tmp/missing", nullptr, 0, alice.Caller()) ==
+            User::SyscallErrorNotFound);
+    REQUIRE(Files::SetFileTimes("/tmp/a", nullptr, 4, alice.Caller()) ==
+            User::SyscallErrorInvalidArgument);
+    Files::CloseAll(&table);
+
+    FeatherOS::Files::Table devices{};
+    const uint64_t null = Files::Open(&devices, "/dev/null", OpenRead, Root(), nullptr);
+    REQUIRE_FALSE(User::IsSyscallError(null));
+    REQUIRE(Files::FileSetFileTimes(&devices, null, nullptr, Root()) ==
+            User::SyscallErrorNotPermitted);
+    Files::CloseAll(&devices);
+    FeatherOS::Tmpfs::Reset();
+}
+
 TEST_CASE("/dev reports the device table of the design, and a pts belongs to its master's opener "
           "(T11)")
 {

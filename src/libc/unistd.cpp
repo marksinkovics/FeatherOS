@@ -17,6 +17,8 @@
 #include <sys/reboot.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/time.h>
+#include <utime.h>
 #include <sys/uio.h>
 #include <time.h>
 #include <unistd.h>
@@ -613,6 +615,108 @@ int fchownat(int directory, const char* path, uid_t user, gid_t group, int flags
         return -1;
     }
     return no_follow ? lchown(path, user, group) : chown(path, user, group);
+}
+
+namespace
+{
+
+constexpr long NanosecondsPerMicrosecond = 1000;
+
+static_assert(UTIME_NOW == FeatherOS::User::TimeNow && UTIME_OMIT == FeatherOS::User::TimeOmit);
+
+FeatherOS::User::FileTime ToFileTime(const timespec& time)
+{
+    if (time.tv_nsec == UTIME_NOW || time.tv_nsec == UTIME_OMIT)
+    {
+        return {0, static_cast<uint32_t>(time.tv_nsec), 0};
+    }
+    // Out of range counts stay invalid for the kernel to refuse.
+    return {static_cast<int64_t>(time.tv_sec),
+            time.tv_nsec < 0 || time.tv_nsec >= 1000000000 ? 1000000000
+                                                           : static_cast<uint32_t>(time.tv_nsec),
+            0};
+}
+
+FeatherOS::User::FileTimeChange ToChange(const timespec times[2])
+{
+    return {ToFileTime(times[0]), ToFileTime(times[1])};
+}
+
+int SetTimes(const char* path, const struct timeval times[2], uint64_t flags)
+{
+    if (times == nullptr)
+    {
+        return Check<int>(FeatherOS::User::SetFileTimes(path, nullptr, flags));
+    }
+    timespec converted[2];
+    for (int index = 0; index < 2; ++index)
+    {
+        if (times[index].tv_usec < 0 || times[index].tv_usec >= 1000000)
+        {
+            errno = EINVAL;
+            return -1;
+        }
+        converted[index] = {times[index].tv_sec,
+                            static_cast<long>(times[index].tv_usec) * NanosecondsPerMicrosecond};
+    }
+    const FeatherOS::User::FileTimeChange change = ToChange(converted);
+    return Check<int>(FeatherOS::User::SetFileTimes(path, &change, flags));
+}
+
+} // namespace
+
+int utimensat(int directory, const char* path, const struct timespec times[2], int flags)
+{
+    if ((flags & ~AT_SYMLINK_NOFOLLOW) != 0)
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    if (!FromWorkingDirectory(directory, path))
+    {
+        return -1;
+    }
+    const uint64_t kernel_flags =
+        (flags & AT_SYMLINK_NOFOLLOW) != 0 ? FeatherOS::User::ChangeNoFollow : 0;
+    if (times == nullptr)
+    {
+        return Check<int>(FeatherOS::User::SetFileTimes(path, nullptr, kernel_flags));
+    }
+    const FeatherOS::User::FileTimeChange change = ToChange(times);
+    return Check<int>(FeatherOS::User::SetFileTimes(path, &change, kernel_flags));
+}
+
+int futimens(int descriptor, const struct timespec times[2])
+{
+    if (times == nullptr)
+    {
+        return Check<int>(
+            FeatherOS::User::FileSetFileTimes(static_cast<uint64_t>(descriptor), nullptr));
+    }
+    const FeatherOS::User::FileTimeChange change = ToChange(times);
+    return Check<int>(
+        FeatherOS::User::FileSetFileTimes(static_cast<uint64_t>(descriptor), &change));
+}
+
+int utimes(const char* path, const struct timeval times[2])
+{
+    return SetTimes(path, times, 0);
+}
+
+int lutimes(const char* path, const struct timeval times[2])
+{
+    return SetTimes(path, times, FeatherOS::User::ChangeNoFollow);
+}
+
+int utime(const char* path, const struct utimbuf* times)
+{
+    if (times == nullptr)
+    {
+        return Check<int>(FeatherOS::User::SetFileTimes(path, nullptr, 0));
+    }
+    const timespec converted[2] = {{times->actime, 0}, {times->modtime, 0}};
+    const FeatherOS::User::FileTimeChange change = ToChange(converted);
+    return Check<int>(FeatherOS::User::SetFileTimes(path, &change, 0));
 }
 
 int chdir(const char* path)

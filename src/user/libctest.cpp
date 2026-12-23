@@ -54,6 +54,7 @@
 #include <time.h>
 #include <uchar.h>
 #include <unistd.h>
+#include <utime.h>
 
 // The tests call these functions the ways the checks warn about, to see how they behave.
 // NOLINTBEGIN(bugprone-unchecked-string-to-number-conversion)
@@ -1332,6 +1333,97 @@ void CheckFileModes()
     Check(pipe(pipe_ends) == 0 && fchmod(pipe_ends[0], 0600) == -1 && errno == EPERM &&
               close(pipe_ends[0]) == 0 && close(pipe_ends[1]) == 0,
           "fchmod of a pipe is refused");
+
+    const auto close_to = [](time_t seconds, time_t expected)
+    { return seconds >= expected - 3 && seconds <= expected + 3; };
+    const auto times_of = [](const char* path, struct stat* status, bool follow = true)
+    { return (follow ? stat(path, status) : lstat(path, status)) == 0; };
+    struct stat stamped;
+    const struct timespec stamp[2] = {{1000000000, 0}, {1100000000, 0}};
+    Check(utimensat(AT_FDCWD, "a", stamp, 0) == 0 && times_of("a", &stamped) &&
+              stamped.st_atim.tv_sec == 1000000000 && stamped.st_mtim.tv_sec == 1100000000,
+          "utimensat sets both times");
+    Check(close_to(stamped.st_ctim.tv_sec, time(nullptr)), "utimensat updates the change time");
+    const struct timespec omit_access[2] = {{0, UTIME_OMIT}, {1200000000, 0}};
+    Check(utimensat(AT_FDCWD, "a", omit_access, 0) == 0 && times_of("a", &stamped) &&
+              stamped.st_atim.tv_sec == 1000000000 && stamped.st_mtim.tv_sec == 1200000000,
+          "UTIME_OMIT keeps a time");
+    const struct timespec omit_both[2] = {{0, UTIME_OMIT}, {0, UTIME_OMIT}};
+    Check(utimensat(AT_FDCWD, "a", omit_both, 0) == 0 && times_of("a", &stamped) &&
+              stamped.st_atim.tv_sec == 1000000000 && stamped.st_mtim.tv_sec == 1200000000,
+          "two UTIME_OMIT change nothing");
+    const struct timespec now_modify[2] = {{0, UTIME_OMIT}, {0, UTIME_NOW}};
+    Check(utimensat(AT_FDCWD, "a", now_modify, 0) == 0 && times_of("a", &stamped) &&
+              stamped.st_atim.tv_sec == 1000000000 &&
+              close_to(stamped.st_mtim.tv_sec, time(nullptr)),
+          "UTIME_NOW takes the present time");
+    Check(utimensat(AT_FDCWD, "a", stamp, 0) == 0 && utimensat(AT_FDCWD, "a", nullptr, 0) == 0 &&
+              times_of("a", &stamped) && close_to(stamped.st_atim.tv_sec, time(nullptr)) &&
+              close_to(stamped.st_mtim.tv_sec, time(nullptr)),
+          "null times are now");
+    const int timed = open("a", O_WRONLY);
+    Check(timed >= 0 && futimens(timed, stamp) == 0 && times_of("a", &stamped) &&
+              stamped.st_atim.tv_sec == 1000000000 && stamped.st_mtim.tv_sec == 1100000000,
+          "futimens");
+    Check(futimens(timed, now_modify) == 0 && times_of("a", &stamped) &&
+              stamped.st_atim.tv_sec == 1000000000 &&
+              close_to(stamped.st_mtim.tv_sec, time(nullptr)),
+          "futimens with UTIME_NOW and UTIME_OMIT");
+    errno = 0;
+    Check(futimens(-1, stamp) == -1 && errno == EBADF && close(timed) == 0,
+          "futimens of a bad descriptor");
+    const struct timeval micro[2] = {{1000000100, 0}, {1000000200, 0}};
+    Check(utimes("a", micro) == 0 && times_of("a", &stamped) &&
+              stamped.st_atim.tv_sec == 1000000100 && stamped.st_mtim.tv_sec == 1000000200,
+          "utimes");
+    const struct utimbuf buffer = {1000000300, 1000000400};
+    Check(utime("a", &buffer) == 0 && times_of("a", &stamped) &&
+              stamped.st_atim.tv_sec == 1000000300 && stamped.st_mtim.tv_sec == 1000000400,
+          "utime");
+    struct stat unchanged;
+    const struct timespec link_stamp[2] = {{1300000000, 0}, {1300000000, 0}};
+    Check(utimensat(AT_FDCWD, "ln", link_stamp, AT_SYMLINK_NOFOLLOW) == 0 &&
+              times_of("ln", &stamped, false) && stamped.st_mtim.tv_sec == 1300000000 &&
+              times_of("a", &unchanged) && unchanged.st_mtim.tv_sec == 1000000400,
+          "AT_SYMLINK_NOFOLLOW sets the link's own times");
+    const struct timespec bad_nanoseconds[2] = {{0, 1000000000}, {0, 0}};
+    errno = 0;
+    Check(utimensat(AT_FDCWD, "a", bad_nanoseconds, 0) == -1 && errno == EINVAL,
+          "utimensat with tv_nsec out of range");
+    errno = 0;
+    Check(utimensat(AT_FDCWD, "missing", nullptr, 0) == -1 && errno == ENOENT,
+          "utimensat of a missing file");
+    errno = 0;
+    Check(utimensat(AT_FDCWD, "a", nullptr, 0x2) == -1 && errno == EINVAL,
+          "utimensat with an unknown flag");
+    errno = 0;
+    Check(utimensat(AT_FDCWD, "/system/hello.txt", stamp, 0) == -1 && errno == EROFS,
+          "utimensat on a read-only mount");
+    const int pipe_timed = pipe(pipe_ends);
+    errno = 0;
+    Check(pipe_timed == 0 && futimens(pipe_ends[0], stamp) == -1 && errno == EPERM &&
+              close(pipe_ends[0]) == 0 && close(pipe_ends[1]) == 0,
+          "futimens of a pipe is refused");
+    const int read_only_timed = open("a", O_RDONLY);
+    const int writable_timed = open("w", O_WRONLY | O_CREAT, 0666);
+    Check(read_only_timed >= 0 && writable_timed >= 0 && fchmod(writable_timed, 0666) == 0,
+          "descriptors for the non-owner time checks");
+    Check(seteuid(1000) == 0, "dropping to uid 1000 again");
+    errno = 0;
+    Check(utimensat(AT_FDCWD, "a", stamp, 0) == -1 && errno == EPERM &&
+              futimens(writable_timed, stamp) == -1 && errno == EPERM,
+          "explicit times by a non-owner are refused");
+    errno = 0;
+    Check(futimens(read_only_timed, nullptr) == -1 && errno == EACCES,
+          "futimens to now without write access is refused");
+    Check(futimens(writable_timed, nullptr) == 0,
+          "futimens to now with write access by a non-owner");
+    errno = 0;
+    Check(utimensat(AT_FDCWD, "a", nullptr, 0) == -1 && errno == EACCES,
+          "utimensat to now of a file the caller cannot write is refused");
+    Check(seteuid(0) == 0, "back to uid 0 after the time checks");
+    Check(close(writable_timed) == 0 && close(read_only_timed) == 0 && unlink("w") == 0,
+          "closing them");
 
     Check(symlink("nowhere", "dangling") == 0, "a dangling link");
     errno = 0;

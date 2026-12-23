@@ -28,6 +28,8 @@ TEXT_TOOLS_INPUT = (
     b"wc -l /tmp/crate/copy.txt\nmv /tmp/crate /tmp/crate/inner\n"
     b"mv /tmp/crate/copy.txt work\nwc -l /tmp/crate/copy.txt\n"
     b'mv work/copy.txt "work/Moved Copy.txt"\nwc -w "work/Moved Copy.txt"\n'
+    # touch sets the times, which ls -l shows to the minute, with no wait.
+    b"touch -t 202001020304 /tmp/new.txt\nls -l /tmp\n"
 )
 # Each pattern spans the lines one text-tool command printed, in order.
 EXPECTED_TEXT_TOOLS = (
@@ -53,6 +55,7 @@ EXPECTED_TEXT_TOOLS = (
     r"^key=42 id=7\r?$",
     r"^key=42\r?\nid=7\r?$",
     r"^xb\r?$",
+    r"2020-01-02 03:04 new\.txt\r?$",
     r"^grep: Unmatched \( or \\\(\r?$",
 )
 

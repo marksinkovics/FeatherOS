@@ -11,8 +11,7 @@ struct utimbuf
 };
 
 __BEGIN_DECLS
-// The kernel has no call that sets file times: utime fails with ENOSYS (a kernel change would
-// need a SetFileTimes call taking a path and two times, and the file systems to store them).
+// utimensat on the whole seconds of times, or now for a null times.
 int utime(const char* path, const struct utimbuf* times);
 __END_DECLS
 

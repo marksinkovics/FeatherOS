@@ -12,6 +12,7 @@
 #include "kernel/sync/mutex.h"
 #include "user/syscall_abi.h"
 
+#include <optional>
 #include <stdint.h>
 
 // Per-process file descriptors. A descriptor names an open file, which dup and Spawn can share
@@ -408,6 +409,24 @@ uint64_t ChangeOwner(const char* path, uint64_t ids, uint64_t flags, const Calle
 // mount such as /system.
 uint64_t FileChangeMode(Table* table, uint64_t descriptor, uint64_t mode, const Caller& caller);
 uint64_t FileChangeOwner(Table* table, uint64_t descriptor, uint64_t ids, const Caller& caller);
+// Sets the access and modification times of what path names (a final link is not followed with
+// User::ChangeNoFollow); a null request is both User::TimeNow. The owner and uid 0 may give any
+// time, anyone else only TimeNow or TimeOmit and with write access (SyscallErrorAccessDenied
+// otherwise, SyscallErrorNotPermitted for an explicit time); a nanosecond count past 999999999
+// that is not one of those is SyscallErrorInvalidArgument. SyscallErrorReadOnly on a read-only
+// mount, before the permission checks; SyscallErrorNotPermitted where times are not stored (FAT,
+// devices). The status-change time becomes now. Nothing changes when both are TimeOmit.
+uint64_t SetFileTimes(const char* path, const User::FileTimeChange* request, uint64_t flags,
+                      const Caller& caller);
+// The same for the open disk or /tmp file at descriptor (write access means opened for writing);
+// errors as FileChangeMode.
+uint64_t FileSetFileTimes(Table* table, uint64_t descriptor, const User::FileTimeChange* request,
+                          const Caller& caller);
+// The pure part: what SetFileTimes writes for request given the current time (absent when the clock
+// cannot be read, which fails TimeNow), or the error. owner false refuses explicit times.
+uint64_t ResolveFileTimes(const User::FileTimeChange* request,
+                          const std::optional<Filesystem::Timestamp>& now, bool owner,
+                          Filesystem::AttributeChange* change);
 // Copies the physical path of what path names, with its terminator, as realpath gives it.
 // SyscallErrorNotFound if it does not exist, SyscallErrorRange if it does not fit; returns its
 // length.

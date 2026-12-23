@@ -170,6 +170,9 @@ struct Handlers
     uint64_t (*change_owner)(void* context, uint64_t path, uint64_t ids, uint64_t flags) = nullptr;
     uint64_t (*file_change_mode)(void* context, uint64_t descriptor, uint64_t mode) = nullptr;
     uint64_t (*file_change_owner)(void* context, uint64_t descriptor, uint64_t ids) = nullptr;
+    uint64_t (*set_file_times)(void* context, uint64_t path, uint64_t times,
+                               uint64_t flags) = nullptr;
+    uint64_t (*file_set_file_times)(void* context, uint64_t descriptor, uint64_t times) = nullptr;
     uint64_t (*set_file_mask)(void* context, uint64_t mask) = nullptr;
     uint64_t (*access)(void* context, uint64_t path, uint64_t wanted) = nullptr;
 };

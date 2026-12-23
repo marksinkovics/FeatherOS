@@ -55,8 +55,8 @@ EXPECTED_OUTPUT = (
     "refused",
     "sectest: t21 ok, a uid 0 open raced against a user's swap of "
     "/tmp/sectest-x never read /etc/shadow",
-    "sectest: t22 ok, a user cannot link /etc/shadow into its home and can "
-    "link its own file",
+    "sectest: t22 ok, a user cannot link /etc/shadow into its home or set "
+    "its times, and can link its own file",
     "sectest: t23 ok, 1000 spawns gave rising process IDs and a kill of each "
     "exited ID was ESRCH",
     "sectest: pages ok, a page limit above the default needs Identity, has a "

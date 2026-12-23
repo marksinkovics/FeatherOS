@@ -253,18 +253,6 @@ char* getpass(const char* prompt)
     return buffer;
 }
 
-int utime(const char* /*path*/, const struct utimbuf* /*times*/)
-{
-    errno = ENOSYS;
-    return -1;
-}
-
-int utimes(const char* /*path*/, const struct timeval /*times*/[2])
-{
-    errno = ENOSYS;
-    return -1;
-}
-
 int setitimer(int which, const struct itimerval* /*value*/, struct itimerval* old_value)
 {
     if (which < ITIMER_REAL || which > ITIMER_PROF)

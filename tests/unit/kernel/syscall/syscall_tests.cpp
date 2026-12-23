@@ -244,6 +244,8 @@ constexpr FeatherOS::Syscall::Handlers AllHandlers = {
     .change_owner = RecordSeekFrom,
     .file_change_mode = RecordSeek,
     .file_change_owner = RecordSeek,
+    .set_file_times = RecordSeekFrom,
+    .file_set_file_times = RecordSeek,
     .set_file_mask = RecordDescriptor,
     .access = RecordSeek,
     .read_directory_entries = RecordSeek,
@@ -322,6 +324,18 @@ TEST_CASE("syscall dispatcher rejects process syscalls without handlers")
                                 Number::MakeDirectory, Number::RemoveDirectory,
                                 Number::ChangeDirectory, Number::CurrentDirectory})
     {
+        REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(number), WriteOnly, &output).action ==
+                Action::Invalid);
+    }
+    REQUIRE(static_cast<uint64_t>(Number::SetFileTimes) == 95);
+    REQUIRE(static_cast<uint64_t>(Number::FileSetFileTimes) == 96);
+    for (const Number number : {Number::SetFileTimes, Number::FileSetFileTimes})
+    {
+        output.last_arguments[0] = output.last_arguments[1] = 0;
+        REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(number, 5, 7), AllHandlers, &output)
+                    .action == Action::Return);
+        REQUIRE(output.last_arguments[0] == 5);
+        REQUIRE(output.last_arguments[1] == 7);
         REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(number), WriteOnly, &output).action ==
                 Action::Invalid);
     }

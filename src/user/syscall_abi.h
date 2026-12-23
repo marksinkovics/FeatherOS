@@ -107,11 +107,15 @@ enum class SyscallNumber : uint64_t
     ReadDirectoryEntries = 92,
     FileChangeMode = 93,  // (descriptor, mode) -> 0; ChangeMode's rules for an open file
     FileChangeOwner = 94, // (descriptor, user | group << 32) -> 0; ChangeOwner's, for an open file
+    // (path, FileTimeChange* or 0, flags) -> 0; flags: ChangeNoFollow
+    SetFileTimes = 95,
+    // (descriptor, FileTimeChange* or 0) -> 0; SetFileTimes' for an open file
+    FileSetFileTimes = 96,
 };
 // The last number above. Whoever adds a syscall moves it: the rights table's static_assert
 // (kernel/security/rights.cpp) and a unit test comparing it with this header refuse a table that
 // does not decide the new number.
-constexpr SyscallNumber LastSyscallNumber = SyscallNumber::FileChangeOwner;
+constexpr SyscallNumber LastSyscallNumber = SyscallNumber::FileSetFileTimes;
 
 // Rights (docs/design/security.md 3): a 64-bit mask of which kernel services a process may use,
 // 13 bits used, in the order of the design's table.
@@ -840,6 +844,17 @@ struct FileTime
     uint32_t nanoseconds;
     uint32_t reserved;
 };
+
+// FileTime::nanoseconds of SetFileTimes' request: the time is now, or stays as it is.
+constexpr uint32_t TimeNow = 0x3fffffff;
+constexpr uint32_t TimeOmit = 0x3ffffffe;
+// New access and modification times; a null pointer is both TimeNow.
+struct FileTimeChange
+{
+    FileTime access_time;
+    FileTime modify_time;
+};
+static_assert(sizeof(FileTimeChange) == 32);
 
 // Stat's and StatDescriptor's result, which the C library turns into struct stat. Every mount
 // has a device number of its own, and node numbers are unique within it; pipes, sockets and

@@ -30,7 +30,8 @@ constexpr Declaration Gated(SyscallNumber number, uint64_t right)
 // NetworkSettings, ResourceLimit, WriteCharacter, the id calls, whose rule is
 // Security::ChangeIds, SpawnWith, whose rule is Security::Derive, ChangeMode and ChangeOwner,
 // whose rule is Files::ChangeMode, FileChangeMode and FileChangeOwner, the same on an open file,
-// and Access, whose rule is Files::Access).
+// SetFileTimes and FileSetFileTimes, whose rule is Files::SetFileTimes, and Access, whose rule is
+// Files::Access).
 constexpr Declaration Table[] = {
     Free(SyscallNumber::Exit),
     Handler(SyscallNumber::WriteCharacter),
@@ -127,6 +128,8 @@ constexpr Declaration Table[] = {
     Handler(SyscallNumber::ReadDirectoryEntries),
     Handler(SyscallNumber::FileChangeMode),
     Handler(SyscallNumber::FileChangeOwner),
+    Handler(SyscallNumber::SetFileTimes),
+    Handler(SyscallNumber::FileSetFileTimes),
 };
 
 constexpr uint64_t TableSize = static_cast<uint64_t>(User::LastSyscallNumber) + 1;

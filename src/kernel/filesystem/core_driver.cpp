@@ -47,6 +47,11 @@ Timestamp ToTimestamp(const FeatherDisk::Timestamp& time)
     return {time.seconds, time.nanoseconds};
 }
 
+FeatherDisk::Timestamp ToCoreTimestamp(const Timestamp& time)
+{
+    return {time.seconds, time.nanoseconds};
+}
+
 FileInfo ToFileInfo(const FeatherDisk::Attributes& attributes)
 {
     FileInfo info = {};
@@ -1107,6 +1112,14 @@ bool CoreDriver::StoreAttributes(FeatherDisk::NodeId node, const AttributeChange
     }
     changes.owner = change.owner;
     changes.group = change.group;
+    if (change.access_time)
+    {
+        changes.access_time = ToCoreTimestamp(*change.access_time);
+    }
+    if (change.modify_time)
+    {
+        changes.modify_time = ToCoreTimestamp(*change.modify_time);
+    }
     const FeatherDisk::Status set = filesystem->SetAttributes(node, changes);
     return set || Fail(set.error());
 }

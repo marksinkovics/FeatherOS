@@ -476,6 +476,17 @@ Result Route(const Request& request, const Handlers& handlers, void* context)
     {
         return {Action::Return, handlers.file_change_owner(context, arguments[0], arguments[1])};
     }
+    if (request.number == static_cast<uint64_t>(Number::SetFileTimes) &&
+        handlers.set_file_times != nullptr)
+    {
+        return {Action::Return,
+                handlers.set_file_times(context, arguments[0], arguments[1], arguments[2])};
+    }
+    if (request.number == static_cast<uint64_t>(Number::FileSetFileTimes) &&
+        handlers.file_set_file_times != nullptr)
+    {
+        return {Action::Return, handlers.file_set_file_times(context, arguments[0], arguments[1])};
+    }
     if (request.number == static_cast<uint64_t>(Number::SetFileMask) &&
         handlers.set_file_mask != nullptr)
     {

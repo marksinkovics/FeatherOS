@@ -3822,6 +3822,48 @@ uint64_t FileChangeOwnerSyscall(void* context, uint64_t descriptor, uint64_t ids
                : User::SyscallErrorNotPermitted;
 }
 
+bool CopyFileTimeChange(const ProcessRecord& process, uint64_t address,
+                        User::FileTimeChange* request)
+{
+    return CopyFromUser(process, address, request, sizeof(*request));
+}
+
+uint64_t SetFileTimesSyscall(void* context, uint64_t path, uint64_t times, uint64_t flags)
+{
+    auto* process = static_cast<ProcessRecord*>(context);
+    const Memory::HeapObject<UserPath> path_text;
+    const uint64_t copied = CopyPathFromUser(*process, path, path_text);
+    if (copied != 0)
+    {
+        return copied;
+    }
+    User::FileTimeChange request{};
+    if (times != 0 && !CopyFileTimeChange(*process, times, &request))
+    {
+        return User::SyscallErrorBadAddress;
+    }
+    const CallerView caller = TakeCaller(process);
+    return caller.credentials
+               ? Files::SetFileTimes(path_text->resolved, times != 0 ? &request : nullptr, flags,
+                                     caller.Get())
+               : User::SyscallErrorNotPermitted;
+}
+
+uint64_t FileSetFileTimesSyscall(void* context, uint64_t descriptor, uint64_t times)
+{
+    auto* process = static_cast<ProcessRecord*>(context);
+    User::FileTimeChange request{};
+    if (times != 0 && !CopyFileTimeChange(*process, times, &request))
+    {
+        return User::SyscallErrorBadAddress;
+    }
+    const CallerView caller = TakeCaller(process);
+    return caller.credentials
+               ? Files::FileSetFileTimes(&process->files, descriptor,
+                                         times != 0 ? &request : nullptr, caller.Get())
+               : User::SyscallErrorNotPermitted;
+}
+
 uint64_t AccessSyscall(void* context, uint64_t path, uint64_t wanted)
 {
     auto* process = static_cast<ProcessRecord*>(context);
@@ -4681,6 +4723,8 @@ constexpr Syscall::Handlers ProcessSyscallHandlers = {
     .change_owner = ChangeOwnerSyscall,
     .file_change_mode = FileChangeModeSyscall,
     .file_change_owner = FileChangeOwnerSyscall,
+    .set_file_times = SetFileTimesSyscall,
+    .file_set_file_times = FileSetFileTimesSyscall,
     .set_file_mask = SetFileMaskSyscall,
     .access = AccessSyscall,
 };

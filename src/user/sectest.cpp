@@ -903,6 +903,11 @@ void LinksChild()
     close(descriptor);
     Require(link(HomeFile, HomeLink) == 0, "a user could not link its own file");
     Require(unlink(HomeLink) == 0 && unlink(HomeFile) == 0, "a user could not remove its links");
+    const struct timespec stamp[2] = {{1000000000, 0}, {1000000000, 0}};
+    RequireErrno(utimensat(AT_FDCWD, "/etc/shadow", stamp, 0), EPERM,
+                 "a user set explicit times on /etc/shadow");
+    RequireErrno(utimensat(AT_FDCWD, "/etc/shadow", nullptr, 0), EACCES,
+                 "a user set the times of /etc/shadow to now without write access");
 }
 
 [[noreturn]] void SwapChild()
@@ -1035,8 +1040,8 @@ void CheckT22()
 {
     command = "t22";
     RunAsUser("sectest child links", 0, "the child of the links check");
-    puts("sectest: t22 ok, a user cannot link /etc/shadow into its home and can link its own "
-         "file");
+    puts("sectest: t22 ok, a user cannot link /etc/shadow into its home or set its times, "
+         "and can link its own file");
 }
 
 void CheckT23()

@@ -180,6 +180,17 @@ inline uint64_t FileChangeOwner(uint64_t descriptor, uint32_t user, uint32_t gro
                    user | (static_cast<uint64_t>(group) << 32));
 }
 
+inline uint64_t SetFileTimes(const char* path, const FileTimeChange* times, uint64_t flags)
+{
+    return Syscall(SyscallNumber::SetFileTimes, reinterpret_cast<uint64_t>(path),
+                   reinterpret_cast<uint64_t>(times), flags);
+}
+
+inline uint64_t FileSetFileTimes(uint64_t descriptor, const FileTimeChange* times)
+{
+    return Syscall(SyscallNumber::FileSetFileTimes, descriptor, reinterpret_cast<uint64_t>(times));
+}
+
 inline uint64_t SetFileMask(uint64_t mask)
 {
     return Syscall(SyscallNumber::SetFileMask, mask);

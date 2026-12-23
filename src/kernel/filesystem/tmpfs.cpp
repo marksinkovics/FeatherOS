@@ -23,6 +23,7 @@ struct Node
     // Its data is the target.
     bool link;
     Attributes attributes;
+    Times times;
     // Who the entry and its bytes were charged to; they go back to exactly this payer.
     Accounts::Payer payer;
     uint8_t* data;
@@ -347,6 +348,24 @@ void SetAttributes(uint32_t node, const Filesystem::AttributeChange& change)
     {
         attributes.group = *change.group;
     }
+    Times& times = nodes[node].times;
+    if (change.access_time)
+    {
+        times.access = *change.access_time;
+    }
+    if (change.modify_time)
+    {
+        times.modify = *change.modify_time;
+    }
+    if (change.change_time)
+    {
+        times.change = *change.change_time;
+    }
+}
+
+Times TimesOf(uint32_t node)
+{
+    return node < MaximumNodes && nodes[node].used ? nodes[node].times : Times{};
 }
 
 uint64_t Size(uint32_t node)

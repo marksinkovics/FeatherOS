@@ -601,8 +601,13 @@ private:
         const uint32_t type = Tmpfs::IsDirectoryNode(index) ? User::ModeDirectory
                               : Tmpfs::IsLinkNode(index)    ? User::ModeSymbolicLink
                                                             : User::ModeRegular;
-        return MakeInfo(Tmpfs::SerialNumber(index), type | attributes.mode, size, attributes.owner,
-                        attributes.group);
+        FileInfo info = MakeInfo(Tmpfs::SerialNumber(index), type | attributes.mode, size,
+                                 attributes.owner, attributes.group);
+        const Tmpfs::Times times = Tmpfs::TimesOf(index);
+        info.access_time = times.access;
+        info.modify_time = times.modify;
+        info.change_time = times.change;
+        return info;
     }
 
     static uint32_t Index(const Node& node)

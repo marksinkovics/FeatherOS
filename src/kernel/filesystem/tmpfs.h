@@ -55,6 +55,14 @@ bool Create(Root root, const char* path, uint32_t* node, const Attributes& attri
 Attributes AttributesOf(uint32_t node);
 // Only the fields that are set change.
 void SetAttributes(uint32_t node, const Filesystem::AttributeChange& change);
+// Access, modification and status-change times; all zero until SetAttributes stores them.
+struct Times
+{
+    Filesystem::Timestamp access;
+    Filesystem::Timestamp modify;
+    Filesystem::Timestamp change;
+};
+Times TimesOf(uint32_t node);
 // A file's size, or the length of a link's target.
 uint64_t Size(uint32_t node);
 bool Read(uint32_t node, uint64_t offset, void* buffer, uint64_t length, uint64_t* bytes_read);

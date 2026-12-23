@@ -28,8 +28,9 @@ int gettimeofday(struct timeval* time, void* zone);
 // and ITIMER_PROF fail with EINVAL.
 int setitimer(int which, const struct itimerval* value, struct itimerval* old_value);
 int getitimer(int which, struct itimerval* value);
-// The kernel has no call that sets file times: ENOSYS (see utime.h).
+// utimensat with microseconds (times is two timevals or null); lutimes does not follow a link.
 int utimes(const char* path, const struct timeval times[2]);
+int lutimes(const char* path, const struct timeval times[2]);
 __END_DECLS
 
 #endif
