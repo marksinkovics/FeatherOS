@@ -1,3 +1,17 @@
+diff --git a/include/swift/Basic/LangOptions.h b/include/swift/Basic/LangOptions.h
+index 41b3afd..5d88933 100644
+--- a/include/swift/Basic/LangOptions.h
++++ b/include/swift/Basic/LangOptions.h
+@@ -426,8 +426,7 @@ namespace swift {
+     bool DisableNamedLazyImportAsMemberLoading = false;
+ 
+     /// Disable the implicit import of the _Concurrency module.
+-    bool DisableImplicitConcurrencyModuleImport =
+-        !SWIFT_IMPLICIT_CONCURRENCY_IMPORT;
++    bool DisableImplicitConcurrencyModuleImport = false;
+ 
+     /// Disable the implicit import of the _StringProcessing module.
+     bool DisableImplicitStringProcessingModuleImport = false;
 diff --git a/include/swift/Basic/StableHasher.h b/include/swift/Basic/StableHasher.h
 index 9a96e25..ca90a15 100644
 --- a/include/swift/Basic/StableHasher.h
@@ -184,6 +198,20 @@ index c4370f7..7dee9f3 100644
    }
  
    diagInProcess = false;
+diff --git a/lib/Frontend/Frontend.cpp b/lib/Frontend/Frontend.cpp
+index 03bd75f..1e6e23f 100644
+--- a/lib/Frontend/Frontend.cpp
++++ b/lib/Frontend/Frontend.cpp
+@@ -1163,6 +1163,9 @@ CompilerInstance::openModuleDoc(const InputFile &input) {
+ 
+ /// Enable Swift concurrency on a per-target basis
+ static bool shouldImportConcurrencyByDefault(const llvm::Triple &target) {
++#if defined(__featheros__)
++  return true;
++#endif
+   if (target.isOSDarwin())
+     return true;
+   if (target.isOSWindows())
 diff --git a/lib/IDE/SyntaxModel.cpp b/lib/IDE/SyntaxModel.cpp
 index 5863e46..e604521 100644
 --- a/lib/IDE/SyntaxModel.cpp

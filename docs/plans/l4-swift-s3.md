@@ -31,8 +31,8 @@ Work, both arches: runtime `Regex("...")`, `RegexBuilder`, `matches(of:)`, prope
 
 Fail:
 - `withTaskGroup` / `group.addTask` (p1, p7): `swift-frontend` crashes with SIGSEGV in the type checker (`ExplicitCaughtTypeRequest`). Cause: the frontend is built without `SWIFT_BUILD_SWIFT_SYNTAX`, so `MacroDefinitionRequest` cannot resolve the stdlib's builtin macro `#isolation` (the default argument of `isolation:`). Workaround: pass `isolation: nil` (p8 passes on AArch64).
-- Regex literals `/.../`: "'/' is not a prefix unary operator", because the compiler-side regex parser (`_CompilerRegexParser`) is not built in.
-- `_Concurrency` is not imported implicitly; `import _Concurrency` fixes it.
+- Regex literals `/.../`: "'/' is not a prefix unary operator", because the compiler-side regex parser (`_CompilerRegexParser`) was not built in. Fixed in `l4-swift-gaps.md`.
+- `_Concurrency` was not imported implicitly. Fixed in `l4-swift-gaps.md`.
 
 A patch of the non-swift-syntax branch of `MacroDefinitionRequest` (`lib/Sema/TypeCheckMacros.cpp`) that text-matched `Builtin.IsolationMacro` and `Builtin.ExternalMacro` compiled but did not stop the crash (x86-64 p1/p7 still SIGSEGV), so it was dropped. The root cause is not found. p1 and p7 run only with `SWIFT_FULL_PROBE_ALL=1`.
 

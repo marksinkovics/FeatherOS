@@ -106,7 +106,7 @@ class SwiftInterop(SwiftFull):
         cxx = work / "cxx"
         cxx.mkdir()
         for path in (SOURCES / self.directory).iterdir():
-            if path.suffix in (".h", ".modulemap"):
+            if path.suffix in (".h", ".modulemap", ".apinotes"):
                 (cxx / path.name).write_text(path.read_text())
 
 
@@ -121,6 +121,7 @@ class SwiftGuiDevice(SwiftInterop):
     """The same, then the program runs as a window under the desktop."""
 
     directory = "swiftgui"
+    window = "swift_gui"
     user_sdk = True
     compile_pages = GUI_COMPILE_PAGES
     link_pages = GUI_LINK_PAGES
@@ -158,7 +159,7 @@ class SwiftGuiDevice(SwiftInterop):
         missing = [
             pattern
             for pattern in (
-                r'Window "swift_gui"',
+                rf'Window "{self.window}"',
                 r'Label "Clicked 0 times"',
                 r'Label "Clicked 1 times"',
                 rf"^uitest: \[{len(GUI_SCRIPT)}\] exit 0",

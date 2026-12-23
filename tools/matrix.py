@@ -51,6 +51,9 @@ TOGGLES = (
     "SWIFT_MACRO_DEVICE_TEST",
     "SWIFT_INTEROP_TEST",
     "SWIFT_GUI_DEVICE_TEST",
+    "SWIFT_GAPS_TEST",
+    "SWIFT_TOOLKIT_DIRECT_TEST",
+    "SWIFT_PACKAGE_TEST",
     "SWIFT_FULL_BIG_OPT",
     "NINJA_TEST",
     "ZLIB_TEST",
@@ -958,6 +961,11 @@ CASES = [
     *Both(754, "swift_interop", SWIFT_INTEROP_TEST=ON),
     # A Swift window program on the C++ toolkit, built on the device.
     *Both(756, "swift_gui_device", SWIFT_GUI_DEVICE_TEST=ON),
+    # Regex literals and implicit _Concurrency, direct toolkit use, a library
+    # module plus an executable, all built on the device (Swift gaps).
+    *Both(770, "swift_gaps", SWIFT_GAPS_TEST=ON),
+    *Both(772, "swift_toolkit_direct", SWIFT_TOOLKIT_DIRECT_TEST=ON),
+    *Both(774, "swift_package", SWIFT_PACKAGE_TEST=ON),
     # An old disk tightened at its first boot (security design T27).
     *Both(884, "migration", MIGRATION_TEST=ON),
     # The recovery word: a uid 0 shell on tty1 and no services.
@@ -1244,6 +1252,13 @@ LLVM_TOOL_ACTIONS = (
     ("SWIFT_GUI_DEVICE_TEST", "lld"),
     ("SWIFT_GUI_DEVICE_TEST", "swift-frontend"),
     ("SWIFT_GUI_DEVICE_TEST", "sdk"),
+    ("SWIFT_GAPS_TEST", "lld"),
+    ("SWIFT_GAPS_TEST", "swift-frontend"),
+    ("SWIFT_TOOLKIT_DIRECT_TEST", "lld"),
+    ("SWIFT_TOOLKIT_DIRECT_TEST", "swift-frontend"),
+    ("SWIFT_TOOLKIT_DIRECT_TEST", "sdk"),
+    ("SWIFT_PACKAGE_TEST", "lld"),
+    ("SWIFT_PACKAGE_TEST", "swift-frontend"),
     ("NINJA_TEST", "ninja"),
     ("ZLIB_TEST", "zlib"),
     ("GIT_TEST", "git"),

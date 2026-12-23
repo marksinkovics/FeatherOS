@@ -1,0 +1,6 @@
+regex ["id:42"]
+named feather
+replace id=# name=feather
+task 41
+asynclet 6
+group 30

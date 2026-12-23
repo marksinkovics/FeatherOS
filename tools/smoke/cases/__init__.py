@@ -79,6 +79,7 @@ from smoke.cases.swiftemb import (
     SwiftMacroDevice,
 )
 from smoke.cases.swiftfrontend import SwiftFrontend
+from smoke.cases.swiftgaps import SwiftGaps, SwiftPackage, SwiftToolkitDirect
 from smoke.cases.swiftinterop import SwiftGuiDevice, SwiftInteropRun
 from smoke.cases.swiftplugin import SwiftPlugin
 from smoke.cases.timer import Timer
@@ -273,6 +274,23 @@ SWITCHES = {
         "swift-frontend compiles a Swift program that calls C++ headers "
         "(C++ interoperability) on the toolchain disk, ld.lld links it, "
         "it runs",
+    ),
+    "swiftgaps": (
+        SwiftGaps,
+        "swift-frontend compiles regex literals and async code with no "
+        "explicit _Concurrency import on the toolchain disk, ld.lld links it, "
+        "it runs",
+    ),
+    "swifttoolkitdirect": (
+        SwiftToolkitDirect,
+        "swift-frontend compiles a Swift window program that calls the "
+        "toolkit's C++ classes directly on the toolchain disk, ld.lld links "
+        "it, uitest drives it under the desktop",
+    ),
+    "swiftpackage": (
+        SwiftPackage,
+        "swift-frontend builds a library module and a two-file executable "
+        "on the toolchain disk, ld.lld links them, it runs",
     ),
     "swiftguidevice": (
         SwiftGuiDevice,

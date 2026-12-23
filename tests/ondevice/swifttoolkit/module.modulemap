@@ -1,0 +1,5 @@
+module Toolkit {
+    header "toolkit.h"
+    requires cplusplus
+    export *
+}
