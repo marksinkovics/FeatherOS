@@ -52,6 +52,7 @@ TOGGLES = (
     "SWIFT_FULL_BIG_OPT",
     "NINJA_TEST",
     "ZLIB_TEST",
+    "GIT_TEST",
     "SH_TEST",
     "ONDEVICE_BUILD_TEST",
     "ONDEVICE_REAL_TEST",
@@ -916,6 +917,8 @@ CASES = [
     *Both(640, "ninja", NINJA_TEST=ON),
     # zlib as libz.a: checksums, compress, gzip, a 1 MiB deflate (D4).
     *Both(740, "zlib", ZLIB_TEST=ON),
+    # git runs local operations on a repository on the toolchain disk (D4).
+    *Both(742, "git", GIT_TEST=ON),
     *Both(730, "sh", SH_TEST=ON),
     # ninja builds a C++ project on the device (D5 plan).
     *Both(720, "ondevice_build", ONDEVICE_BUILD_TEST=ON),
@@ -1230,6 +1233,7 @@ LLVM_TOOL_ACTIONS = (
     ("SWIFT_GUI_DEVICE_TEST", "sdk"),
     ("NINJA_TEST", "ninja"),
     ("ZLIB_TEST", "zlib"),
+    ("GIT_TEST", "git"),
     ("ONDEVICE_BUILD_TEST", "sdk"),
     ("ONDEVICE_BUILD_TEST", "clang"),
     ("ONDEVICE_BUILD_TEST", "lld"),

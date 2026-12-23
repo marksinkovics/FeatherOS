@@ -1,0 +1,135 @@
+diff --git a/run-command.c b/run-command.c
+index ce84db8..5736464 100644
+--- a/run-command.c
++++ b/run-command.c
+@@ -1,6 +1,9 @@
+ #define DISABLE_SIGN_COMPARE_WARNINGS
+ 
+ #include "git-compat-util.h"
++#ifdef FEATHEROS
++#include <spawn.h>
++#endif
+ #include "run-command.h"
+ #include "environment.h"
+ #include "exec-cmd.h"
+@@ -496,6 +499,7 @@ static char **prep_childenv(const char *const *deltaenv)
+ 	return childenv;
+ }
+ 
++#ifndef FEATHEROS
+ struct atfork_state {
+ #ifndef NO_PTHREADS
+ 	int cs;
+@@ -674,6 +678,8 @@ static void trace_run_command(const struct child_process *cp)
+ 	strbuf_release(&buf);
+ }
+ 
++#endif /* !FEATHEROS */
++
+ int start_command(struct child_process *cmd)
+ {
+ 	int need_in, need_out, need_err;
+@@ -745,7 +751,102 @@ int start_command(struct child_process *cmd)
+ 	if (cmd->odb_to_close)
+ 		odb_close(cmd->odb_to_close);
+ 
+-#ifndef GIT_WINDOWS_NATIVE
++#ifdef FEATHEROS
++{
++	/*
++	 * No fork(): spawn with file actions. Pipe ends are made
++	 * close-on-exec, the ones the child needs are dup2()ed over 0, 1
++	 * and 2, so the child inherits nothing else.
++	 */
++	posix_spawn_file_actions_t actions;
++	posix_spawnattr_t attr;
++	char **childenv;
++	struct strvec argv = STRVEC_INIT;
++	int rc;
++
++	if (prepare_cmd(&argv, cmd) < 0) {
++		failed_errno = errno;
++		cmd->pid = -1;
++		if (!cmd->silent_exec_failure)
++			error_errno("cannot run %s", cmd->args.v[0]);
++		goto end_of_spawn;
++	}
++
++	trace_argv_printf(&argv.v[1], "trace: start_command:");
++
++	posix_spawn_file_actions_init(&actions);
++	posix_spawnattr_init(&attr);
++
++	if (need_in) {
++		set_cloexec(fdin[0]);
++		set_cloexec(fdin[1]);
++	} else if (cmd->in > 2) {
++		set_cloexec(cmd->in);
++	}
++	if (need_out) {
++		set_cloexec(fdout[0]);
++		set_cloexec(fdout[1]);
++	} else if (cmd->out > 2) {
++		set_cloexec(cmd->out);
++	}
++	if (need_err) {
++		set_cloexec(fderr[0]);
++		set_cloexec(fderr[1]);
++	} else if (cmd->err > 2) {
++		set_cloexec(cmd->err);
++	}
++
++	if (cmd->no_stdin)
++		posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDWR, 0);
++	else if (need_in)
++		posix_spawn_file_actions_adddup2(&actions, fdin[0], 0);
++	else if (cmd->in > 0)
++		posix_spawn_file_actions_adddup2(&actions, cmd->in, 0);
++
++	if (cmd->no_stderr)
++		posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_RDWR, 0);
++	else if (need_err)
++		posix_spawn_file_actions_adddup2(&actions, fderr[1], 2);
++	else if (cmd->err > 2)
++		posix_spawn_file_actions_adddup2(&actions, cmd->err, 2);
++
++	if (cmd->no_stdout)
++		posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_RDWR, 0);
++	else if (cmd->stdout_to_stderr)
++		posix_spawn_file_actions_adddup2(&actions, 2, 1);
++	else if (need_out)
++		posix_spawn_file_actions_adddup2(&actions, fdout[1], 1);
++	else if (cmd->out > 2)
++		posix_spawn_file_actions_adddup2(&actions, cmd->out, 1);
++
++	if (cmd->dir)
++		posix_spawnattr_setdirectory_np(&attr, cmd->dir);
++
++	childenv = prep_childenv(cmd->env.v);
++	rc = posix_spawnp(&cmd->pid, argv.v[1], &actions, &attr,
++			  (char *const *) argv.v + 1, (char *const *) childenv);
++	if (rc == ENOEXEC)
++		rc = posix_spawnp(&cmd->pid, argv.v[0], &actions, &attr,
++				  (char *const *) argv.v, (char *const *) childenv);
++	if (rc) {
++		failed_errno = rc;
++		cmd->pid = -1;
++		if (!(cmd->silent_exec_failure && rc == ENOENT))
++			error("cannot exec '%s': %s", cmd->args.v[0], strerror(rc));
++	} else {
++		failed_errno = 0;
++		if (cmd->clean_on_exit)
++			mark_child_for_cleanup(cmd->pid, cmd);
++	}
++
++	posix_spawn_file_actions_destroy(&actions);
++	posix_spawnattr_destroy(&attr);
++	strvec_clear(&argv);
++	free(childenv);
++}
++end_of_spawn:
++
++#elif !defined(GIT_WINDOWS_NATIVE)
+ {
+ 	int notify_pipe[2];
+ 	int null_fd = -1;

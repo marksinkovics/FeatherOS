@@ -26,3 +26,4 @@ deps/swift-syntax
 deps/swift-cmark
 deps/zlib
 deps/git
+deps/git.patch.applied

@@ -12,6 +12,7 @@ LIMINE_TAG="v8.7.0-binary"
 # from (src/user/swift_concurrency, src/user/swift_runtime).
 NINJA_TAG="v1.12.1"
 ZLIB_TAG="v1.3.1"
+GIT_TAG="v2.56.1"
 SWIFT_SOURCE_TAG="swift-$(cat "$SCRIPT_DIR/.swift-version")-RELEASE"
 PATH="$HOME/.local/bin:$PATH"
 export PATH
@@ -87,6 +88,7 @@ _usage() {
     printf 'CXX_EH_DEVICE_TEST=ON compiles the same test on the device with clang++ -fexceptions -frtti, links it with ld.lld and libfeatheros_eh.a, and runs it.\n'
     printf 'CXX_EH_TEST=ON builds tests/sdk/eh with -fexceptions -frtti against the SDK (libfeatheros_eh.a, needs a Swift toolchain'"'"'s clang) and runs it.\n'
     printf 'SDK_TEST=ON builds tests/sdk/hello (C and C++) against build/<arch>/sdk alone (the sdk action) and runs it from the FEATHERTOOLS disk; APP_TEST=ON runs the ELF files of FEATHER_APP_PROGRAMS (a : list) the same way, typing FEATHER_APP_COMMANDS and matching the lines of FEATHER_APP_EXPECT (tools/feather run).\n'
+    printf 'GIT_TEST=ON puts git (built by the git action, tools/git/) on the FEATHERTOOLS disk and runs init, config, add, commit, log, status, diff, branch and checkout in a repository on that disk.\n'
     printf 'ZLIB_TEST=ON puts ztest (built by the zlib action, tools/zlib/) on the FEATHERTOOLS disk and runs it: checksum vectors, compress and uncompress, a gzip header round trip, gzopen files and a 1 MiB deflate.\n'
     printf 'SH_TEST=ON runs the sh subset (src/user/sh/) in QEMU: quoting, substitution, control flow, pipes, redirects, functions, a shebang script and /bin/sh.\n'
     printf 'ONDEVICE_REAL_TEST=ON builds wc and calc from src/user on the device with ninja at ONDEVICE_REAL_OPT (default -O1) and compares them with the host-built programs.\n'
@@ -116,7 +118,7 @@ _usage() {
     printf 'POLISH_TEST=ON runs desktop with the shell and checks its notices; POLISH_PART=states (default): the almost-full disk and an app that quit; scale (with SCALE=200 SCREEN=1920x1080): the desktop, the gallery, a Terminal and the login screen against guirender.\n'
     printf 'SESSION_TEST=ON boots the session=desktop image headless with a password on the account (the disk'"'"'s feather) and checks the login and lock screens against guirender session (build it with ./build.sh unit-test first); SESSION_PART=lock (a wrong and a right password, Super+L, keys and a click that must not reach the window under the lock, the greeter, the compositor and desktop killed while locked; the default) session (no password and the desktop shell: log out, a hung window, log in again, restart, shut down) refuse (the same disk: an unsaved Notes cancels a log out, Log Out Anyway ends it) idle (the same disk with lock.idle=1: a key postpones the lock, then it locks and Enter opens) power (the same disk: the ACPI power button, pressed through QMP, opens the shell'"'"'s Shut Down dialog once, x86-64 only) zone (a password and /etc/timezone: the login and lock screens show local time) autologin (the password account with autologin=feather: the start-up login, lock, log out, a desktop restart and a second boot) restart (the compositor killed under the Calculator, also while locked: the window comes back with its digits) or mount (no password: T26, a hostile ext4 stick mounted, unmounted and ejected through desktop, and T30'"'"'s refused callers).\n'
     printf 'LIMINE_TIMEOUT=N makes the ISO'"'"'s Limine wait N seconds at its menu (default 0, which hides it).\n'
-    printf 'Actions: build, llvm-runtime (libc++, libc++abi, builtins), lld (ld.lld in build/<arch>/), llvm-tools (llvm-ar, llvm-mc), swift-syntax (the macro-plugin stack and the macroplugin program, SWIFT_SYNTAX_OPT=Onone|O), swift-in-swift (SwiftCompilerSources objects in build/<arch>/swift-compiler/), swift-frontend (the Swift compiler in build/<arch>/swift-frontend), swift-compiler-fetch (Swift compiler sources into deps/swift-compiler), ninja (build/<arch>/ninja), zlib (libz.a into build/<arch>/zlib and the SDK, build/<arch>/ztest), clang (C-only clang in build/<arch>/), sdk (build/<arch>/sdk), iso, run, test, smoke (iso and test without building), test-all, unit-test, unit-test-tsan,\n'
+    printf 'Actions: build, llvm-runtime (libc++, libc++abi, builtins), lld (ld.lld in build/<arch>/), llvm-tools (llvm-ar, llvm-mc), swift-syntax (the macro-plugin stack and the macroplugin program, SWIFT_SYNTAX_OPT=Onone|O), swift-in-swift (SwiftCompilerSources objects in build/<arch>/swift-compiler/), swift-frontend (the Swift compiler in build/<arch>/swift-frontend), swift-compiler-fetch (Swift compiler sources into deps/swift-compiler), ninja (build/<arch>/ninja), zlib (libz.a into build/<arch>/zlib and the SDK, build/<arch>/ztest), git (build/<arch>/git),  clang (C-only clang in build/<arch>/), sdk (build/<arch>/sdk), iso, run, test, smoke (iso and test without building), test-all, unit-test, unit-test-tsan,\n'
     printf '         benchmark, debug, desktop, all, clean, fullclean, command-line (prints what iso, or with\n'
     printf '         command-line-smoke what smoke, would put on the kernel command line and in limine.conf)\n'
 }
@@ -762,6 +764,30 @@ zlib_port() {
     "$SCRIPT_DIR/tools/zlib/build_zlib.sh" "$ARCH" "$(_build_dir)" test
 }
 
+# git, from the pinned release tag in deps/git; tools/git/git.patch is applied again from a clean
+# tree whenever it changes. Needs zlib. Writes build/<arch>/git (stripped; on no image by default).
+git_port() {
+    _require_arch
+    _require_tools git make
+    local src="$SCRIPT_DIR/deps/git"
+    local patch="$SCRIPT_DIR/tools/git/git.patch"
+    local applied="$SCRIPT_DIR/deps/git.patch.applied"
+    if [ ! -d "$src/.git" ]; then
+        _print "Fetching git ($GIT_TAG)"
+        rm -f "$applied"
+        git clone --quiet --branch="$GIT_TAG" --depth=1 https://github.com/git/git.git "$src"
+    fi
+    if ! cmp -s "$patch" "$applied"; then
+        _print "Patching git"
+        git -C "$src" checkout --quiet -- .
+        git -C "$src" clean -fdxq
+        if [ -s "$patch" ]; then git -C "$src" apply "$patch"; fi
+        cp "$patch" "$applied"
+    fi
+    zlib_port
+    "$SCRIPT_DIR/tools/git/build_git.sh" "$ARCH" "$(_build_dir)"
+}
+
 # A C-only clang for ARCH in build/<arch>/clang (stripped; on no image by default).
 clang() {
     _require_arch
@@ -1378,6 +1404,9 @@ smoke_test() {
     if _is_on "${ZLIB_TEST:-OFF}"; then
         smoke_args+=(--expect-zlib)
     fi
+    if _is_on "${GIT_TEST:-OFF}"; then
+        smoke_args+=(--expect-git)
+    fi
     if _is_on "${SH_TEST:-OFF}"; then
         smoke_args+=(--expect-sh)
     fi
@@ -1725,6 +1754,9 @@ for action in "${ACTIONS[@]}"; do
         zlib)
             zlib_port
             ;;
+        git)
+            git_port
+            ;;
         clang)
             clang
             ;;
@@ -1745,6 +1777,9 @@ for action in "${ACTIONS[@]}"; do
             fi
             if _is_on "${ZLIB_TEST:-OFF}"; then
                 zlib_port
+            fi
+            if _is_on "${GIT_TEST:-OFF}"; then
+                git_port
             fi
             if _is_on "${LLD_TEST:-OFF}" || _is_on "${SWIFT_EMBEDDED_TEST:-OFF}" \
                 || _is_on "${SWIFT_EMBEDDED_BIG_TEST:-OFF}" \

@@ -19,6 +19,7 @@ from smoke.cases.exception import CpuException
 from smoke.cases.exfat import ExFat
 from smoke.cases.fat32 import Fat32
 from smoke.cases.fonts import Fonts
+from smoke.cases.git import Git
 from smoke.cases.graphics import Graphics
 from smoke.cases.headroom import Headroom
 from smoke.cases.interrupt import Interrupt
@@ -281,6 +282,11 @@ SWITCHES = {
         "Run ninja (./build.sh ninja) from the toolchain disk: --version, an "
         "exported build.ninja that runs cp and cat, and a second run with "
         "nothing to do",
+    ),
+    "git": (
+        Git,
+        "Run git (./build.sh git) from the toolchain disk: init, config, add, "
+        "commit, log, status, diff, branch and checkout in a repository",
     ),
     "zlib": (
         Zlib,
