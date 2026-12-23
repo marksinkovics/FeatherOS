@@ -38,6 +38,8 @@ extern FILE* stderr;
 // have only one writer at a time, so opening it for writing twice fails with EBUSY.
 FILE* fopen(const char* path, const char* mode);
 FILE* fdopen(int descriptor, const char* mode);
+// A null path (changing the mode of the open file) fails with EINVAL.
+FILE* freopen(const char* path, const char* mode, FILE* stream);
 int fclose(FILE* stream);
 int fflush(FILE* stream);
 // Only the mode is used; the stream keeps its own buffer.

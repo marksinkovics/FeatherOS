@@ -32,6 +32,16 @@ Not found by a syntax check, from reading the sources:
 - **Build.** The Makefile cannot run on the device and needs no configure step. A `tools/git/build_git.sh` like `build_ninja.sh` compiles the object list (about 400 files, `LIB_OBJS`, `BUILTIN_OBJS`, `xdiff`, `reftable`, `sha1dc`, `compat/mmap.c`, `compat/regex` if used) with `<arch>-elf-gcc` against the SDK; a checked-in list generated once from `make -pn` avoids parsing the Makefile. The generated headers come from the host `make`, as above. Compile time was not measured.
 - **Patch size.** `tools/git/git.patch`: run-command.c (spawn branch), terminal.c, progress.c if no libc timer, `compat/` stubs; under 300 lines. Everything else is libc: `basename`, `dirname`, `utime`, `getpagesize`, `freopen`, `setitimer` or none, headers.
 
+## G1 result (2026-12-23)
+
+The libc gaps are closed (`docs/posix.md`, "Added for git"): `libgen.h`, `utime.h`, `paths.h`, `syslog.h`, `sys/param.h`, `sys/select.h`, `basename`, `dirname`, `utime` and `utimes` (`ENOSYS`: no kernel call sets file times), `setitimer` and `getitimer` (disarmed, nothing fires; `progress.c` compiles and shows no timer ticks), `getpagesize`, `freopen`, `getpass`, `execl*`, `REG_STARTEND` in `regexec`, `EPROTOTYPE`, `ECONNABORTED`, `SO_KEEPALIVE`. `tools/git/git_syntax_check.sh` on the fetched v2.56.1: 411 files, **0 with errors on both architectures** (was 22 of 411; the zlib header comes from `deps/zlib`). Only `netinet/tcp.h` is still shimmed empty, as no checked file needs its contents. `getpass` and `execl*` compile, so the patch list below no longer needs `terminal.c` or `progress.c`; `utime` failing means `git` prints a warning where it sets a file time (`copy.c` for `git clone` of local files, `commit-graph`, `pack-objects`).
+
+## G2 remaining work (build not started)
+
+- `tools/git/build_git.sh` and a `./build.sh --arch <arch> git` action: fetch `deps/git` (`git clone --depth 1 --branch v2.56.1`), run the host `make command-list.h config-list.h hook-list.h version-def.h GIT-VERSION-FILE`, compile the 411-file object list (checked in, generated once from `make -pn`) with `<arch>-elf-gcc` against the SDK and the `NO_*` defines of the syntax-check script, link with `libz.a`; about 3.4 MiB text, 0.07 MiB data, 0.4 MiB bss at `-O2`. Compile time not measured.
+- `tools/git/git.patch` (under 300 lines): run-command.c only is essential. In `start_command` (line 787) a `#ifdef FEATHEROS` branch beside the `GIT_WINDOWS_NATIVE` one replaces the `fork` block with `posix_spawn_file_actions_adddup2`/`addclose` for stdin, stdout, stderr and the notify pipe (8 actions per spawn are enough), `posix_spawnp` with the command's `argv` and `environ` (`cmd->env` merged as `prep_childenv` does), the error and `cmd->no_stdin` cases mapped to the same `failed_errno` path, and `wait_or_whine` unchanged. A `chdir` request (`cmd->dir`) uses `posix_spawnattr_setdirectory_np`. `start_async` stays on pthreads.
+- Unmeasured: `git init` and `git --version` on the device (the G2 checkpoint), `utime` warnings, `NO_MMAP` memory use on a large pack.
+
 ## Effort stages
 
 1. **G1 libc gaps** (R4 lane): `libgen.h`, `utime`, `getpagesize`, `freopen`, `sys/param.h`, `sys/select.h`, `paths.h`, `REG_STARTEND`; host and QEMU libc tests. Small.

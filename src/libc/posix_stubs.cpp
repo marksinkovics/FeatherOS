@@ -1,8 +1,14 @@
 #include <errno.h>
+#include <fcntl.h>
 #include <pwd.h>
+#include <stdarg.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <syslog.h>
+#include <termios.h>
+#include <utime.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/time.h>
@@ -122,6 +128,175 @@ unsigned int alarm(unsigned int /*seconds*/)
 {
     return 0;
 }
+
+namespace
+{
+
+constexpr size_t MaxExecArguments = 256;
+
+// Reads the null-terminated argument list after first; false when it does not fit.
+bool GatherArguments(const char* first, va_list list, const char* (&vector)[MaxExecArguments + 1],
+                     char* const** environment)
+{
+    size_t count = 0;
+    const char* argument = first;
+    while (argument != nullptr)
+    {
+        if (count == MaxExecArguments)
+        {
+            return false;
+        }
+        vector[count++] = argument;
+        argument = va_arg(list, const char*);
+    }
+    vector[count] = nullptr;
+    if (environment != nullptr)
+    {
+        *environment = va_arg(list, char* const*);
+    }
+    return true;
+}
+
+} // namespace
+
+int execl(const char* path, const char* argument, ...)
+{
+    const char* vector[MaxExecArguments + 1];
+    va_list list;
+    va_start(list, argument);
+    const bool fits = GatherArguments(argument, list, vector, nullptr);
+    va_end(list);
+    if (!fits)
+    {
+        errno = E2BIG;
+        return -1;
+    }
+    return execv(path, const_cast<char* const*>(vector));
+}
+
+int execlp(const char* file, const char* argument, ...)
+{
+    const char* vector[MaxExecArguments + 1];
+    va_list list;
+    va_start(list, argument);
+    const bool fits = GatherArguments(argument, list, vector, nullptr);
+    va_end(list);
+    if (!fits)
+    {
+        errno = E2BIG;
+        return -1;
+    }
+    return execvp(file, const_cast<char* const*>(vector));
+}
+
+int execle(const char* path, const char* argument, ...)
+{
+    const char* vector[MaxExecArguments + 1];
+    char* const* environment = nullptr;
+    va_list list;
+    va_start(list, argument);
+    const bool fits = GatherArguments(argument, list, vector, &environment);
+    va_end(list);
+    if (!fits)
+    {
+        errno = E2BIG;
+        return -1;
+    }
+    return execve(path, const_cast<char* const*>(vector), environment);
+}
+
+int getpagesize(void)
+{
+    return 4096;
+}
+
+char* getpass(const char* prompt)
+{
+    static char buffer[128];
+    int descriptor = open("/dev/tty", O_RDWR);
+    const bool own = descriptor >= 0;
+    if (!own)
+    {
+        descriptor = STDIN_FILENO;
+    }
+    struct termios saved;
+    const bool changed = tcgetattr(descriptor, &saved) == 0;
+    if (changed)
+    {
+        struct termios quiet = saved;
+        quiet.c_lflag &= ~static_cast<tcflag_t>(ECHO);
+        tcsetattr(descriptor, TCSAFLUSH, &quiet);
+    }
+    if (prompt != nullptr)
+    {
+        write(own ? descriptor : STDERR_FILENO, prompt, strlen(prompt));
+    }
+    size_t length = 0;
+    char byte;
+    while (read(descriptor, &byte, 1) == 1 && byte != '\n')
+    {
+        if (length < sizeof(buffer) - 1)
+        {
+            buffer[length++] = byte;
+        }
+    }
+    buffer[length] = '\0';
+    if (changed)
+    {
+        tcsetattr(descriptor, TCSAFLUSH, &saved);
+        write(own ? descriptor : STDERR_FILENO, "\n", 1);
+    }
+    if (own)
+    {
+        close(descriptor);
+    }
+    return buffer;
+}
+
+int utime(const char* /*path*/, const struct utimbuf* /*times*/)
+{
+    errno = ENOSYS;
+    return -1;
+}
+
+int utimes(const char* /*path*/, const struct timeval /*times*/[2])
+{
+    errno = ENOSYS;
+    return -1;
+}
+
+int setitimer(int which, const struct itimerval* /*value*/, struct itimerval* old_value)
+{
+    if (which < ITIMER_REAL || which > ITIMER_PROF)
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    if (old_value != nullptr)
+    {
+        *old_value = {};
+    }
+    return 0;
+}
+
+int getitimer(int which, struct itimerval* value)
+{
+    if (which < ITIMER_REAL || which > ITIMER_PROF || value == nullptr)
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    *value = {};
+    return 0;
+}
+
+void openlog(const char* /*identity*/, int /*options*/, int /*facility*/) {}
+
+void syslog(int /*priority*/, const char* /*format*/, ...) {}
+
+void vsyslog(int /*priority*/, const char* /*format*/, va_list /*arguments*/) {}
+
+void closelog(void) {}
 
 int mprotect(void* /*address*/, size_t /*length*/, int /*protection*/)
 {

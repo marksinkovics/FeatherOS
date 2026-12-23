@@ -30,6 +30,19 @@ int regcomp(regex_t* regex, const char* pattern, int flags)
 int regexec(const regex_t* regex, const char* text, size_t count, regmatch_t* matches, int flags)
 {
     const auto& program = *static_cast<const Regex::Program*>(regex->__program);
+    regoff_t base = 0;
+    size_t length;
+    if ((flags & REG_STARTEND) != 0)
+    {
+        base = matches[0].rm_so;
+        length = static_cast<size_t>(matches[0].rm_eo - base);
+        text += base;
+        flags &= ~REG_STARTEND;
+    }
+    else
+    {
+        length = strlen(text);
+    }
     Regex::Span* spans = nullptr;
     if (count > 0 && matches != nullptr)
     {
@@ -43,12 +56,14 @@ int regexec(const regex_t* regex, const char* text, size_t count, regmatch_t* ma
     {
         count = 0;
     }
-    const Regex::Status status = Regex::Execute(program, text, strlen(text), flags, spans, count);
+    const Regex::Status status = Regex::Execute(program, text, length, flags, spans, count);
     if (status == Regex::Status::Matched)
     {
         for (size_t index = 0; index < count; ++index)
         {
-            matches[index] = {spans[index].start, spans[index].end};
+            const bool unset = spans[index].start < 0;
+            matches[index] = {unset ? spans[index].start : spans[index].start + base,
+                              unset ? spans[index].end : spans[index].end + base};
         }
     }
     free(spans);

@@ -170,6 +170,16 @@ pid_t fork(void);
 int execve(const char* path, char* const arguments[], char* const environment[]);
 int execv(const char* path, char* const arguments[]);
 int execvp(const char* file, char* const arguments[]);
+// execl, execlp and execle gather their arguments up to a null pointer and call execv, execvp and
+// execve: ENOSYS as they are.
+int execl(const char* path, const char* argument, ...);
+int execlp(const char* file, const char* argument, ...);
+int execle(const char* path, const char* argument, ...);
+// 4096.
+int getpagesize(void);
+// Prompts on /dev/tty (standard input when that fails) and reads a line without turning echo off,
+// or with echo off when the terminal allows it; the result is in a static buffer.
+char* getpass(const char* prompt);
 // No timer delivers SIGALRM: alarm schedules nothing and returns 0.
 unsigned int alarm(unsigned int seconds);
 

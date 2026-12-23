@@ -473,6 +473,9 @@ char* strerror(int error)
     case EMSGSIZE:
         message = "Message too long";
         break;
+    case EPROTOTYPE:
+        message = "Protocol wrong type for socket";
+        break;
     case ENOPROTOOPT:
         message = "Protocol not available";
         break;
@@ -496,6 +499,9 @@ char* strerror(int error)
         break;
     case ENETUNREACH:
         message = "Network is unreachable";
+        break;
+    case ECONNABORTED:
+        message = "Software caused connection abort";
         break;
     case ECONNRESET:
         message = "Connection reset by peer";

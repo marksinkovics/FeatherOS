@@ -21,8 +21,8 @@ case "$ARCH" in
 esac
 rm -rf "$WORK/log" "$WORK/shim"
 mkdir -p "$WORK/log" "$WORK/shim/sys" "$WORK/shim/netinet"
-# Headers the libc lacks, shimmed empty so that the later errors show; each is a finding.
-SHIMMED=(netinet/tcp.h syslog.h utime.h libgen.h paths.h sys/param.h sys/select.h)
+# Headers the libc still lacks, shimmed empty so that the later errors show; each is a finding.
+SHIMMED=(netinet/tcp.h)
 for header in "${SHIMMED[@]}"; do : >"$WORK/shim/$header"; done
 
 defines=(-DNO_GETTEXT -DNO_ICONV -DNO_OPENSSL -DNO_CURL -DNO_EXPAT -DNO_MMAP -DNO_PTHREADS

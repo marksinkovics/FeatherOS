@@ -14,6 +14,7 @@
 #include <grp.h>
 #include <inttypes.h>
 #include <langinfo.h>
+#include <libgen.h>
 #include <locale.h>
 #include <limits.h>
 #include <malloc.h>
@@ -26,6 +27,12 @@
 #include <sched.h>
 #include <sched.h>
 #include <setjmp.h>
+#include <sys/select.h>
+#include <sys/param.h>
+#include <regex.h>
+#include <utime.h>
+#include <syslog.h>
+#include <paths.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <spawn.h>
@@ -5596,6 +5603,58 @@ void CheckToolchainFiles()
 
 } // namespace
 
+void CheckGitGaps()
+{
+    char path[32];
+    strcpy(path, "/usr/lib/");
+    Check(strcmp(basename(path), "lib") == 0, "basename drops a trailing slash");
+    strcpy(path, "/usr/lib/");
+    Check(strcmp(dirname(path), "/usr") == 0, "dirname of a path with a trailing slash");
+    strcpy(path, "name");
+    Check(strcmp(dirname(path), ".") == 0, "dirname of a bare name");
+    strcpy(path, "/");
+    Check(strcmp(basename(path), "/") == 0, "basename of the root");
+    Check(getpagesize() == 4096, "getpagesize");
+    Check(MAXPATHLEN == PATH_MAX && strcmp(_PATH_DEVNULL, "/dev/null") == 0, "param.h and paths.h");
+
+    struct itimerval timer = {{1, 0}, {1, 0}};
+    Check(setitimer(ITIMER_REAL, &timer, nullptr) == 0 && getitimer(ITIMER_REAL, &timer) == 0 &&
+              timer.it_value.tv_sec == 0,
+          "setitimer arms nothing");
+    errno = 0;
+    Check(setitimer(99, &timer, nullptr) == -1 && errno == EINVAL, "setitimer rejects a timer");
+    errno = 0;
+    struct utimbuf times = {0, 0};
+    Check(utime("/", &times) == -1 && errno == ENOSYS, "utime is not available");
+    openlog("libctest", LOG_PID, LOG_USER);
+    syslog(LOG_INFO, "ignored %d", 1);
+    closelog();
+    errno = 0;
+    Check(execl("/nonexistent", "x", static_cast<char*>(nullptr)) == -1 && errno == ENOSYS,
+          "execl goes to execv");
+
+    FILE* file = fopen(StreamFile, "w");
+    Check(file != nullptr && fputs("one\n", file) >= 0, "freopen setup");
+    FILE* again = freopen(StreamFile, "r", file);
+    char text[16];
+    Check(again == file && fgets(text, sizeof(text), again) != nullptr &&
+              strcmp(text, "one\n") == 0,
+          "freopen switches to reading");
+    Check(freopen("/nonexistent-dir/x", "r", again) == nullptr, "freopen of a missing file fails");
+
+    regex_t expression;
+    Check(regcomp(&expression, "b+", REG_EXTENDED) == 0, "regcomp for REG_STARTEND");
+    const char subject[] = "abbbcbb";
+    regmatch_t match = {4, 7};
+    Check(regexec(&expression, subject, 1, &match, REG_STARTEND) == 0 && match.rm_so == 5 &&
+              match.rm_eo == 7,
+          "REG_STARTEND reports offsets from the text");
+    match = {0, 1};
+    Check(regexec(&expression, subject, 1, &match, REG_STARTEND) == REG_NOMATCH,
+          "REG_STARTEND limits the search");
+    regfree(&expression);
+}
+
 int main(int argc, char** argv)
 {
     if (argc == 2 && (strcmp(argv[1], "-h") == 0 || strcmp(argv[1], "--help") == 0))
@@ -5744,6 +5803,7 @@ int main(int argc, char** argv)
     CheckScanning();
     CheckFloatingPoint();
     CheckAssert();
+    CheckGitGaps();
     printf("libctest: %llu checks passed\n", static_cast<unsigned long long>(passed_checks));
     return 0;
 }

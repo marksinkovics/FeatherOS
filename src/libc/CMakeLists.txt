@@ -54,6 +54,8 @@ add_library(featheros_c STATIC
     termios.cpp
     malloc.cpp
     netdb.cpp
+    libgen.cpp
+    path_name.cpp
     poll.cpp
     pthread.cpp
     regex.cpp

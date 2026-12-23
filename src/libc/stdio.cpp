@@ -400,6 +400,55 @@ FILE* fdopen(int descriptor, const char* mode)
     return NewStream(descriptor, flags);
 }
 
+FILE* freopen(const char* path, const char* mode, FILE* stream)
+{
+    unsigned flags;
+    uint64_t open_flags;
+    if (path == nullptr || !ParseMode(mode, &flags, &open_flags))
+    {
+        errno = EINVAL;
+        return nullptr;
+    }
+    const ListGuard list_guard(streams_lock);
+    const StreamGuard guard(stream->lock);
+    Settle(stream);
+    // A disk file has one writer: the old descriptor goes first, so the path may name its file.
+    const int target = stream->descriptor;
+    close(target);
+    const int fresh = FeatherOS::LibC::Check<int>(FeatherOS::User::OpenFile(path, open_flags));
+    if (fresh >= 0 && fresh != target)
+    {
+        const int moved = dup2(fresh, target);
+        close(fresh);
+        if (moved < 0)
+        {
+            stream->flags = 0;
+            return nullptr;
+        }
+    }
+    if (fresh < 0)
+    {
+        const int saved_errno = errno;
+        stream->flags = 0;
+        errno = saved_errno;
+        return nullptr;
+    }
+    struct stat status;
+    const bool console = fstat(stream->descriptor, &status) == 0 && S_ISCHR(status.st_mode);
+    stream->flags = flags | InUse | (console ? Console : 0U);
+    stream->buffering = console ? _IOLBF : _IOFBF;
+    stream->reading = false;
+    stream->pushback = NoPushback;
+    stream->length = 0;
+    stream->position = 0;
+    stream->offset = 0;
+    if ((flags & Append) != 0)
+    {
+        stream->offset = FileSize(stream);
+    }
+    return stream;
+}
+
 int fclose(FILE* stream)
 {
     const ListGuard list_guard(streams_lock);

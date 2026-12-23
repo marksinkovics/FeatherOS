@@ -157,7 +157,7 @@ Floating-point output is exact: it is computed with big integers, and matches gl
 - `%c`, `%s`, scansets (`%[...]`), `%n`, `%%`, assignment suppression (`%*d`) and field widths
 
 Not provided:
-- `tmpfile`, `tmpnam`, `popen` and `freopen`
+- `tmpfile`, `tmpnam` and `popen`
 - the wide-character functions
 
 Use `remove` and `fopen` in place of the file functions.
@@ -257,11 +257,17 @@ Differences:
 - **`sysconf`:** `_SC_NPROCESSORS_ONLN` and `_SC_NPROCESSORS_CONF` (the same, from `/proc/stat`), `_SC_PAGESIZE`, `_SC_OPEN_MAX` (the soft `RLIMIT_NOFILE` limit, through `getrlimit`), `_SC_ARG_MAX` (16384) and `_SC_GETPW_R_SIZE_MAX` (1024); other names fail with `EINVAL`.
 - **Host name:** `gethostname` gives `"featheros"` (`ENAMETOOLONG` when it does not fit with its terminator, `HOST_NAME_MAX` 64); `sethostname` fails with `ENOSYS`. `uname` in `sys/utsname.h` reports `FeatherOS`, that host name, release and version `0` and the machine (`x86_64` or `aarch64`).
 - **Record locks:** `fcntl` with `F_GETLK`, `F_SETLK` and `F_SETLKW` and `struct flock` checks the descriptor (`EBADF`), the pointer (`EFAULT`) and `l_type` (`EINVAL`), then always grants the lock: nothing records or enforces one, and `F_GETLK` always answers `F_UNLCK`.
-- **Declared for ported programs, not working:** `fork`, `execve`, `execv` and `execvp` fail with `ENOSYS`, since processes start with `posix_spawn`; `alarm` schedules nothing and returns 0.
+- **Declared for ported programs, not working:** `fork`, `execve`, `execv` and `execvp` fail with `ENOSYS`, since processes start with `posix_spawn`; `alarm` schedules nothing and returns 0. `execl`, `execlp` and `execle` gather up to 256 arguments and call `execv`, `execvp` and `execve`, so they fail the same way. Added for git (D4 G1):
+- `getpagesize` returns 4096; `getpass` prompts on `/dev/tty` (standard input when that fails), reads a line of up to 127 bytes with echo off when the terminal allows it, result in a static buffer.
+- `sys/time.h` `setitimer` and `getitimer` (`ITIMER_REAL`, `ITIMER_VIRTUAL`, `ITIMER_PROF`, `struct itimerval`): like `alarm`, nothing fires; `setitimer` reports a disarmed old timer and returns 0, `getitimer` a disarmed one, another timer number is `EINVAL`.
+- `utime.h` `utime` and `sys/time.h` `utimes` fail with `ENOSYS`: the kernel has no call that sets file times (a change needs a call taking a path and two times, and the file systems to store them).
+- `libgen.h` `basename` and `dirname`, the POSIX versions that may modify their argument (`src/libc/path_name.cpp`, host-tested with the POSIX table).
+- `syslog.h` `openlog`, `syslog`, `vsyslog` and `closelog` do nothing. `paths.h` (`_PATH_BSHELL` is `/system/shell`, `_PATH_DEVNULL`, `_PATH_TTY`, `_PATH_TMP`), `sys/param.h` (`MAXPATHLEN`, `MAXHOSTNAMELEN`, `MIN`, `MAX`) and `sys/select.h` (an include of `signal.h` and `sys/time.h` only; `select` is not provided, use `poll`).
+- `stdio.h` `freopen` with a path (a null path is `EINVAL`); it keeps the stream and its descriptor number, so it also redirects `stdin`, `stdout` and `stderr`. `errno.h` gains `EPROTOTYPE` and `ECONNABORTED`; `SO_KEEPALIVE` exists as a name and `setsockopt` rejects it.
 - **`sbrk`:** moves the end of the heap that `malloc` also uses. A negative increment returns the whole pages above the new end to the kernel, and going below the heap's start fails with `EINVAL`. `malloc` never lowers the break below memory a program got from `sbrk` itself. `brk` is not provided.
 
 Not provided:
-- `execl*`, `execle`, `fexecve` and `vfork` (the declared `fork` and `exec*` fail, above)
+- `fexecve` and `vfork` (the declared `fork` and `exec*` fail, above)
 - `fstatat`, `unlinkat` and the other `*at` functions but `openat`, `readlinkat`, `symlinkat`, `linkat`, `renameat` and `renameat2`
 - The account functions (`getpwnam`, `getgrnam`; no account files yet)
 - `setreuid`, `setregid`, `setgroups` and `initgroups` (a spawner chooses a child's groups with `posix_spawnattr_setcredentials_np`)
@@ -324,7 +330,7 @@ A `pid` of -1 waits for any child `posix_spawn` started, 0 for one in the caller
 
 ### `regex.h`
 
-`regcomp`, `regexec`, `regerror` and `regfree`, with POSIX's basic and extended syntax, `REG_EXTENDED`, `REG_ICASE`, `REG_NEWLINE`, `REG_NOSUB`, `REG_NOTBOL` and `REG_NOTEOL`, glibc's values for the flags and error codes, and `RE_DUP_MAX` of 255. The engine is in `src/libc/regex_engine.cpp`: a pattern compiles to a program that a Thompson simulation runs in time proportional to the text times the program, so patterns such as `(a*)*b` cannot take exponential time.
+`regcomp`, `regexec`, `regerror` and `regfree`, with POSIX's basic and extended syntax, `REG_EXTENDED`, `REG_ICASE`, `REG_NEWLINE`, `REG_NOSUB`, `REG_NOTBOL`, `REG_NOTEOL` and `REG_STARTEND` (the match runs over `text[rm_so, rm_eo)` of `matches[0]`, offsets stay relative to `text`), glibc's values for the flags and error codes, and `RE_DUP_MAX` of 255. The engine is in `src/libc/regex_engine.cpp`: a pattern compiles to a program that a Thompson simulation runs in time proportional to the text times the program, so patterns such as `(a*)*b` cannot take exponential time.
 
 - **Matching:** bytes in the C locale. Bracket expressions take ranges by byte value, the twelve `[:class:]` names, and `[=c=]` and `[.c.]` only for a single byte. `REG_ICASE` folds ASCII letters.
 - **The whole match** is the leftmost and then longest, as POSIX requires. **Subexpressions** are the first assignment found when alternatives are tried from left to right and repetitions take as much as they can, within that match; POSIX asks for each subexpression in turn to be the longest, which differs for patterns such as `(a|ab)(c|bcd)(d*)` against `abcd` (`a`, `bcd` and the empty string here, `ab`, `c` and `d` by POSIX). A repeated subexpression reports its last iteration, and those nested in it only what matched within that iteration.

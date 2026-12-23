@@ -46,6 +46,8 @@ struct sockaddr_storage
 // getsockopt only: the error a non-blocking connect ended with, or a connected UDP socket's from
 // an ICMP message, which reading clears; 0 for none.
 #define SO_ERROR 4
+// The name exists so that programs compile; setsockopt fails with ENOPROTOOPT.
+#define SO_KEEPALIVE 9
 // getsockopt only, on local sockets: struct ucred with the process ID of whoever made the peer, and
 // the effective user and group they had when they called connect, listen or socketpair. A
 // socketpair end reports 0xFFFFFFFF for both: the pair says nothing about who holds the other end.
