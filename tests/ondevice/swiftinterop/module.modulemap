@@ -1,0 +1,5 @@
+module InteropDemo {
+    header "interop_demo.h"
+    requires cplusplus
+    export *
+}

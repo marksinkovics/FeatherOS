@@ -47,6 +47,8 @@ TOGGLES = (
     "SWIFT_FULL_BIG_TEST",
     "SWIFT_FULL_PROBE_TEST",
     "SWIFT_MACRO_DEVICE_TEST",
+    "SWIFT_INTEROP_TEST",
+    "SWIFT_GUI_DEVICE_TEST",
     "SWIFT_FULL_BIG_OPT",
     "NINJA_TEST",
     "ZLIB_TEST",
@@ -942,6 +944,10 @@ CASES = [
     *Both(718, "swift_full_big", SWIFT_FULL_BIG_TEST=ON),
     *Both(750, "swift_macro_device", SWIFT_MACRO_DEVICE_TEST=ON),
     *Both(752, "swift_full_probe", SWIFT_FULL_PROBE_TEST=ON),
+    # A Swift program calling C++ headers, compiled on the device (L4 stage 4).
+    *Both(754, "swift_interop", SWIFT_INTEROP_TEST=ON),
+    # A Swift window program on the C++ toolkit, built on the device.
+    *Both(756, "swift_gui_device", SWIFT_GUI_DEVICE_TEST=ON),
     # An old disk tightened at its first boot (security design T27).
     *Both(884, "migration", MIGRATION_TEST=ON),
     # The recovery word: a uid 0 shell on tty1 and no services.
@@ -1216,6 +1222,12 @@ LLVM_TOOL_ACTIONS = (
     ("SWIFT_MACRO_DEVICE_TEST", "lld"),
     ("SWIFT_MACRO_DEVICE_TEST", "swift-frontend"),
     ("SWIFT_MACRO_DEVICE_TEST", "swift-syntax"),
+    ("SWIFT_INTEROP_TEST", "lld"),
+    ("SWIFT_INTEROP_TEST", "swift-frontend"),
+    ("SWIFT_INTEROP_TEST", "sdk"),
+    ("SWIFT_GUI_DEVICE_TEST", "lld"),
+    ("SWIFT_GUI_DEVICE_TEST", "swift-frontend"),
+    ("SWIFT_GUI_DEVICE_TEST", "sdk"),
     ("NINJA_TEST", "ninja"),
     ("ZLIB_TEST", "zlib"),
     ("ONDEVICE_BUILD_TEST", "sdk"),

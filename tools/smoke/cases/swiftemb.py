@@ -107,6 +107,8 @@ class SwiftEmbedded(Case):
     compile_response = COMPILE_RESPONSE_FILE
     link_response = LINK_RESPONSE_FILE
     full = False
+    cxx = False
+    user_sdk = False
     timeout = SHELL_TIMEOUT_SECONDS
     serial_input = True
     passed = (
@@ -159,6 +161,8 @@ class SwiftEmbedded(Case):
             swift_full_dir=build_dir / "src/user/swift_runtime"
             if self.full
             else None,
+            swift_cxx=self.cxx,
+            user_sdk=self.user_sdk,
         )
 
     def Stop(self):

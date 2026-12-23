@@ -1,0 +1,6 @@
+interop-color green true answer 42
+interop-point 4 6 equal true
+interop-box 7
+interop-squares 1 4 9 16
+interop-string hello, swift equal true
+swift-interop-ok

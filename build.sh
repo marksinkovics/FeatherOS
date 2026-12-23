@@ -74,6 +74,7 @@ _usage() {
     printf 'SWIFT_EMBEDDED_TEST=ON compiles an Embedded Swift file on the device with swift-frontend, links it with ld.lld and runs it (needs the lld and swift-frontend actions).\n'
     printf 'SWIFT_FULL_TEST=ON the same with a full (not Embedded) Swift hello file.\n'
     printf 'SWIFT_FULL_BIG_TEST=ON compiles a 150-line full-Swift program (SWIFT_FULL_BIG_OPT=O for -O) and compares its output with a host run.\n'
+    printf 'SWIFT_INTEROP_TEST=ON compiles a Swift program that calls C++ headers (-cxx-interoperability-mode) on the device and runs it; SWIFT_GUI_DEVICE_TEST=ON does the same for a window program against the C++ toolkit and drives it under the desktop with uitest.\n'
     printf 'SWIFT_FULL_PROBE_TEST=ON compiles three full-Swift probe programs (actors and task groups, regex literals, property wrappers and result builders) with -O.\n'
     printf 'SWIFT_EMBEDDED_BIG_TEST=ON the same with a 130-line file (protocols, generics, arrays).\n'
     printf 'SWIFT_FRONTEND_TEST=ON runs swift-frontend -version (built by the swift-frontend action) from a FEATHERTOOLS disk under a 512 MiB page limit.\n'
@@ -1365,6 +1366,12 @@ smoke_test() {
     if _is_on "${SWIFT_MACRO_DEVICE_TEST:-OFF}"; then
         smoke_args+=(--expect-swiftmacro)
     fi
+    if _is_on "${SWIFT_INTEROP_TEST:-OFF}"; then
+        smoke_args+=(--expect-swiftinterop)
+    fi
+    if _is_on "${SWIFT_GUI_DEVICE_TEST:-OFF}"; then
+        smoke_args+=(--expect-swiftguidevice)
+    fi
     if _is_on "${NINJA_TEST:-OFF}"; then
         smoke_args+=(--expect-ninja)
     fi
@@ -1731,6 +1738,8 @@ for action in "${ACTIONS[@]}"; do
             KERNEL_TESTS=ON
             build
             if _is_on "${SDK_TEST:-OFF}" || _is_on "${SDK_GUI_TEST:-OFF}" \
+                || _is_on "${SWIFT_INTEROP_TEST:-OFF}" \
+                || _is_on "${SWIFT_GUI_DEVICE_TEST:-OFF}" \
                 || _is_on "${CXX_EH_TEST:-OFF}"; then
                 sdk
             fi
@@ -1742,7 +1751,9 @@ for action in "${ACTIONS[@]}"; do
                 || _is_on "${SWIFT_FULL_TEST:-OFF}" \
                 || _is_on "${SWIFT_FULL_BIG_TEST:-OFF}" \
                 || _is_on "${SWIFT_FULL_PROBE_TEST:-OFF}" \
-                || _is_on "${SWIFT_MACRO_DEVICE_TEST:-OFF}"; then
+                || _is_on "${SWIFT_MACRO_DEVICE_TEST:-OFF}" \
+                || _is_on "${SWIFT_INTEROP_TEST:-OFF}" \
+                || _is_on "${SWIFT_GUI_DEVICE_TEST:-OFF}"; then
                 lld
             fi
             if _is_on "${SWIFT_PLUGIN_TEST:-OFF}" || _is_on "${SWIFT_MACRO_DEVICE_TEST:-OFF}"; then
@@ -1753,7 +1764,9 @@ for action in "${ACTIONS[@]}"; do
                 || _is_on "${SWIFT_FULL_TEST:-OFF}" \
                 || _is_on "${SWIFT_FULL_BIG_TEST:-OFF}" \
                 || _is_on "${SWIFT_FULL_PROBE_TEST:-OFF}" \
-                || _is_on "${SWIFT_MACRO_DEVICE_TEST:-OFF}"; then
+                || _is_on "${SWIFT_MACRO_DEVICE_TEST:-OFF}" \
+                || _is_on "${SWIFT_INTEROP_TEST:-OFF}" \
+                || _is_on "${SWIFT_GUI_DEVICE_TEST:-OFF}"; then
                 clang
                 swift_frontend
             fi

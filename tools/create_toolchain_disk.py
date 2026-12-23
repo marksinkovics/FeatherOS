@@ -42,6 +42,7 @@ CLANG_VERSION = "21"
 # The freestanding headers a C program needs; the rest of clang's Headers
 # directory is intrinsics for the host's CPU (megabytes).
 RESOURCE_HEADERS = (
+    "__float_*.h",
     "__stdarg_*.h",
     "__stddef_*.h",
     "float.h",
@@ -73,6 +74,19 @@ SWIFT_FULL_LINK_INPUTS = (
     "libfeatheros_swift_full_concurrency.a",
     "libfeatheros_swift_full_string_processing.a",
     "libfeatheros_swift_runtime.a",
+)
+SWIFT_CXX_MODULES = ("Cxx", "CxxStdlib")
+SWIFT_CXX_LINK_INPUTS = (
+    "libfeatheros_swift_full_cxx.a",
+    "libfeatheros_swift_full_cxx_stdlib.a",
+)
+SWIFT_CXX_SHIMS = (
+    "libcxxshim.h",
+    "libcxxshim.modulemap",
+    "libcxxstdlibshim.h",
+)
+LIBCXX_MODULE_MAP = (
+    Path(__file__).resolve().parents[1] / "src/libcxx/swift/module.modulemap"
 )
 SWIFT_LIBC_MODULE_MAP = Path(__file__).resolve().parents[1] / "src/libc/swift"
 
@@ -157,6 +171,19 @@ def parse_arguments():
         "to /lib/swift/full and the objects and archives a full-Swift link "
         "needs to /lib/swift-full",
     )
+    parser.add_argument(
+        "--swift-cxx",
+        action="store_true",
+        help="with --swift-full-dir and --swift-toolchain: the Cxx and "
+        "CxxStdlib modules and archives, the toolchain's libcxx shims and the "
+        "libc++ module map for C++ interoperability (/swift-cxx)",
+    )
+    parser.add_argument(
+        "--user-sdk",
+        action="store_true",
+        help="with --sdk-dir: the toolkit headers (include/user) to "
+        "/include/user and libfeatheros_user.a to /lib",
+    )
     parser.add_argument("--swift-triple", default=None)
     parser.add_argument(
         "--volume-only",
@@ -208,6 +235,19 @@ def find_extra(arguments):
                 extra.append(
                     (path, Path("include/c++") / path.relative_to(cxx))
                 )
+        if arguments.user_sdk:
+            user = Path(sdk) / "include" / "user"
+            for path in sorted(user.rglob("*")):
+                if path.is_file():
+                    extra.append(
+                        (path, Path("include/user") / path.relative_to(user))
+                    )
+            extra.append(
+                (
+                    Path(sdk) / "lib" / "libfeatheros_user.a",
+                    Path("lib/libfeatheros_user.a"),
+                )
+            )
         for name in SDK_LIBRARIES:
             path = Path(sdk) / "lib" / name
             if path.is_file():
@@ -282,7 +322,12 @@ def find_swift_extra(arguments):
                     )
     full = arguments.swift_full_dir
     if full is not None:
-        for name in SWIFT_FULL_MODULES:
+        modules = SWIFT_FULL_MODULES
+        link_inputs = SWIFT_FULL_LINK_INPUTS
+        if arguments.swift_cxx:
+            modules += SWIFT_CXX_MODULES
+            link_inputs += SWIFT_CXX_LINK_INPUTS
+        for name in modules:
             source = (
                 Path(full)
                 / "module"
@@ -297,7 +342,7 @@ def find_swift_extra(arguments):
                     / source.name,
                 )
             )
-        for name in SWIFT_FULL_LINK_INPUTS:
+        for name in link_inputs:
             extra.append(
                 (Path(full) / name, Path("lib/swift-full") / Path(name).name)
             )
@@ -317,6 +362,14 @@ def find_swift_extra(arguments):
         )
         if tables.is_file():
             extra.append((tables, Path("lib") / tables.name))
+        if arguments.swift_cxx:
+            for name in SWIFT_CXX_SHIMS:
+                extra.append(
+                    (
+                        Path(toolchain) / "lib/swift/embedded" / name,
+                        Path("lib/swift/embedded") / name,
+                    )
+                )
     return extra
 
 
@@ -346,6 +399,15 @@ def build_tree(source, arguments):
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, target)
         target.chmod(0o644)
+    if arguments.swift_cxx:
+        # The std module's headers sit at /include/c++ here, not next to it.
+        target = source / "swift-cxx" / "module.modulemap"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(
+            LIBCXX_MODULE_MAP.read_text().replace(
+                '"../include/', '"../include/c++/'
+            )
+        )
     (source / "VERSION").write_text(arguments.version + "\n")
     for path in [source, *source.rglob("*")]:
         os.utime(

@@ -75,6 +75,7 @@ from smoke.cases.swiftemb import (
     SwiftMacroDevice,
 )
 from smoke.cases.swiftfrontend import SwiftFrontend
+from smoke.cases.swiftinterop import SwiftGuiDevice, SwiftInteropRun
 from smoke.cases.swiftplugin import SwiftPlugin
 from smoke.cases.timer import Timer
 from smoke.cases.timezone import Timezone
@@ -252,6 +253,18 @@ SWITCHES = {
         SwiftFullProbe,
         "swift-frontend compiles three full-Swift probe programs (actors, "
         "regex, wrappers/builders/key paths), ld.lld links them, they run",
+    ),
+    "swiftinterop": (
+        SwiftInteropRun,
+        "swift-frontend compiles a Swift program that calls C++ headers "
+        "(C++ interoperability) on the toolchain disk, ld.lld links it, "
+        "it runs",
+    ),
+    "swiftguidevice": (
+        SwiftGuiDevice,
+        "swift-frontend compiles a Swift window program against the C++ "
+        "toolkit on the toolchain disk, ld.lld links it, uitest drives it "
+        "under the desktop",
     ),
     "swiftfrontend": (
         SwiftFrontend,

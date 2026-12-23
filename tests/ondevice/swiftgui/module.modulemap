@@ -1,0 +1,5 @@
+module SwiftGui {
+    header "swift_gui.h"
+    requires cplusplus
+    export *
+}

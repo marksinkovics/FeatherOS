@@ -20,6 +20,8 @@ def BuildDisk(
     swift_full_dir=None,
     sdk_toolkit=False,
     strip_tool=None,
+    swift_cxx=False,
+    user_sdk=False,
 ):
     command = [
         sys.executable,
@@ -46,6 +48,10 @@ def BuildDisk(
         command.append("--sdk-toolkit")
     if strip_tool is not None:
         command += ["--strip-tool", str(strip_tool)]
+    if swift_cxx:
+        command += ["--swift-cxx"]
+    if user_sdk:
+        command += ["--user-sdk"]
     if swift_triple is not None:
         command += ["--swift-triple", swift_triple]
     for program in programs:
