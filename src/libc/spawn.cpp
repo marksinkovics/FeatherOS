@@ -298,8 +298,8 @@ void BuildRequest(const posix_spawnattr_t& attributes, uint64_t flags,
 
 } // namespace
 
-int posix_spawn(pid_t* pid, const char* path, const posix_spawn_file_actions_t* file_actions,
-                const posix_spawnattr_t* attributes, char* const argv[], char* const envp[])
+static int SpawnOnce(pid_t* pid, const char* path, const posix_spawn_file_actions_t* file_actions,
+                     const posix_spawnattr_t* attributes, char* const argv[], char* const envp[])
 {
     uint64_t flags = 0;
     FeatherOS::User::SpawnRequest request = {};
@@ -363,6 +363,107 @@ int posix_spawn(pid_t* pid, const char* path, const posix_spawn_file_actions_t* 
         *pid = static_cast<pid_t>(child);
     }
     return 0;
+}
+
+int posix_spawn(pid_t* pid, const char* path, const posix_spawn_file_actions_t* file_actions,
+                const posix_spawnattr_t* attributes, char* const argv[], char* const envp[])
+{
+    int error = SpawnOnce(pid, path, file_actions, attributes, argv, envp);
+    char system_path[PATH_MAX];
+    if (error == ENOENT)
+    {
+        const char* name = nullptr;
+        if (strncmp(path, "/bin/", 5) == 0)
+        {
+            name = path + 5;
+        }
+        else if (strncmp(path, "/usr/bin/", 9) == 0)
+        {
+            name = path + 9;
+        }
+        if (name != nullptr && *name != '\0' && strchr(name, '/') == nullptr &&
+            strlen(name) + 9 < sizeof(system_path))
+        {
+            strcpy(system_path, "/system/");
+            strcat(system_path, name);
+            path = system_path;
+            error = SpawnOnce(pid, path, file_actions, attributes, argv, envp);
+        }
+    }
+    if (error != ENOEXEC)
+    {
+        return error;
+    }
+    const int file = open(path, O_RDONLY);
+    if (file < 0)
+    {
+        return error;
+    }
+    char head[128];
+    const ssize_t count = read(file, head, sizeof(head) - 1);
+    close(file);
+    if (count < 3 || head[0] != '#' || head[1] != '!')
+    {
+        return error;
+    }
+    head[count] = '\0';
+    char* end = strchr(head, '\n');
+    if (end != nullptr)
+    {
+        *end = '\0';
+    }
+    char* interpreter = head + 2;
+    while (*interpreter == ' ' || *interpreter == '\t')
+    {
+        ++interpreter;
+    }
+    char* option = interpreter;
+    while (*option != '\0' && *option != ' ' && *option != '\t')
+    {
+        ++option;
+    }
+    char* tail = nullptr;
+    if (*option != '\0')
+    {
+        *option++ = '\0';
+        while (*option == ' ' || *option == '\t')
+        {
+            ++option;
+        }
+        tail = option;
+        char* stop = tail + strlen(tail);
+        while (stop > tail && (stop[-1] == ' ' || stop[-1] == '\t' || stop[-1] == '\r'))
+        {
+            *--stop = '\0';
+        }
+        if (*tail == '\0')
+        {
+            tail = nullptr;
+        }
+    }
+    if (*interpreter == '\0')
+    {
+        return error;
+    }
+    constexpr size_t MaximumArguments = 64;
+    char* arguments[MaximumArguments];
+    size_t used = 0;
+    arguments[used++] = interpreter;
+    if (tail != nullptr)
+    {
+        arguments[used++] = tail;
+    }
+    arguments[used++] = const_cast<char*>(path);
+    for (size_t index = 1; argv != nullptr && argv[index] != nullptr; ++index)
+    {
+        if (used + 1 >= MaximumArguments)
+        {
+            return E2BIG;
+        }
+        arguments[used++] = argv[index];
+    }
+    arguments[used] = nullptr;
+    return posix_spawn(pid, interpreter, file_actions, attributes, arguments, envp);
 }
 
 int posix_spawnp(pid_t* pid, const char* file, const posix_spawn_file_actions_t* file_actions,

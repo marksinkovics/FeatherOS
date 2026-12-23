@@ -53,6 +53,7 @@ from smoke.cases.screen_size import ScreenResizeCase, ScreenSize
 from smoke.cases.screenshot import Screenshot
 from smoke.cases.security import Security
 from smoke.cases.session import SessionCase
+from smoke.cases.sh import Sh
 from smoke.cases.shell import Shell
 from smoke.cases.shell_ui import ShellUi
 from smoke.cases.smp import Smp
@@ -230,6 +231,11 @@ SWITCHES = {
         SwiftFrontend,
         "Run swift-frontend (./build.sh swift-frontend) from the FEATHERTOOLS "
         "disk under a 512 MiB page limit: -version",
+    ),
+    "sh": (
+        Sh,
+        "Run the sh subset: quoting, substitution, control flow, pipes, "
+        "redirects, functions, a shebang script and /bin/sh.",
     ),
     "ninja": (
         Ninja,

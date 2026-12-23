@@ -258,6 +258,9 @@ add_executable(featheros_unit_tests
     user/auth_test_disk_tests.cpp
     user/security_names_tests.cpp
     user/file_copy_tests.cpp
+    user/sh_interpreter_tests.cpp
+    user/sh_syntax_tests.cpp
+    user/sh_words_tests.cpp
     user/file_mode_tests.cpp
     support/picture_dump.cpp
     user/font_data_tests.cpp
@@ -647,6 +650,11 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/calculator.cpp"
     "${FEATHEROS_ROOT}/src/user/calendar.cpp"
     "${FEATHEROS_ROOT}/src/user/command_line.cpp"
+    "${FEATHEROS_ROOT}/src/user/sh/builtins.cpp"
+    "${FEATHEROS_ROOT}/src/user/sh/interpreter.cpp"
+    "${FEATHEROS_ROOT}/src/user/sh/syntax.cpp"
+    "${FEATHEROS_ROOT}/src/user/sh/test_command.cpp"
+    "${FEATHEROS_ROOT}/src/user/sh/words.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/client/access_provider.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/client/access_reader.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/client/connection.cpp"

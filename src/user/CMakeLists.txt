@@ -16,7 +16,7 @@ set(FEATHEROS_PROGRAMS
     compositor:desktop/compositor/compositor wintest:wintest sleeptest:sleeptest elements:elements dragtest:dragtest
     chmod:chmod chown:chown id:id whoami:whoami passwd:passwd login:login useradd:useradd sectest:sectest mounttest:mounttest limittest:limittest viewtest:viewtest settest:settest sudo:sudo su:su service:service sysconf:sysconf withpages:withpages
     trash:trash desktop:desktop_main launch:launch deskshell:shell_main greeter:greeter_main sessiontest:sessiontest notes:notes calculator:calculator_app viewer:viewer taskmanager:tasks_app settings:settings_app files:files_app terminal:terminal_app uitest:uitest screenshot:screenshot portal:desktop/portal/portal_main portaltest:portaltest grantprobe:grantprobe
-    timezone:timezone
+    timezone:timezone sh:sh/main
 )
 if (FEATHEROS_PROBE)
     list(APPEND FEATHEROS_PROGRAMS probe:probe nicdbg:nicdbg)
@@ -146,6 +146,11 @@ add_library(featheros_user_support STATIC
     apps/terminal/session.cpp
     calculator.cpp
     command_line.cpp
+    sh/builtins.cpp
+    sh/interpreter.cpp
+    sh/syntax.cpp
+    sh/test_command.cpp
+    sh/words.cpp
     desktop/client/access_provider.cpp
     desktop/client/access_reader.cpp
     desktop/client/connection.cpp

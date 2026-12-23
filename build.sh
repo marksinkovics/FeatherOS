@@ -84,6 +84,7 @@ _usage() {
     printf 'CXX_EH_TEST=ON builds tests/sdk/eh with -fexceptions -frtti against the SDK (libfeatheros_eh.a, needs a Swift toolchain'"'"'s clang) and runs it.\n'
     printf 'SDK_TEST=ON builds tests/sdk/hello (C and C++) against build/<arch>/sdk alone (the sdk action) and runs it from the FEATHERTOOLS disk; APP_TEST=ON runs the ELF files of FEATHER_APP_PROGRAMS (a : list) the same way, typing FEATHER_APP_COMMANDS and matching the lines of FEATHER_APP_EXPECT (tools/feather run).\n'
     printf 'ZLIB_TEST=ON puts ztest (built by the zlib action, tools/zlib/) on the FEATHERTOOLS disk and runs it: checksum vectors, compress and uncompress, a gzip header round trip, gzopen files and a 1 MiB deflate.\n'
+    printf 'SH_TEST=ON runs the sh subset (src/user/sh/) in QEMU: quoting, substitution, control flow, pipes, redirects, functions, a shebang script and /bin/sh.\n'
     printf 'NINJA_TEST=ON puts ninja (built by the ninja action, tools/ninja/) on the FEATHERTOOLS disk and runs it: --version, an exported build.ninja whose rules run cp and cat, a second run with nothing to do, and -t clean.\n'
     printf 'CLANG_BIG_TEST=ON is CLANG_LINK_TEST with a generated 2000-function C file.\n'
     printf 'CLANG_LINK_TEST=ON puts clang, ld.lld, the SDK (headers, libfeatheros_c.a, crt0.o) and clang'"'"'s freestanding headers on the FEATHERTOOLS disk, compiles a C file that includes <stdio.h> and <stdint.h> under a 1 GiB page limit, links it with ld.lld and runs it.\n'
@@ -1343,6 +1344,9 @@ smoke_test() {
     fi
     if _is_on "${ZLIB_TEST:-OFF}"; then
         smoke_args+=(--expect-zlib)
+    fi
+    if _is_on "${SH_TEST:-OFF}"; then
+        smoke_args+=(--expect-sh)
     fi
     if _is_on "${SHELL_UI_TEST:-OFF}"; then
         smoke_args+=(--expect-shell-ui)

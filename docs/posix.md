@@ -284,7 +284,8 @@ Not provided:
 - **Arguments:** the kernel always makes the path its `argv[0]`, or the bare name for a program in `/system`.
 - **Errors:** the path or an argument containing a double quote fails with `EINVAL`. A command line or environment over the limits fails with `E2BIG`; the path counts toward the 1023-character command line (16 words at most), and must resolve to at most 1023 characters with components of at most `NAME_MAX` (`ENAMETOOLONG`). A path of up to about 1000 characters therefore fits as an argument.
 - **Console:** by default the child takes the console until it exits.
-- **PATH:** `posix_spawnp` runs the first regular file it finds in the directories of the caller's `PATH`, or `/bin:/sbin:/system` when `PATH` is unset; empty entries are skipped rather than meaning the working directory. A file name holding a `/` is used as it is. Unlike `execvp`, a file that is not a program is not run as a shell script; `posix_spawnp` returns `ENOEXEC`.
+- **Scripts and `/bin`:** when the kernel returns `ENOEXEC` and the file starts with `#!interpreter [one argument]`, `posix_spawn` starts the interpreter with the script path and the remaining arguments (at most 64 arguments). A missing `/bin/<name>` or `/usr/bin/<name>` is retried as `/system/<name>`, so `#!/bin/sh` and `/bin/sh -c` find the `sh` program.
+- **PATH:** `posix_spawnp` runs the first regular file it finds in the directories of the caller's `PATH`, or `/bin:/sbin:/system` when `PATH` is unset; empty entries are skipped rather than meaning the working directory. A file name holding a `/` is used as it is. A file that is not a program but starts with `#!` is run through its interpreter, as `posix_spawn` does (below); any other file returns `ENOEXEC`.
 
 **Attributes.** The supported flags are:
 
