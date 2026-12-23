@@ -1,6 +1,6 @@
 # D5: building a C++ project on the device
 
-**Status:** first slice built, 2026-12-23 (`docs/plans/on-device-dev.md`, row D5). Matrix cases 720 and 721 (`ONDEVICE_BUILD_TEST`, case `ondevice-build`, 900 s).
+**Status:** first slice and second slice (real `src/user` programs) built, 2026-12-23 (`docs/plans/on-device-dev.md`, row D5). Matrix cases 720 and 721 (`ONDEVICE_BUILD_TEST`, case `ondevice-build`, 900 s).
 
 ## What runs
 
@@ -38,6 +38,27 @@ Limits used (the lowest passing limits of the single-file cases plus 5 percent):
 - No CMake: the manifest is generated on the host.
 - Compiles run at `-O0`; every compile takes 7-60 s, so a real `src/user` program is minutes.
 
+## Second slice: real src/user programs (matrix 722/723, `ONDEVICE_REAL_TEST`, case `ondevice-real`, 1200 s)
+
+`tools/smoke/ondevice_real.py` writes the `build.ninja` on the host: for each program it takes the main source from `FEATHEROS_PROGRAMS` in `src/user/CMakeLists.txt` and the support sources from a small table, which it checks against the `featheros_user_support` list. The flags are the user flags of `src/CMakeLists.txt` (`-Wall -Wextra -Werror`, no exceptions, no RTTI) at `ONDEVICE_REAL_OPT` (default `-O1`). Three programs, compiled from the real files copied to `/opt/work`: `wc` (`wc.cpp`, `text_tools.cpp`), `calc` (`calc.cpp`, `calculator.cpp`) and `cppbench` (1078 lines, `<vector>`, `<utility>`); `command_line.cpp` is shared. 6 compiles and 3 links, one `ninja` run. The case runs each built program next to the kernel image's `/bin` program (gcc-built) and compares: `calc` prints the same, `wc` the same counts, `cppbench` the same `check` values for `sieve sort json`. An edit of `command_line.h` reruns 7 of 9 steps (not `text_tools.o`, `calculator.o`).
+
+No libc, libcxx or header gap showed: all three compile with `-Werror` and link against `libfeatheros_cxx.a` and `libfeatheros_c.a` unchanged. Toolkit programs are not attempted: the SDK ships `libfeatheros_user.a` (all of `featheros_user_support`, about 6,400 functions) but compiling the toolkit's sources on the device is hundreds of files at 10-60 s each; linking a toolkit app against the SDK libraries is the next step.
+
+## Numbers (QEMU, x86-64, other lanes running)
+
+Peak pages are the sampled `withpages` figures (a floor); times are wall clock with other lanes running, so a step varies by 2-4x between runs (a repeated `cppbench.o` took 108-138 s on x86-64 and 110-172 s on AArch64 at -O1).
+
+| `-O1` | x86-64 | AArch64 |
+|---|---|---|
+| `wc.o`, `text_tools.o`, `command_line.o`, `calc.o`, `calculator.o` peak | 23,681-23,970 | 22,130-22,644 |
+| `cppbench.o` peak | 26,631 | 24,986 |
+| `cppbench.o` time | 108-138 s | 110-172 s |
+| each link peak | 15,642-15,651 | 14,587-14,614 |
+| link time | 2-11 s | 4-14 s |
+| small compiles | 3-24 s | 2-11 s |
+
+`-O0` (x86-64 only): the same peaks within 1 percent (cppbench 26,551), `cppbench.o` 35-62 s, the others 2-25 s. So `-O1` costs about 2x the time of `-O0` on the 1078-line file and nothing in pages. The matrix limits of the first slice (30,900 / 29,300 compile, 17,650 / 16,550 link) hold for all three programs with 4,300 pages of headroom on `cppbench.o`. The whole first build, 9 steps at `-j1`, is about 4-5 minutes. The programs work: `calc` prints `7` and `2.5` like `/bin/calc`, `wc` the same counts for a file of the SDK's own source, `cppbench` the same `check` values.
+
 ## Next
 
-Build a real `src/user` program (several files, our libc headers from the SDK) on the device from a manifest exported by CMake on the host, then the shared `featheros_user_support` library.
+Link a toolkit app (`calculator_app.cpp`) on the device against `libfeatheros_user.a` from the SDK, then a CMake-exported manifest instead of the table.

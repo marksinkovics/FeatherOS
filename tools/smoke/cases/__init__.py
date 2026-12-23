@@ -39,6 +39,7 @@ from smoke.cases.normal_boot import NormalBoot
 from smoke.cases.nvme import Nvme
 from smoke.cases.nvme_namespaces import NvmeNamespaces
 from smoke.cases.ondevice_build import OndeviceBuild
+from smoke.cases.ondevice_real import OndeviceReal
 from smoke.cases.panic import Panic
 from smoke.cases.pci import Pci
 from smoke.cases.pixels import Pixels
@@ -270,6 +271,11 @@ SWITCHES = {
         OndeviceBuild,
         "Build a multi-file C++ project on the device with ninja, clang++, "
         "llvm-ar and ld.lld, run it, edit a header and rebuild",
+    ),
+    "ondevice-real": (
+        OndeviceReal,
+        "Build wc and calc from src/user on the device with ninja, compare "
+        "their output with the host-built programs, edit a header and rebuild",
     ),
     "timer": (Timer, "Expect the architecture-specific periodic timer test"),
     "scheduler": (Scheduler, "Expect cooperative task switching to pass"),
