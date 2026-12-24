@@ -42,6 +42,8 @@ mkdir -p "$WORK/obj" "$WORK/shim/netinet"
 if [ ! -f "$SRC/version-def.h" ] || [ ! -f "$SRC/command-list.h" ]; then
     make -C "$SRC" command-list.h config-list.h hook-list.h version-def.h GIT-VERSION-FILE >/dev/null
 fi
+# The generated version-def.h says "dirty" for the patched tree; GIT_VERSION_H replaces it.
+printf '#define GIT_VERSION "2.56.1"\n#define GIT_BUILT_FROM_COMMIT "0"\n#define GIT_USER_AGENT "git/2.56.1"\n' >"$WORK/version-def.h"
 
 defines=(-DNO_GETTEXT -DNO_ICONV -DNO_OPENSSL -DNO_CURL -DNO_EXPAT -DNO_MMAP -DNO_SYS_POLL_H
     -DSHA256_BLK -DSHA1DC_NO_STANDARD_INCLUDES -DSHA1DC_INIT_SAFE_HASH_DEFAULT=0 -DSHA1_DC
@@ -55,7 +57,7 @@ defines=(-DNO_GETTEXT -DNO_ICONV -DNO_OPENSSL -DNO_CURL -DNO_EXPAT -DNO_MMAP -DN
     '-DGIT_VERSION="2.56.1"' '-DGIT_BUILT_FROM_COMMIT="0"' '-DSHELL_PATH="/system/shell"'
     '-DDEFAULT_EDITOR="vi"' '-DGIT_HOST_CPU="'"$ARCH"'"' -DGIT_USER_AGENT='"git/2.56.1"'
     '-DDEFAULT_PAGER="cat"' -DUSE_NSEC -DHAVE_STRINGS_H -DNO_STRCASESTR -DNO_MEMMEM -DNO_STRLCPY -DHAVE_ARC4RANDOM -DNO_POSIX_GOODIES
-    -DFEATHEROS)
+    -DFEATHEROS "-DGIT_VERSION_H=\"$WORK/version-def.h\"")
 # shellcheck disable=SC2206
 flags=(-std=gnu99 -O2 -g0 -ffreestanding -fno-builtin -fno-stack-protector -fpie -DARCH_"$ARCH" $arch_flags -w
     -isystem "$SDK/include/c" -I "$WORK/shim" -I "$SRC" -I "$SRC/compat" -I "$ZLIB_INC" "${defines[@]}")

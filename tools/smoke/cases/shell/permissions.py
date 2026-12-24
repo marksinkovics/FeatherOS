@@ -17,7 +17,7 @@ PERMISSIONS_INPUT = (
     b"id\nid -u\nid -g\nwhoami\nrm /tmp/perm.txt\n"
 )
 EXPECTED_PERMISSIONS_OUTPUT = (
-    "usage: chmod <mode> <file>...",
+    "usage: chmod [-R] <mode> <file>...",
     "usage: chown <uid>[:<gid>] <file>...",
     "usage: id [-u|-g]",
     "usage: whoami",
