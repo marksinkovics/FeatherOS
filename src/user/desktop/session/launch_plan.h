@@ -29,6 +29,9 @@ constexpr uint64_t UnconfinedAppRights = User::RightSignal | User::RightNetClien
                                          User::RightNetServer | User::RightIpc | User::RightPower |
                                          User::RightElevate | User::RightSound;
 
+// Pages is not in it: an entry names it (`rights=...,pages`) and AppRights keeps it only then.
+constexpr uint64_t AppRightsCeiling = UnconfinedAppRights | User::RightPages;
+
 // What an app starts with: what its entry asks (all, when it says nothing), at most an
 // unconfined app's, and without `Elevate` when the entry is confined (`confined=yes`, or a
 // `view=`).

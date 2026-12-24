@@ -107,12 +107,13 @@ HeaderNumbers NumbersInHeader()
 
 } // namespace
 
-TEST_CASE("rights T6: the bits are the design's thirteen, in its order", "[security][rights]")
+TEST_CASE("rights T6: the bits are the design's fourteen, in its order", "[security][rights]")
 {
     const std::vector<uint64_t> in_order = {
-        User::RightIdentity, User::RightElevate, User::RightSignal,    User::RightMount,
+        User::RightIdentity, User::RightElevate,   User::RightSignal,    User::RightMount,
         User::RightNetAdmin, User::RightNetClient, User::RightNetServer, User::RightTime,
-        User::RightPower,    User::RightSeat,    User::RightService,   User::RightIpc,     User::RightSound};
+        User::RightPower,    User::RightSeat,      User::RightService,   User::RightIpc,
+        User::RightSound,    User::RightPages};
     uint64_t all = 0;
     for (size_t index = 0; index < in_order.size(); ++index)
     {
@@ -123,7 +124,8 @@ TEST_CASE("rights T6: the bits are the design's thirteen, in its order", "[secur
     CHECK(User::RightCount == in_order.size());
 }
 
-TEST_CASE("rights T6: every syscall number has a decision, and nothing past the last", "[security][rights]")
+TEST_CASE("rights T6: every syscall number has a decision, and nothing past the last",
+          "[security][rights]")
 {
     for (uint64_t number = 0; number <= Last; ++number)
     {
@@ -154,7 +156,8 @@ TEST_CASE("rights T6: the header's numbers are all in the table", "[security][ri
     CHECK(header.numbers.size() == Last + 1);
 }
 
-TEST_CASE("rights T6: a table that misses, repeats or overshoots a number is refused", "[security][rights]")
+TEST_CASE("rights T6: a table that misses, repeats or overshoots a number is refused",
+          "[security][rights]")
 {
     uint64_t count = 0;
     const Security::Declaration* declared = Security::Declarations(&count);
@@ -180,36 +183,55 @@ TEST_CASE("rights T6: a table that misses, repeats or overshoots a number is ref
     CHECK_FALSE(Security::CheckDeclarations(all.data(), all.size(), Last + 2).complete);
 }
 
-TEST_CASE("rights T6: every number is Gated, Handler or Free as the design says, and nothing else", "[security][rights]")
+TEST_CASE("rights T6: every number is Gated, Handler or Free as the design says, and nothing else",
+          "[security][rights]")
 {
     const std::map<SyscallNumber, uint64_t> gated = {
-        {SyscallNumber::Shutdown, User::RightPower},
-        {SyscallNumber::SetClock, User::RightTime},
-        {SyscallNumber::Mount, User::RightMount},
-        {SyscallNumber::Unmount, User::RightMount},
+        {SyscallNumber::Shutdown, User::RightPower}, {SyscallNumber::SetClock, User::RightTime},
+        {SyscallNumber::Mount, User::RightMount},    {SyscallNumber::Unmount, User::RightMount},
         {SyscallNumber::Eject, User::RightMount},
     };
     // A check that depends on the caller or on what is named, inside the handler.
     const std::set<SyscallNumber> handler = {
-        SyscallNumber::WriteCharacter, SyscallNumber::ReadLine,    SyscallNumber::Spawn,
-        SyscallNumber::Open,           SyscallNumber::Read,        SyscallNumber::Remove,
-        SyscallNumber::ReadDirectory,  SyscallNumber::MakeDirectory,
+        SyscallNumber::WriteCharacter,
+        SyscallNumber::ReadLine,
+        SyscallNumber::Spawn,
+        SyscallNumber::Open,
+        SyscallNumber::Read,
+        SyscallNumber::Remove,
+        SyscallNumber::ReadDirectory,
+        SyscallNumber::MakeDirectory,
         SyscallNumber::ReadDirectoryEntries,
-        SyscallNumber::RemoveDirectory, SyscallNumber::ChangeDirectory,
-        SyscallNumber::Stat,           SyscallNumber::ForegroundGroup,
-        SyscallNumber::Kill,           SyscallNumber::TerminalSize,
-        SyscallNumber::TerminalMode,   SyscallNumber::Rename,
-        SyscallNumber::Bind,           SyscallNumber::SendTo,
-        SyscallNumber::NetworkSettings, SyscallNumber::Connect,
-        SyscallNumber::Listen,         SyscallNumber::TerminalControl,
-        SyscallNumber::LinkStat,       SyscallNumber::ReadLink,
-        SyscallNumber::SymbolicLink,   SyscallNumber::Link,
-        SyscallNumber::ResolvePath,    SyscallNumber::ResourceLimit,
-        SyscallNumber::SetUserIds,     SyscallNumber::SetGroupIds,
-        SyscallNumber::SpawnWith,       SyscallNumber::ChangeMode,
-        SyscallNumber::ChangeOwner,     SyscallNumber::SetFileMask,
-        SyscallNumber::Access,         SyscallNumber::FileChangeMode,
-        SyscallNumber::FileChangeOwner, SyscallNumber::SetFileTimes,
+        SyscallNumber::RemoveDirectory,
+        SyscallNumber::ChangeDirectory,
+        SyscallNumber::Stat,
+        SyscallNumber::ForegroundGroup,
+        SyscallNumber::Kill,
+        SyscallNumber::TerminalSize,
+        SyscallNumber::TerminalMode,
+        SyscallNumber::Rename,
+        SyscallNumber::Bind,
+        SyscallNumber::SendTo,
+        SyscallNumber::NetworkSettings,
+        SyscallNumber::Connect,
+        SyscallNumber::Listen,
+        SyscallNumber::TerminalControl,
+        SyscallNumber::LinkStat,
+        SyscallNumber::ReadLink,
+        SyscallNumber::SymbolicLink,
+        SyscallNumber::Link,
+        SyscallNumber::ResolvePath,
+        SyscallNumber::ResourceLimit,
+        SyscallNumber::SetUserIds,
+        SyscallNumber::SetGroupIds,
+        SyscallNumber::SpawnWith,
+        SyscallNumber::ChangeMode,
+        SyscallNumber::ChangeOwner,
+        SyscallNumber::SetFileMask,
+        SyscallNumber::Access,
+        SyscallNumber::FileChangeMode,
+        SyscallNumber::FileChangeOwner,
+        SyscallNumber::SetFileTimes,
         SyscallNumber::FileSetFileTimes,
     };
     // Every other number, one by one: a call wrongly Free is a failure here.
@@ -292,7 +314,8 @@ TEST_CASE("rights T6: every number is Gated, Handler or Free as the design says,
     }
 }
 
-TEST_CASE("rights T6: each gated call is refused without its right and allowed with it", "[security][rights]")
+TEST_CASE("rights T6: each gated call is refused without its right and allowed with it",
+          "[security][rights]")
 {
     const Security::Snapshot none = UserWith(0);
     const Security::Snapshot all = UserWith(User::RightsAll);

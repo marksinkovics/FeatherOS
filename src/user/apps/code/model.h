@@ -74,6 +74,7 @@ struct Session
     std::vector<SessionTab> tabs;
     size_t active = 0;
     std::string folder;
+    bool panel_open = true;
 };
 
 std::string SerializeSession(const Session& session);

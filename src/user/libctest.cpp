@@ -2862,10 +2862,10 @@ void CheckSpawnExtras()
     Check(ChildrenUpToCap(16), "16 children, then the cap, after twenty failed spawns");
 
     // An identity without rights is a user without Service and Identity: Identity (bit 0) and
-    // Service (bit 10) are gone from the other 13 bits.
+    // Service (bit 10) are gone from the other 14 bits.
     posix_spawnattr_init(&attributes);
     posix_spawnattr_setcredentials_np(&attributes, 1000, 100, nullptr, 0, 022);
-    char without_two[] = "7166";
+    char without_two[] = "15358";
     char* user_only[] = {libctest,    probe,
                          credentials, user_1000,
                          group_100,   const_cast<char*>("18"),

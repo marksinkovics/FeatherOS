@@ -444,6 +444,8 @@ add_executable(featheros_unit_tests
     user/editor/code_view_tests.cpp
     user/editor/lexer_tests.cpp
     user/editor/search_tests.cpp
+    user/editor/diagnostics_tests.cpp
+    user/editor/build_session_tests.cpp
     user/editor/commands_tests.cpp
     user/editor/highlight_tests.cpp
     user/utf8_tests.cpp
@@ -876,6 +878,10 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/editor/document.cpp"
     "${FEATHEROS_ROOT}/src/user/editor/lexer.cpp"
     "${FEATHEROS_ROOT}/src/user/editor/search.cpp"
+    "${FEATHEROS_ROOT}/src/user/editor/diagnostics.cpp"
+    "${FEATHEROS_ROOT}/src/user/editor/builder.cpp"
+    "${FEATHEROS_ROOT}/src/user/editor/process_run.cpp"
+    "${FEATHEROS_ROOT}/src/user/editor/build_session.cpp"
     "${FEATHEROS_ROOT}/src/user/editor/commands.cpp"
     "${FEATHEROS_ROOT}/src/user/editor/highlight.cpp"
     "${FEATHEROS_ROOT}/src/user/init_control.cpp"

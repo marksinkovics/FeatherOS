@@ -536,6 +536,16 @@ uint64_t SpawnNopWithPages(uint64_t pages)
     exit(0);
 }
 
+// As user 1000 with Pages and without Identity.
+[[noreturn]] void PageSpawnChild()
+{
+    Require(SpawnNopWithPages(User::MaximumPageLimit) == 0,
+            "a raised page limit with Pages and without Identity was refused");
+    RequireError(SpawnNopWithPages(User::MaximumPageLimit + 1), User::SyscallErrorInvalidArgument,
+                 "a page limit above the ceiling with Pages");
+    exit(0);
+}
+
 [[noreturn]] void EnvironmentChild(long count, long bytes)
 {
     long seen = 0;
@@ -703,8 +713,10 @@ void CheckArgumentLimits()
 void CheckPages()
 {
     command = "pages";
-    RunAsUser("sectest child pageuser", User::RightsAll & ~Dropped,
+    RunAsUser("sectest child pageuser", User::RightsAll & ~(Dropped | User::RightPages),
               "a user's spawns with page limits");
+    RunAsUser("sectest child pagespawn", User::RightsAll & ~Dropped,
+              "a user with Pages spawning with a raised page limit");
 
     char line[64];
     snprintf(line, sizeof(line), "sectest child pagelimit %llu 1",
@@ -1800,6 +1812,10 @@ int main(int argc, char** argv)
         if (strcmp(kind, "pageuser") == 0)
         {
             PageUserChild();
+        }
+        if (strcmp(kind, "pagespawn") == 0)
+        {
+            PageSpawnChild();
         }
         if (strcmp(kind, "largeheap") == 0 && argc == 4)
         {

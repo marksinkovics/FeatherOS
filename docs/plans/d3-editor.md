@@ -118,6 +118,14 @@ The owner-approved mockup, at 100% (design pixels; each scales with the interfac
 
 Built: the layout above; `FileTree` (pure, lazy, folders first, hidden entries shown dimmed and never auto-expanded); `TreeView`; `Panel`, `Overlay`, `DashedChip`, `ActivityButton`, `DocTab`; glyphs code, git, bookmark, chevdown; `CodeView::SetCurrentMatch`; status parts and "saved N min ago". Departures: the ".." row became a parent-folder button; the window is 1040 x 680; the title strip is inside the window (the compositor owns the real title bar); the disabled ".* soon" toggle is not built. Tests: `code_tree_tests.cpp` (tree model), `scene/code_layout_scene_tests.cpp` (both scales), smoke case 800/801 extended (tree row, tab, "1 of 1").
 
+## E2 result
+
+Built: `src/user/editor/{diagnostics,builder,process_run,build_session}`: the parser (gcc/clang/swiftc `file:line:col: severity: message`, ninja `[n/m]` and `FAILED:`, ANSI stripped, paths resolved against the project folder), backend detection (`build.ninja` -> ninja, `Makefile` -> make, `feather.build` -> "generator not available yet" until E3, `CMakeLists.txt` -> "CMake not available yet", else "nothing to build"), run target (`.code/run` first word, else `.code/target`, else "no run target: create .code/run"), and a `BuildSession` that spawns through `posix_spawnp` with a pipe, polled from a 100 ms window timer (no thread), Stop by SIGKILL, exit status, elapsed time, output capped at 1 MiB, `/opt/dev:/opt/bin` appended to the child's PATH when missing. The panel has Build and Problems tabs (Terminal stays inert), chips (backend, errors, warnings, elapsed, state), a read-only gutterless `CodeView` as the output pane with per-line tones (`SetLineTone`), a Problems `ListView`; a click on an output error line or a Problems row opens the file and puts the caret on line:col. `CodeView::SetDiagnostics`: red gutter dot, message in red at the line end, wavy underline from the column to the token end; an edit drops the marks from its line down, a new build or a reload all. Build (Cmd-B) saves dirty files; Run (Cmd-R) builds then runs; Stop (Cmd-.); a Build menu. The panel's open state is in the session file (`panel`).
+
+Departures: the message is regular, not italic (the font table has no italic face); marks are applied when the build ends, not while it runs; clicking the same output line twice does not jump twice (the caret does not move). The semantic node of a `CodeView` with marks gets the Invalid state and the description "N marked", which is what uitest sees.
+
+Tests: `diagnostics_tests.cpp` and `build_session_tests.cpp` (`[editor]`, the latter against a host `make`), `code_view_tests.cpp` (decorations), `code_layout_scene_tests.cpp` ("code build ..." at 100% and 200%), smoke 802/803 (`CODE_BUILD_TEST=ON`, `tools/smoke/cases/code_build.py`).
+
 ## Decisions for the owner
 
 1. Name and form: `code` as a new app next to `notes`, the console `vi` stays. Recommended: yes.

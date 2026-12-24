@@ -19,7 +19,7 @@ namespace UI = FeatherOS::UI;
 namespace Code = FeatherOS::CodeApp;
 using FeatherOS::Testing::Scene;
 
-std::string Project()
+std::string Project(bool with_makefile = false)
 {
     char pattern[] = "/tmp/featheros-layout-XXXXXX";
     REQUIRE(mkdtemp(pattern) != nullptr);
@@ -27,16 +27,27 @@ std::string Project()
     REQUIRE(system(("mkdir " + root + "/src " + root + "/.git").c_str()) == 0);
     std::ofstream(root + "/main.c") << "int main(void)\n{\n    return 0;\n}\n";
     std::ofstream(root + "/src/util.c") << "int util(void) { return 1; }\n";
-    std::ofstream(root + "/CMakeLists.txt") << "project(p)\n";
+    if (with_makefile)
+    {
+        std::ofstream(root + "/Makefile")
+            << "all:\n\t@echo '[1/2] CC main.o'\n"
+               "\t@echo 'main.c:2:1: error: expected declaration'\n"
+               "\t@echo 'main.c:3:5: warning: careful'\n\t@exit 1\n"
+               "slow:\n\t@echo started\n\t@sleep 30\n";
+    }
+    else
+    {
+        std::ofstream(root + "/CMakeLists.txt") << "project(p)\n";
+    }
     return root;
 }
 
 struct Rig
 {
-    explicit Rig(int32_t scale)
+    explicit Rig(int32_t scale, bool with_makefile = false)
         : scene(scale == 1000 ? 1200 : 2400, scale == 1000 ? 760 : 1500, scale)
     {
-        root = Project();
+        root = Project(with_makefile);
         UI::Application& application = scene.Launch("code");
         application.SetStill(true);
         application.SetQuitsWithLastWindow(true);
@@ -65,6 +76,16 @@ struct Rig
     {
         scene.Key(chord);
         REQUIRE(scene.WaitIdle());
+    }
+
+    bool Finish()
+    {
+        for (int step = 0; step < 600 && view->Builds().Active(); ++step)
+        {
+            usleep(10000);
+            scene.Advance(100);
+        }
+        return !view->Builds().Active() && scene.WaitIdle();
     }
 
     Scene scene;
@@ -145,7 +166,163 @@ void CheckLayout(int32_t scale)
     }
 }
 
+bool HasMake()
+{
+    return system("make --version > /dev/null 2>&1") == 0;
+}
+
+size_t Count(Scene& scene, const std::string& path)
+{
+    return scene.Search(path).size();
+}
+
+void CheckBuild(int32_t scale)
+{
+    if (!HasMake())
+    {
+        SKIP("no make on this host");
+    }
+    Rig rig(scale, true);
+    Scene& scene = rig.scene;
+    Code::View& view = *rig.view;
+
+    SECTION("the chips name the backend, nothing is placeholder")
+    {
+        CHECK(scene.Exists("code/Label:make . Makefile"));
+        CHECK_FALSE(scene.Exists("code/Label:planned, E2"));
+        CHECK(scene.Find("code/Button:Build").Has(UI::State::Enabled));
+        CHECK(scene.Find("code/Button:Run").Has(UI::State::Enabled));
+    }
+
+    SECTION("a failing build: counts, red mark, problems and click to jump")
+    {
+        rig.Click("code/Button:Build");
+        REQUIRE(rig.Finish());
+        CHECK(Count(scene, "code/Label:1 error") == 2);
+        CHECK(scene.Exists("code/Label:1 warning"));
+        const std::string output = view.Output().GetDocument()->Text();
+        CHECK(output.find("main.c:2:1: error: expected declaration") != std::string::npos);
+        CHECK(output.find("Build failed") != std::string::npos);
+        CHECK(view.Code().ErrorCount() == 1);
+        CHECK(view.Code().Diagnostics().size() == 2);
+        CHECK(view.MarkedErrors() == 1);
+
+        view.Code().SetSelection(0, 0);
+        REQUIRE(view.Builds().Diagnostics().size() == 2);
+        rig.Click("code/Tab:Problems");
+        REQUIRE(view.Problems().ItemCount() == 2);
+        view.Problems().SetSelected(UI::ListView::None);
+        const UI::Rectangle list = scene.ScreenOf(scene.Find("code/List:Problems"));
+        scene.Click(list.x + list.width / 2, list.y + 4 * scale / 1000 + 36 * scale / 1000);
+        REQUIRE(scene.WaitIdle());
+        CHECK(view.Code().CaretLine() == 2);
+        CHECK(view.Code().CaretColumn() == 4);
+
+        rig.Click("code/Tab:Build");
+        view.Code().SetSelection(0, 0);
+        const size_t line = [&]
+        {
+            for (size_t n = 0; n < view.Builds().LineCount(); ++n)
+            {
+                if (view.Builds().KindOf(n) == FeatherOS::Editor::LineKind::Error)
+                {
+                    return n;
+                }
+            }
+            return size_t{0};
+        }();
+        const UI::Rectangle out = scene.ScreenOf(scene.Find("code/TextArea:Build output"));
+        const int32_t height = view.Output().LineHeight();
+        scene.Click(out.x + out.width / 2,
+                    out.y + 4 * scale / 1000 + static_cast<int32_t>(line) * height + height / 2);
+        REQUIRE(scene.WaitIdle());
+        CHECK(view.Code().CaretLine() == 1);
+        CHECK(view.Code().CaretColumn() == 0);
+    }
+
+    SECTION("an edit drops the marks from its line down; the next build clears the rest")
+    {
+        rig.Click("code/Button:Build");
+        REQUIRE(rig.Finish());
+        REQUIRE(view.Code().Diagnostics().size() == 2);
+        rig.Click("code/TextArea:Code");
+        view.Code().SetSelection(0, 0);
+        scene.Key("X");
+        REQUIRE(scene.WaitIdle());
+        CHECK(view.Code().Diagnostics().empty());
+        CHECK(scene.Exists("code/Label:0 errors"));
+        rig.Click("code/Button:Build");
+        REQUIRE(rig.Finish());
+        CHECK(view.MarkedErrors() == 1);
+    }
+
+    SECTION("Super+B builds and Stop ends a long build")
+    {
+        std::ofstream(rig.root + "/Makefile") << "all:\n\t@echo started\n\t@sleep 30\n";
+        rig.Key("Super+B");
+        CHECK(view.Builds().Active());
+        CHECK(scene.Exists("code/Button:Stop"));
+        view.StopBuild();
+        CHECK_FALSE(view.Builds().Active());
+        CHECK(scene.Exists("code/Label:Stopped"));
+        CHECK_FALSE(scene.Exists("code/Button:Stop"));
+    }
+
+    SECTION("Run without a target says how to make one")
+    {
+        std::ofstream(rig.root + "/Makefile") << "all:\n\t@echo fine\n";
+        rig.Key("Super+R");
+        REQUIRE(rig.Finish());
+        CHECK(view.Output().GetDocument()->Text().find("no run target: create .code/run") !=
+              std::string::npos);
+    }
+
+    SECTION("Run with .code/run shows the program's output")
+    {
+        std::ofstream(rig.root + "/Makefile") << "all:\n\t@echo fine\n";
+        REQUIRE(system(("mkdir " + rig.root + "/.code").c_str()) == 0);
+        std::ofstream(rig.root + "/.code/run") << "echo ran-here\n";
+        rig.Click("code/Button:Run");
+        REQUIRE(rig.Finish());
+        const std::string output = view.Output().GetDocument()->Text();
+        CHECK(output.find("ran-here\n") != std::string::npos);
+        CHECK(output.find("Program exited 0") != std::string::npos);
+    }
+
+    SECTION("the open panel state is kept in the session file")
+    {
+        view.ToggleBuildPanel();
+        view.StoreSession();
+        CHECK_FALSE(view.BuildPanelShown());
+    }
+}
+
+void CheckNoBackend(int32_t scale)
+{
+    Rig rig(scale);
+    CHECK(rig.scene.Exists("code/Label:CMake not available yet"));
+    rig.Click("code/Button:Build");
+    CHECK(rig.view->Output().GetDocument()->Text() == "CMake not available yet\n");
+    CHECK_FALSE(rig.view->Builds().Active());
+}
+
 } // namespace
+
+TEST_CASE("code build: panel and diagnostics at 100%", "[scene][code][build]")
+{
+    CheckBuild(1000);
+}
+
+TEST_CASE("code build: panel and diagnostics at 200%", "[scene][code][build]")
+{
+    CheckBuild(2000);
+}
+
+TEST_CASE("code build: a project without a backend", "[scene][code][build]")
+{
+    CheckNoBackend(1000);
+    CheckNoBackend(2000);
+}
 
 TEST_CASE("code layout: the window at 100%", "[scene][code]")
 {

@@ -85,6 +85,10 @@ add_library(featheros_user_support STATIC
     editor/document.cpp
     editor/lexer.cpp
     editor/search.cpp
+    editor/diagnostics.cpp
+    editor/builder.cpp
+    editor/process_run.cpp
+    editor/build_session.cpp
     editor/commands.cpp
     editor/highlight.cpp
     apps/files/delete_now.cpp

@@ -312,9 +312,17 @@ TEST_CASE("spawn request: a page limit needs no flag, has a ceiling and is bound
     const Security::Snapshot dropped(Security::Restrict(*identity, User::RightSignal).credentials);
     CHECK(Security::CheckPageLimit(*dropped, User::DefaultPageLimit + 1) ==
           User::SyscallErrorNotPermitted);
+    const Security::Snapshot pages = ParentWith(User::RightPages);
+    CHECK(Security::CheckPageLimit(*pages, User::DefaultPageLimit + 1) == 0);
+    CHECK(Security::CheckPageLimit(*pages, User::MaximumPageLimit) == 0);
+    const Security::Snapshot pages_dropped(
+        Security::Restrict(*pages, User::RightSignal).credentials);
+    CHECK(Security::CheckPageLimit(*pages_dropped, User::DefaultPageLimit + 1) ==
+          User::SyscallErrorNotPermitted);
 }
 
-TEST_CASE("spawn request: the view's flag with 1 to 16 entries is parsed", "[security][spawn_request]")
+TEST_CASE("spawn request: the view's flag with 1 to 16 entries is parsed",
+          "[security][spawn_request]")
 {
     for (const uint32_t count : {1U, 2U, 15U, User::MaximumViewEntries})
     {
@@ -373,7 +381,8 @@ TEST_CASE("spawn request T1: random requests through the parser and Derive stay 
         const bool stray = (random() & 15) == 0;
         if ((request.flags & User::SpawnSetIdentity) != 0 || stray)
         {
-            request.user = random() % 4 == 0 ? User::KeepId : static_cast<uint32_t>(random() % 3 * 500);
+            request.user =
+                random() % 4 == 0 ? User::KeepId : static_cast<uint32_t>(random() % 3 * 500);
             request.group = static_cast<uint32_t>(random() % 3 * 50);
             request.group_count = static_cast<uint32_t>(random() % 6);
             request.file_mask = static_cast<uint32_t>(random() % 0x300);
@@ -494,8 +503,8 @@ const Security::View* Build(const std::vector<Entry>& entries)
     std::vector<Security::ViewPath> paths;
     for (const Entry& entry : entries)
     {
-        paths.push_back({entry.path.c_str(), static_cast<uint32_t>(entry.path.size()),
-                         entry.access});
+        paths.push_back(
+            {entry.path.c_str(), static_cast<uint32_t>(entry.path.size()), entry.access});
     }
     return Security::MakeView(paths.data(), static_cast<uint32_t>(paths.size()));
 }
@@ -506,8 +515,8 @@ TEST_CASE("spawn request T1: random SpawnWith chains with views stay within thei
           "[security][spawn_request][derive][view]")
 {
     std::mt19937_64 random(0xB1E5);
-    const char* pool[] = {"/",      "/a",   "/a/b",  "/a/b/c", "/ab",
-                          "/a/bc",  "/home", "/home/u", "/home/user", "/z"};
+    const char* pool[] = {"/",     "/a",    "/a/b",    "/a/b/c",     "/ab",
+                          "/a/bc", "/home", "/home/u", "/home/user", "/z"};
     const uint64_t views = Security::LiveViewCount();
     const uint64_t objects = Security::LiveCount();
     uint64_t narrowed = 0;
@@ -527,13 +536,15 @@ TEST_CASE("spawn request T1: random SpawnWith chains with views stay within thei
                 const unsigned count = 1 + static_cast<unsigned>(random() % 3);
                 for (unsigned index = 0; index < count; ++index)
                 {
-                    chosen.push_back({pool[random() % 10], 1 + static_cast<uint32_t>(random() % 7)});
+                    chosen.push_back(
+                        {pool[random() % 10], 1 + static_cast<uint32_t>(random() % 7)});
                 }
             }
             const Security::View* made = chosen.empty() ? nullptr : Build(chosen);
             choice.set_view = made != nullptr;
             choice.view = made;
-            const bool expected = !choice.set_view || ModelWithin(chosen, confined ? &current : nullptr);
+            const bool expected =
+                !choice.set_view || ModelWithin(chosen, confined ? &current : nullptr);
 
             const Security::Derived derived = Security::Derive(*holder, choice);
             Security::Release(made);
@@ -594,9 +605,12 @@ TEST_CASE("spawn request L1: an identity without rights is a user without Servic
 {
     // Uid 0's checks see `permitted`, whatever `base` is; the child's two sets are equal and
     // lose the two rights that are never passed on by accident, for every mix of the parent's.
-    const uint64_t sets[] = {User::RightsAll, User::RightSignal,
-                             User::RightSignal | NotInherited, NotInherited,
-                             User::RightsAll & ~User::RightSignal, 0};
+    const uint64_t sets[] = {User::RightsAll,
+                             User::RightSignal,
+                             User::RightSignal | NotInherited,
+                             NotInherited,
+                             User::RightsAll & ~User::RightSignal,
+                             0};
     for (const uint64_t permitted : sets)
     {
         for (const uint64_t base : sets)
@@ -716,23 +730,24 @@ TEST_CASE("spawn request M1: a change by another thread before the link reaches 
         Security::Slot slot(Security::Create(Security::FieldsOf(Security::Kernel)));
         unsigned derivations = 0;
         unsigned step = 0;
-        const Security::Snapshot child = link(
-            slot, derivations,
-            [&](Security::Slot& s)
-            {
-                if (step == 0)
-                {
-                    const Security::Snapshot seen = s.Take();
-                    const Security::Derived ids = Security::ChangeUserIds(*seen, 1000, 1000, 1000);
-                    REQUIRE(ids.credentials != nullptr);
-                    REQUIRE(s.ReplaceIf(seen, ids.credentials));
-                }
-                else if (step == 1)
-                {
-                    restrict_to(s, User::RightSignal | User::RightService);
-                }
-                ++step;
-            });
+        const Security::Snapshot child =
+            link(slot, derivations,
+                 [&](Security::Slot& s)
+                 {
+                     if (step == 0)
+                     {
+                         const Security::Snapshot seen = s.Take();
+                         const Security::Derived ids =
+                             Security::ChangeUserIds(*seen, 1000, 1000, 1000);
+                         REQUIRE(ids.credentials != nullptr);
+                         REQUIRE(s.ReplaceIf(seen, ids.credentials));
+                     }
+                     else if (step == 1)
+                     {
+                         restrict_to(s, User::RightSignal | User::RightService);
+                     }
+                     ++step;
+                 });
         CHECK(derivations == 3);
         // A real uid of 1000 passes on neither Service nor Identity, and the Restrict is in.
         CHECK(child->real_user == 1000);

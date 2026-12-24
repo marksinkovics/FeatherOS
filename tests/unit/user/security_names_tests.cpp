@@ -12,10 +12,9 @@ namespace
 
 using namespace FeatherOS::User;
 
-const char* const Names[] = {"identity",   "elevate",    "signal",     "mount",
-                             "net-admin",  "net-client", "net-server", "time",
-                             "power",      "seat",       "service",    "ipc",
-                             "sound"};
+const char* const Names[] = {"identity",   "elevate",    "signal", "mount", "net-admin",
+                             "net-client", "net-server", "time",   "power", "seat",
+                             "service",    "ipc",        "sound",  "pages"};
 
 bool Rights(const std::string& text, uint64_t* rights)
 {
@@ -121,11 +120,26 @@ TEST_CASE("S4-5: ParseView agrees with ValidView on every string and returns the
           "[session]")
 {
     std::vector<std::string> texts = {
-        "",           "/system:rx",    "/a:r,/b:w,/c:x,/d:rwx,/e:xwr", "/home/feather/Library/app:rw",
-        "/home",      "home:r",        ":r",                           "/home:",
-        "/home:rwxr", "/home:rr",      "/home:q",                      "/home:R",
-        "/home/../etc:r", "/..:r",     "/a:r,",                        ",/a:r",
-        "/a:r,,/b:r", "/a:r:w",        "/:r",                          "/a b:r",
+        "",
+        "/system:rx",
+        "/a:r,/b:w,/c:x,/d:rwx,/e:xwr",
+        "/home/feather/Library/app:rw",
+        "/home",
+        "home:r",
+        ":r",
+        "/home:",
+        "/home:rwxr",
+        "/home:rr",
+        "/home:q",
+        "/home:R",
+        "/home/../etc:r",
+        "/..:r",
+        "/a:r,",
+        ",/a:r",
+        "/a:r,,/b:r",
+        "/a:r:w",
+        "/:r",
+        "/a b:r",
     };
     std::string full;
     for (uint32_t count = 1; count <= MaximumViewEntries + 1; ++count)

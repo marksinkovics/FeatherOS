@@ -1,0 +1,98 @@
+#ifndef FEATHEROS_USER_EDITOR_BUILD_SESSION_H
+#define FEATHEROS_USER_EDITOR_BUILD_SESSION_H
+
+#include "builder.h"
+#include "diagnostics.h"
+#include "process_run.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace FeatherOS::Editor
+{
+
+// One build (and optionally the run after it): the child's output, its lines classified, the
+// diagnostics found, progress and elapsed time. The caller polls Tick from a timer.
+class BuildSession
+{
+public:
+    enum class State
+    {
+        Idle,
+        Building,
+        Running,
+        Succeeded,
+        Failed,
+        Stopped,
+    };
+
+    static constexpr size_t OutputLimit = 1 << 20;
+
+    BuildSession(ExistsFn exists, ReadFn read);
+    BuildSession(const BuildSession&) = delete;
+    BuildSession& operator=(const BuildSession&) = delete;
+
+    // Detects the backend again; the output of an earlier build stays.
+    void SetFolder(const std::string& folder);
+    const std::string& Folder() const;
+    const BuildPlan& Plan() const;
+
+    // False when nothing was started; `Output` then ends with the reason.
+    bool Start(bool then_run, uint64_t now_ms);
+    void Stop(uint64_t now_ms);
+    // Reads the child's output; true when anything shown changed.
+    bool Tick(uint64_t now_ms);
+
+    State GetState() const;
+    bool Active() const;
+    const std::string& Output() const;
+    size_t LineCount() const;
+    LineKind KindOf(size_t line) const;
+    // The index into Diagnostics() of the diagnostic on an output line, or SIZE_MAX.
+    size_t DiagnosticOf(size_t line) const;
+    const std::vector<Diagnostic>& Diagnostics() const;
+    size_t Errors() const;
+    size_t Warnings() const;
+    size_t ProgressDone() const;
+    size_t ProgressTotal() const;
+    uint64_t ElapsedMs(uint64_t now_ms) const;
+    // Bumped by every start, so a view can drop marks of the earlier build.
+    uint64_t Generation() const;
+    std::string StatusText() const;
+
+private:
+    void Append(const std::string& text);
+    void Line(const std::string& line);
+    void Say(const std::string& line, LineKind kind);
+    void Finish(State state, const std::string& line, uint64_t now_ms);
+    bool BeginRun(uint64_t now_ms);
+
+    ExistsFn m_exists;
+    ReadFn m_read;
+    std::string m_folder;
+    BuildPlan m_plan;
+    ProcessRun m_process;
+    State m_state = State::Idle;
+    bool m_then_run = false;
+    std::string m_output;
+    std::string m_partial;
+    std::vector<LineKind> m_kinds;
+    std::vector<size_t> m_diagnostic_of;
+    std::vector<Diagnostic> m_diagnostics;
+    size_t m_errors = 0;
+    size_t m_warnings = 0;
+    size_t m_done = 0;
+    size_t m_total = 0;
+    uint64_t m_started = 0;
+    uint64_t m_ended = 0;
+    uint64_t m_generation = 0;
+    bool m_truncated = false;
+};
+
+} // namespace FeatherOS::Editor
+
+#endif

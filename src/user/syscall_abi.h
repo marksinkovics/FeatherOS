@@ -118,7 +118,7 @@ enum class SyscallNumber : uint64_t
 constexpr SyscallNumber LastSyscallNumber = SyscallNumber::FileSetFileTimes;
 
 // Rights (docs/design/security.md 3): a 64-bit mask of which kernel services a process may use,
-// 13 bits used, in the order of the design's table.
+// 14 bits used, in the order of the design's table.
 constexpr uint64_t RightIdentity = 1ULL << 0;
 constexpr uint64_t RightElevate = 1ULL << 1;
 constexpr uint64_t RightSignal = 1ULL << 2;
@@ -132,7 +132,10 @@ constexpr uint64_t RightSeat = 1ULL << 9;
 constexpr uint64_t RightService = 1ULL << 10;
 constexpr uint64_t RightIpc = 1ULL << 11;
 constexpr uint64_t RightSound = 1ULL << 12;
-constexpr uint64_t RightCount = 13;
+// Pages: spawn a child with a page limit above DefaultPageLimit (up to MaximumPageLimit); no other
+// power of Identity.
+constexpr uint64_t RightPages = 1ULL << 13;
+constexpr uint64_t RightCount = 14;
 constexpr uint64_t RightsAll = (1ULL << RightCount) - 1;
 
 constexpr uint32_t MaximumGroups = 4;

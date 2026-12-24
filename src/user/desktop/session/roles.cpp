@@ -145,7 +145,7 @@ uint64_t RightsToStart(Kind kind, uint64_t own, uint64_t asked, bool person)
         case Kind::Reader:
             return own & (User::RightIpc | User::RightService);
         case Kind::App:
-            return own & asked & UnconfinedAppRights;
+            return own & asked & AppRightsCeiling;
         default:
             return 0;
         }

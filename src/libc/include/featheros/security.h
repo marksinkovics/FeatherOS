@@ -60,7 +60,8 @@ struct feather_peer_credentials
 #define FEATHER_RIGHT_SERVICE (1ULL << 10)
 #define FEATHER_RIGHT_IPC (1ULL << 11)
 #define FEATHER_RIGHT_SOUND (1ULL << 12)
-#define FEATHER_RIGHTS_ALL ((1ULL << 13) - 1)
+#define FEATHER_RIGHT_PAGES (1ULL << 13)
+#define FEATHER_RIGHTS_ALL ((1ULL << 14) - 1)
 
 // One entry of a view (docs/design/security-S4.md): a path and what it allows, FEATHER_VIEW_READ,
 // _WRITE and _EXECUTE added together. A process with a view can name only what its entries hold.

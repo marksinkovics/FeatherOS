@@ -2301,10 +2301,16 @@ TEST_CASE("session S7-2: an app's rights are its entry's, at most an unconfined 
     namespace U = FeatherOS::User;
     constexpr uint64_t All = U::RightsAll;
     CHECK(UnconfinedAppRights == (U::RightSignal | U::RightNetClient | U::RightNetServer |
-                                  U::RightIpc | U::RightPower | U::RightElevate |
-                                  U::RightSound));
+                                  U::RightIpc | U::RightPower | U::RightElevate | U::RightSound));
     CHECK((UnconfinedAppRights & (U::RightService | U::RightSeat | U::RightIdentity |
                                   U::RightMount | U::RightNetAdmin | U::RightTime)) == 0);
+
+    AppEntry named;
+    named.rights = U::RightIpc | U::RightPages;
+    CHECK(AppRights(named) == (U::RightIpc | U::RightPages));
+    CHECK(RightsToStart(Kind::App, All, AppRights(named), true) == (U::RightIpc | U::RightPages));
+    named.rights = U::RightsAll;
+    CHECK((AppRights(named) & U::RightPages) == 0);
 
     AppEntry entry;
     CHECK(entry.rights == All);

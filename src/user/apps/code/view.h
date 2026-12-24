@@ -4,12 +4,14 @@
 #include "model.h"
 #include "tree.h"
 #include "tree_view.h"
+#include "user/editor/build_session.h"
 #include "user/editor/search.h"
 #include "user/ui/controls/activity_button.h"
 #include "user/ui/controls/button.h"
 #include "user/ui/controls/code_view.h"
 #include "user/ui/controls/doc_tab.h"
 #include "user/ui/controls/label.h"
+#include "user/ui/controls/list_view.h"
 #include "user/ui/controls/panel.h"
 #include "user/ui/controls/scroll_view.h"
 #include "user/ui/controls/tabs.h"
@@ -20,6 +22,7 @@
 #include "user/ui/window.h"
 
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -60,6 +63,17 @@ public:
     void HideBars();
     void ToggleBuildPanel();
     bool BuildPanelShown() const;
+    // Saves the changed files, then builds, and with `run` runs the project's target after it.
+    bool StartBuild(bool run);
+    void StopBuild();
+    Editor::BuildSession& Builds();
+    UI::CodeView& Output();
+    UI::ListView& Problems();
+    // 0 Build, 2 Problems.
+    void ShowBuildTab(size_t tab);
+    void JumpTo(const Editor::Diagnostic& diagnostic);
+    // Errors still marked, after the edits since the build.
+    size_t MarkedErrors() const;
     TreeView& Files();
     FileTree& Tree();
     void SaveActive(const std::function<void()>& proceed = {});
@@ -73,6 +87,15 @@ public:
 private:
     void Build();
     void BuildMenus();
+    void PollBuild();
+    void UpdateBuildPanel();
+    void FillProblems();
+    void SetMarks();
+    void ApplyMarks();
+    void CountMarks();
+    void OutputCaretMoved();
+    void SaveForBuild();
+    void ShowOutput(bool follow);
     void Place(std::unique_ptr<Tab> tab);
     void Activate(size_t index);
     void SaveState();
@@ -121,6 +144,31 @@ private:
     UI::CodeView* m_code = nullptr;
     UI::Panel* m_build_panel = nullptr;
     UI::PushButton* m_panel_button = nullptr;
+    UI::PushButton* m_build_button = nullptr;
+    UI::PushButton* m_run_button = nullptr;
+    UI::PushButton* m_stop_button = nullptr;
+    UI::TabBar* m_build_tabs = nullptr;
+    size_t m_build_tab = 0;
+    UI::Label* m_backend_chip = nullptr;
+    UI::Label* m_state_chip = nullptr;
+    UI::Label* m_error_chip = nullptr;
+    UI::Label* m_warning_chip = nullptr;
+    UI::Label* m_elapsed_chip = nullptr;
+    UI::Label* m_problem_count = nullptr;
+    UI::ScrollView* m_output_scroll = nullptr;
+    UI::ScrollView* m_problems_scroll = nullptr;
+    UI::CodeView* m_output = nullptr;
+    UI::ListView* m_problems = nullptr;
+    Editor::Document m_output_doc;
+    Editor::BuildSession m_builds;
+    uint32_t m_poll_timer = 0;
+    size_t m_shown_output = SIZE_MAX;
+    size_t m_shown_problems = SIZE_MAX;
+    int m_follow = 0;
+    std::map<std::string, std::vector<Editor::Diagnostic>> m_marks;
+    size_t m_fileless_errors = 0;
+    uint64_t m_marked_generation = 0;
+    bool m_panel_open_at_start = true;
     UI::Label* m_file_label = nullptr;
     UI::Label* m_position = nullptr;
     UI::Label* m_language = nullptr;

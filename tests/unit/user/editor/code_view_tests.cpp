@@ -147,3 +147,64 @@ TEST_CASE("code view: the gutter and token colours reach the picture", "[editor]
     std::set<uint32_t> colours(pixels.begin(), pixels.end());
     CHECK(colours.size() > 6);
 }
+
+TEST_CASE("code view: diagnostics are marked and an edit drops those from its line down",
+          "[editor][codeview][diagnostics]")
+{
+    Rig rig("int a;\nint b\nint c;\nint d\n");
+    using FeatherOS::Editor::Diagnostic;
+    using FeatherOS::Editor::Severity;
+    rig.view->SetDiagnostics({{"f.c", 2, 6, Severity::Error, "expected ';'"},
+                              {"f.c", 4, 6, Severity::Error, "expected ';'"},
+                              {"f.c", 3, 1, Severity::Warning, "unused"}});
+    rig.driver.Settle();
+    CHECK(rig.view->ErrorCount() == 2);
+    CHECK(rig.view->Diagnostics().size() == 3);
+    rig.view->SetSelection(0, 0);
+    rig.Type("//");
+    CHECK(rig.view->Diagnostics().empty());
+
+    rig.view->SetDiagnostics({{"f.c", 2, 6, Severity::Error, "x"}, {"f.c", 4, 6, Severity::Error, "y"}});
+    const size_t third = rig.document.LineStart(2);
+    rig.view->SetSelection(third, third);
+    rig.Type("z");
+    REQUIRE(rig.view->Diagnostics().size() == 1);
+    CHECK(rig.view->Diagnostics()[0].line == 2);
+    rig.view->Undo();
+    CHECK(rig.view->Diagnostics().empty());
+}
+
+TEST_CASE("code view: no gutter and a tone per line for an output pane", "[editor][codeview]")
+{
+    Rig rig("a\nb\n", Language::Plain);
+    const int32_t with = rig.view->GutterWidth();
+    CHECK(with > 0);
+    rig.view->SetShowGutter(false);
+    CHECK(rig.view->GutterWidth() == 0);
+    rig.view->SetLineTone([](size_t line) -> std::optional<UI::Tone>
+                          { return line == 1 ? std::optional<UI::Tone>(UI::Tone::Bad) : std::nullopt; });
+    rig.driver.Settle();
+    CHECK(rig.view->PaintedLines() > 0);
+}
+
+TEST_CASE("code view: a diagnostic paints a red dot, a wavy line and its message",
+          "[editor][codeview][diagnostics]")
+{
+    Rig rig("int a;\nint b\nint c;\n");
+    const std::vector<uint32_t> plain = rig.driver.Pixels();
+    rig.view->SetDiagnostics({{"f.c", 2, 6, FeatherOS::Editor::Severity::Error, "expected ';'"}});
+    rig.driver.Settle();
+    const std::vector<uint32_t> marked = rig.driver.Pixels();
+    REQUIRE(plain.size() == marked.size());
+    size_t differing = 0;
+    size_t red = 0;
+    for (size_t i = 0; i < plain.size(); ++i)
+    {
+        differing += plain[i] != marked[i] ? 1 : 0;
+        const uint32_t r = (marked[i] >> 16) & 0xff;
+        const uint32_t g = (marked[i] >> 8) & 0xff;
+        red += r > 150 && g < 100 && plain[i] != marked[i] ? 1 : 0;
+    }
+    CHECK(differing > 40);
+    CHECK(red > 20);
+}

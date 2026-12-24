@@ -8,5 +8,5 @@ category=Accessories
 keywords=editor code source c cpp swift programming
 flags=deliver
 role=
-rights=all
+rights=signal,net-client,net-server,ipc,power,elevate,sound,pages
 view=

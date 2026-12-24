@@ -64,6 +64,7 @@ TOGGLES = (
     "ONDEVICE_BUILD_TEST",
     "ONDEVICE_REAL_TEST",
     "ONDEVICE_TOOLKIT_TEST",
+    "CODE_BUILD_TEST",
     "DEV_UX_TEST",
     "BINTOOLS_TEST",
     "CODE_EDITOR_TEST",
@@ -942,6 +943,7 @@ CASES = [
     # The LLVM binary utilities on the device (nm, objdump, strip, symbolizer).
     *Both(830, "bintools", BINTOOLS_TEST=ON),
     *Both(800, "code_editor", CODE_EDITOR_TEST=ON),
+    *Both(802, "code_build", CODE_BUILD_TEST=ON),
     # clang from that disk (L2).
     *Both(612, "clang", CLANG_TEST=ON),
     # clang compiles C against the disk's headers, ld.lld links, it runs.

@@ -135,7 +135,8 @@ uint64_t AppRights(const AppEntry& entry)
     const uint64_t cap = entry.confined
                              ? UnconfinedAppRights & ~(User::RightElevate | User::RightSound)
                              : UnconfinedAppRights;
-    return entry.rights & cap;
+    const uint64_t pages = entry.rights == User::RightsAll ? 0 : User::RightPages;
+    return entry.rights & (cap | pages);
 }
 
 bool PlanLaunch(const AppEntry& entry, size_t documents, size_t running, LaunchPlan* plan,

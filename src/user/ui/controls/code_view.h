@@ -2,6 +2,7 @@
 #define FEATHEROS_USER_UI_CONTROLS_CODE_VIEW_H
 
 #include "../../editor/commands.h"
+#include "../../editor/diagnostics.h"
 #include "../../editor/document.h"
 #include "../../editor/highlight.h"
 #include "../../editor/lexer.h"
@@ -14,6 +15,7 @@
 #include <stdint.h>
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -51,6 +53,15 @@ public:
     void SetReadOnly(bool read_only);
     void SetOnChanged(std::function<void()> callback);
     void SetOnCaretMoved(std::function<void()> callback);
+    // Output panes show no line numbers.
+    void SetShowGutter(bool show);
+    // Colours a whole line, ahead of the highlighter's; for an output pane.
+    void SetLineTone(std::function<std::optional<Tone>(size_t line)> tone);
+    // The build's messages for this file: a dot in the gutter, the first message of a line at its
+    // end and a wavy line under the token. An edit drops those at and after its line.
+    void SetDiagnostics(std::vector<Editor::Diagnostic> diagnostics);
+    const std::vector<Editor::Diagnostic>& Diagnostics() const;
+    size_t ErrorCount() const;
 
     size_t Caret() const;
     size_t Anchor() const;
@@ -125,6 +136,10 @@ private:
     void DrawRun(Graphics::Canvas& canvas, std::string_view text, size_t from, size_t to,
                  int32_t top, Graphics::Color color);
     void PaintGutter(Graphics::Canvas& canvas, const Theme& theme, size_t first, size_t last);
+    void PaintDiagnostics(Graphics::Canvas& canvas, const Theme& theme, size_t line, int32_t top,
+                          const std::string& text);
+    const Editor::Diagnostic* DiagnosticOnLine(size_t line) const;
+    void DropDiagnosticsFrom(size_t line);
 
     bool Edit(size_t offset, size_t length, std::string_view text);
     void NoteEdit(size_t first_line, size_t lines_before);
@@ -163,9 +178,13 @@ private:
     TextCache m_cache;
     std::string m_preedit;
     mutable std::string m_described;
+    mutable std::string m_marks_text;
     std::vector<Editor::Match> m_matches;
     size_t m_current_match = SIZE_MAX;
     std::vector<Editor::Span> m_spans;
+    bool m_show_gutter = true;
+    std::function<std::optional<Tone>(size_t)> m_line_tone;
+    std::vector<Editor::Diagnostic> m_diagnostics;
     std::function<void()> m_on_changed;
     std::function<void()> m_on_caret;
 };

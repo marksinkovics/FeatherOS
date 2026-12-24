@@ -99,7 +99,7 @@ Every process is equal. Each row was read in the code; paths are under `src/` un
 | Fact | Question | Form | Checked against |
 |---|---|---|---|
 | **Identity** | Whose is it? | uid and gid, each real, effective and saved, up to 4 more groups | Owners and modes of stored files (the effective ones) |
-| **Rights** | Which kernel services may this program use? | A 64-bit mask, 13 bits used | The operation asked for |
+| **Rights** | Which kernel services may this program use? | A 64-bit mask, 14 bits used | The operation asked for |
 | **View** | Which part of the tree can this program name? | Up to 16 path prefixes, each read, write, execute; none means everything | The physical path of every path operation |
 
 A request passes only if all three allow it. From the four alternatives: users and modes as Unix has them; rights are `pledge` and the view is `unveil`, but a parent can also set them for a child, which makes the sandbox; and descriptors are capabilities where it costs nothing, because the kernel already passes them: a portal opens a file and hands it over.
@@ -137,6 +137,7 @@ A request passes only if all three allow it. From the four alternatives: users a
 | `Service` | Binding `feather-` names (D11); the compositor's privileged roles; asking `desktop` to launch | The compositor, the desktop shell, the portal, `desktop` |
 | `Ipc` | Binding or connecting to other abstract names, so a confined app cannot talk to another app's socket | Unconfined programs |
 | `Sound` | Opening `/dev/audio` (uid 0 needs no right) | Console and desktop sessions, unconfined apps, the desktop shell |
+| `Pages` | A spawn with a page limit above 16384 (up to 262144), nothing else of `Identity` | init and root, console and desktop sessions, and an app whose entry names `pages` (the `code` editor: its builds run `toolrun`) |
 
 **How it meets the machine.**
 

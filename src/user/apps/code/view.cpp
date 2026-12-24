@@ -28,6 +28,7 @@ constexpr int32_t BuildPanelHeight = 176;
 constexpr int32_t StatusHeight = 30;
 constexpr int32_t FindCardWidth = 430;
 constexpr uint16_t KeyEscape = 1;
+constexpr uint16_t KeyR = 19;
 constexpr uint16_t KeyW = 17;
 constexpr uint16_t KeyT = 20;
 constexpr uint16_t KeyO = 24;
@@ -40,10 +41,49 @@ constexpr uint16_t KeyL = 38;
 constexpr uint16_t KeyX = 45;
 constexpr uint16_t KeyC = 46;
 constexpr uint16_t KeyV = 47;
+constexpr uint16_t KeyB = 48;
 constexpr uint16_t KeyN = 49;
+constexpr uint16_t KeyPeriod = 52;
 constexpr uint16_t KeySlash = 53;
 constexpr int TabWidth = 4;
 constexpr size_t SessionTabLimit = 32;
+constexpr uint32_t PollMs = 100;
+
+uint64_t NowMs()
+{
+    timespec now{};
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return static_cast<uint64_t>(now.tv_sec) * 1000 + static_cast<uint64_t>(now.tv_nsec) / 1000000;
+}
+
+bool PathExists(const std::string& path)
+{
+    struct stat status;
+    return stat(path.c_str(), &status) == 0;
+}
+
+bool ReadSmall(const std::string& path, std::string* text)
+{
+    const int file = open(path.c_str(), O_RDONLY);
+    if (file < 0)
+    {
+        return false;
+    }
+    char buffer[512];
+    const ssize_t got = read(file, buffer, sizeof(buffer));
+    close(file);
+    if (got < 0)
+    {
+        return false;
+    }
+    text->assign(buffer, static_cast<size_t>(got));
+    return true;
+}
+
+std::string Plural(size_t count, const char* noun)
+{
+    return std::to_string(count) + " " + noun + (count == 1 ? "" : "s");
+}
 
 uint8_t Mod(UI::Modifier modifier)
 {
@@ -93,7 +133,7 @@ std::string DefaultSessionFile()
 View::View(UI::Window& window, std::function<void()> finish,
            std::function<void(const std::string&)> set_title)
     : m_window(window), m_finish(std::move(finish)), m_set_title(std::move(set_title)),
-      m_tree(ListFolder)
+      m_tree(ListFolder), m_builds(PathExists, ReadSmall)
 {
     Build();
     BuildMenus();
@@ -121,14 +161,18 @@ void View::Build()
     file_label->SetLayout(centered_grows);
     m_file_label = file_label.get();
     title->Add(std::move(file_label));
-    for (const char* name : {"Build", "Run"})
-    {
-        auto button = std::make_unique<UI::PushButton>(name);
-        button->SetEnabled(false);
-        button->SetTip("Planned, E2");
-        button->SetLayout(centered);
-        title->Add(std::move(button));
-    }
+    auto build_button = std::make_unique<UI::PushButton>("Build");
+    build_button->SetTip("Build (Super+B)");
+    build_button->SetOnActivated([this] { StartBuild(false); });
+    build_button->SetLayout(centered);
+    m_build_button = build_button.get();
+    title->Add(std::move(build_button));
+    auto run_button = std::make_unique<UI::PushButton>("Run");
+    run_button->SetTip("Run (Super+R)");
+    run_button->SetOnActivated([this] { StartBuild(true); });
+    run_button->SetLayout(centered);
+    m_run_button = run_button.get();
+    title->Add(std::move(run_button));
     content->Add(std::move(title));
 
     auto body = std::make_unique<UI::Box>(Direction::Row);
@@ -315,14 +359,88 @@ void View::Build()
     {
         build_tabs->AddTab(name);
     }
+    build_tabs->SetOnChanged(
+        [this](size_t tab)
+        {
+            if (tab == 1)
+            {
+                m_build_tabs->SetSelected(m_build_tab);
+                return;
+            }
+            ShowBuildTab(tab);
+        });
+    m_build_tabs = build_tabs.get();
     build_tabs->SetLayout(grows);
     build_header->Add(std::move(build_tabs));
-    auto chip = std::make_unique<UI::DashedChip>("planned, E2");
-    chip->SetLayout(centered);
-    build_header->Add(std::move(chip));
+    auto chip = [&](UI::Label*& slot, UI::Tone tone)
+    {
+        auto label = std::make_unique<UI::Label>("", UI::TypeRole::Body);
+        label->SetTone(tone);
+        label->SetLayout(centered);
+        slot = label.get();
+        build_header->Add(std::move(label));
+    };
+    chip(m_backend_chip, UI::Tone::Muted);
+    chip(m_state_chip, UI::Tone::Text);
+    chip(m_error_chip, UI::Tone::Bad);
+    chip(m_warning_chip, UI::Tone::Warn);
+    chip(m_elapsed_chip, UI::Tone::Muted);
+    auto stop_button = std::make_unique<UI::PushButton>("Stop", UI::ButtonKind::Quiet);
+    stop_button->SetTip("Stop (Super+.)");
+    stop_button->SetOnActivated([this] { StopBuild(); });
+    stop_button->SetLayout(centered);
+    stop_button->SetVisible(false);
+    m_stop_button = stop_button.get();
+    build_header->Add(std::move(stop_button));
     build->Add(std::move(build_header));
     auto build_body = std::make_unique<UI::Box>(Direction::Column);
     build_body->SetLayout(grows);
+    auto output_scroll = std::make_unique<UI::ScrollView>();
+    output_scroll->SetLabel("Build output");
+    output_scroll->SetLayout(grows);
+    auto output = std::make_unique<UI::CodeView>(m_window);
+    output->SetLabel("Build output");
+    output->SetReadOnly(true);
+    output->SetShowGutter(false);
+    output->SetDocument(&m_output_doc);
+    output->SetLineTone(
+        [this](size_t line) -> std::optional<UI::Tone>
+        {
+            switch (m_builds.KindOf(line))
+            {
+            case Editor::LineKind::Error:
+            case Editor::LineKind::Failed:
+                return UI::Tone::Bad;
+            case Editor::LineKind::Warning:
+                return UI::Tone::Warn;
+            default:
+                return UI::Tone::Muted;
+            }
+        });
+    output->SetOnCaretMoved([this] { OutputCaretMoved(); });
+    m_output = output.get();
+    output_scroll->SetContent(std::move(output));
+    m_output_scroll = output_scroll.get();
+    build_body->Add(std::move(output_scroll));
+    auto problems_scroll = std::make_unique<UI::ScrollView>();
+    problems_scroll->SetLabel("Problems");
+    problems_scroll->SetLayout(grows);
+    problems_scroll->SetVisible(false);
+    auto problems_list = std::make_unique<UI::ListView>(m_window);
+    problems_list->SetLabel("Problems");
+    auto jump = [this](size_t row)
+    {
+        if (row < m_builds.Diagnostics().size())
+        {
+            JumpTo(m_builds.Diagnostics()[row]);
+        }
+    };
+    problems_list->SetOnChanged(jump);
+    problems_list->SetOnActivated(jump);
+    m_problems = problems_list.get();
+    problems_scroll->SetContent(std::move(problems_list));
+    m_problems_scroll = problems_scroll.get();
+    build_body->Add(std::move(problems_scroll));
     build->Add(std::move(build_body));
     m_build_panel = build.get();
     column->Add(std::move(build));
@@ -354,6 +472,7 @@ void View::Build()
     auto problems = std::make_unique<UI::Label>("0 errors", UI::TypeRole::Body);
     problems->SetTone(UI::Tone::Muted);
     problems->SetLayout(centered);
+    m_problem_count = problems.get();
     status->Add(std::move(problems));
     auto panel_button = std::make_unique<UI::PushButton>("Panel", UI::ButtonKind::Quiet);
     panel_button->SetTip("Build panel (Super+J)");
@@ -378,6 +497,9 @@ void View::Build()
         m_window.AddShortcut(KeyG, command | shift, [this] { FindStep(false); });
         m_window.AddShortcut(KeyL, command, [this] { ShowGoTo(); });
         m_window.AddShortcut(KeyJ, command, [this] { ToggleBuildPanel(); });
+        m_window.AddShortcut(KeyB, command, [this] { StartBuild(false); });
+        m_window.AddShortcut(KeyR, command, [this] { StartBuild(true); });
+        m_window.AddShortcut(KeyPeriod, command, [this] { StopBuild(); });
     }
     m_window.AddShortcut(KeyEscape, 0, [this] { HideBars(); });
 }
@@ -408,6 +530,10 @@ void View::BuildMenus()
     find->AddItem("Find Next", [this] { FindStep(true); }).shortcut = "Super+G";
     find->AddItem("Find Previous", [this] { FindStep(false); }).shortcut = "Super+Shift+G";
     find->AddItem("Go to Line...", [this] { ShowGoTo(); }).shortcut = "Super+L";
+    UI::MenuModel* build = m_menus.AddMenu("Build");
+    build->AddItem("Build", [this] { StartBuild(false); }).shortcut = "Super+B";
+    build->AddItem("Run", [this] { StartBuild(true); }).shortcut = "Super+R";
+    build->AddItem("Stop", [this] { StopBuild(); }).shortcut = "Super+.";
     UI::MenuModel* view = m_menus.AddMenu("View");
     view->AddItem("Toggle Build Panel", [this] { ToggleBuildPanel(); }).shortcut = "Super+J";
 }
@@ -466,6 +592,7 @@ void View::Start(const std::vector<std::string>& paths, const std::string& sessi
             folder = session.folder;
             restore = std::move(session.tabs);
             restore_active = session.active;
+            m_build_panel->SetVisible(session.panel_open);
         }
     }
     for (const std::string& path : paths)
@@ -510,6 +637,8 @@ std::string View::FolderPath() const
 void View::SetFolder(const std::string& path)
 {
     m_folder = path;
+    m_builds.SetFolder(path);
+    m_backend_chip->SetText(m_builds.Plan().Chip());
     m_tree.SetRoot(path);
     m_folder_label->SetText(path == "/" ? "/" : BaseName(path));
     m_tree_view->Rebuild();
@@ -635,6 +764,7 @@ void View::Activate(size_t index)
     m_code->SetLanguage(tab.language);
     m_code->SetSelection(tab.anchor, tab.caret);
     m_scroll->ScrollTo(0, tab.scroll_y);
+    ApplyMarks();
     RebuildTabs();
     SyncTree();
     UpdateMatches();
@@ -671,6 +801,11 @@ void View::CloseTab(size_t index)
 void View::Edited()
 {
     const Tab* tab = Active();
+    if (tab != nullptr && !tab->path.empty() && m_marks.count(tab->path) != 0)
+    {
+        m_marks[tab->path] = m_code->Diagnostics();
+        CountMarks();
+    }
     if (tab != nullptr && m_active < m_tab_strip->ChildCount() &&
         m_tab_strip->ChildAt(m_active)->Label() != TabTitle(*tab))
     {
@@ -886,6 +1021,7 @@ void View::StoreSession()
     SaveState();
     Session session;
     session.folder = m_folder;
+    session.panel_open = m_build_panel->Visible();
     for (size_t index = 0; index < m_tabs.size(); ++index)
     {
         const Tab& tab = *m_tabs[index];
@@ -935,6 +1071,246 @@ void View::ToggleBuildPanel()
 bool View::BuildPanelShown() const
 {
     return m_build_panel->Visible();
+}
+
+Editor::BuildSession& View::Builds()
+{
+    return m_builds;
+}
+
+UI::CodeView& View::Output()
+{
+    return *m_output;
+}
+
+UI::ListView& View::Problems()
+{
+    return *m_problems;
+}
+
+size_t View::MarkedErrors() const
+{
+    size_t count = m_fileless_errors;
+    for (const auto& entry : m_marks)
+    {
+        for (const Editor::Diagnostic& diagnostic : entry.second)
+        {
+            count += diagnostic.severity == Editor::Severity::Error ? 1 : 0;
+        }
+    }
+    return count;
+}
+
+void View::ShowBuildTab(size_t tab)
+{
+    if (tab == 1)
+    {
+        return;
+    }
+    m_build_tab = tab;
+    m_build_tabs->SetSelected(tab);
+    m_output_scroll->SetVisible(tab == 0);
+    m_problems_scroll->SetVisible(tab == 2);
+    m_build_panel->SetVisible(true);
+}
+
+void View::SaveForBuild()
+{
+    for (auto& tab : m_tabs)
+    {
+        std::string error;
+        if (tab->file != nullptr && tab->text.Dirty() && !SaveTab(*tab, &error))
+        {
+            Fail("The file was not saved", error);
+        }
+    }
+    RebuildTabs();
+    AfterSave();
+    Refresh();
+}
+
+bool View::StartBuild(bool run)
+{
+    if (m_builds.Active())
+    {
+        return false;
+    }
+    SaveForBuild();
+    m_marks.clear();
+    m_fileless_errors = 0;
+    m_code->SetDiagnostics({});
+    m_problems->Clear();
+    m_shown_problems = SIZE_MAX;
+    m_shown_output = SIZE_MAX;
+    ShowBuildTab(0);
+    const bool started = m_builds.Start(run, NowMs());
+    m_marked_generation = m_builds.Generation();
+    if (started && m_poll_timer == 0)
+    {
+        m_poll_timer = m_window.AddRepeating(PollMs, [this] { PollBuild(); });
+    }
+    m_follow = 2;
+    UpdateBuildPanel();
+    CountMarks();
+    return started;
+}
+
+void View::StopBuild()
+{
+    if (!m_builds.Active())
+    {
+        return;
+    }
+    m_builds.Stop(NowMs());
+    PollBuild();
+}
+
+void View::PollBuild()
+{
+    const bool changed = m_builds.Tick(NowMs());
+    const bool active = m_builds.Active();
+    if (!active && m_poll_timer != 0)
+    {
+        m_window.CancelTimer(m_poll_timer);
+        m_poll_timer = 0;
+    }
+    if (changed || !active)
+    {
+        UpdateBuildPanel();
+    }
+    else
+    {
+        m_elapsed_chip->SetText(std::to_string(m_builds.ElapsedMs(NowMs()) / 1000) + " s");
+    }
+    if (!active && m_marked_generation == m_builds.Generation() &&
+        m_builds.GetState() != Editor::BuildSession::State::Idle)
+    {
+        SetMarks();
+        m_marked_generation = 0;
+    }
+    if (m_follow > 0)
+    {
+        m_output_scroll->ScrollTo(0, 1 << 28);
+        --m_follow;
+    }
+}
+
+void View::ShowOutput(bool follow)
+{
+    const std::string& text = m_builds.Output();
+    if (text.size() != m_shown_output)
+    {
+        m_shown_output = text.size();
+        m_output_doc.Load(text);
+        m_output->DocumentChanged();
+        if (follow)
+        {
+            m_follow = 2;
+        }
+    }
+}
+
+void View::UpdateBuildPanel()
+{
+    ShowOutput(true);
+    const uint64_t now = NowMs();
+    m_backend_chip->SetText(m_builds.Plan().Chip());
+    m_state_chip->SetText(m_builds.StatusText());
+    m_error_chip->SetText(Plural(m_builds.Errors(), "error"));
+    m_error_chip->SetVisible(m_builds.Errors() != 0);
+    m_warning_chip->SetText(Plural(m_builds.Warnings(), "warning"));
+    m_warning_chip->SetVisible(m_builds.Warnings() != 0);
+    m_elapsed_chip->SetText(std::to_string(m_builds.ElapsedMs(now) / 1000) + " s");
+    m_stop_button->SetVisible(m_builds.Active());
+    FillProblems();
+}
+
+void View::FillProblems()
+{
+    const auto& found = m_builds.Diagnostics();
+    if (found.size() == m_shown_problems)
+    {
+        return;
+    }
+    m_shown_problems = found.size();
+    m_problems->Clear();
+    for (const Editor::Diagnostic& diagnostic : found)
+    {
+        std::string row = diagnostic.file.empty() ? "" : BaseName(diagnostic.file);
+        if (diagnostic.line != 0)
+        {
+            row += ":" + std::to_string(diagnostic.line);
+            if (diagnostic.column != 0)
+            {
+                row += ":" + std::to_string(diagnostic.column);
+            }
+        }
+        row += std::string(row.empty() ? "" : "  ") +
+               (diagnostic.severity == Editor::Severity::Error ? "error: " : "warning: ") +
+               diagnostic.message;
+        m_problems->AddItem(row);
+    }
+}
+
+void View::SetMarks()
+{
+    m_marks.clear();
+    m_fileless_errors = 0;
+    for (const Editor::Diagnostic& diagnostic : m_builds.Diagnostics())
+    {
+        if (diagnostic.file.empty() || diagnostic.line == 0)
+        {
+            m_fileless_errors += diagnostic.severity == Editor::Severity::Error ? 1 : 0;
+        }
+        else
+        {
+            m_marks[diagnostic.file].push_back(diagnostic);
+        }
+    }
+    ApplyMarks();
+    CountMarks();
+}
+
+void View::ApplyMarks()
+{
+    const Tab* tab = Active();
+    const auto found = tab != nullptr ? m_marks.find(tab->path) : m_marks.end();
+    m_code->SetDiagnostics(found != m_marks.end() ? found->second
+                                                  : std::vector<Editor::Diagnostic>());
+}
+
+void View::CountMarks()
+{
+    const size_t errors = MarkedErrors();
+    m_problem_count->SetText(Plural(errors, "error"));
+    m_problem_count->SetTone(errors != 0 ? UI::Tone::Bad : UI::Tone::Muted);
+}
+
+void View::OutputCaretMoved()
+{
+    const size_t row = m_builds.DiagnosticOf(m_output->CaretLine());
+    if (row < m_builds.Diagnostics().size())
+    {
+        JumpTo(m_builds.Diagnostics()[row]);
+    }
+}
+
+void View::JumpTo(const Editor::Diagnostic& diagnostic)
+{
+    if (diagnostic.file.empty() || !OpenPath(diagnostic.file))
+    {
+        return;
+    }
+    Editor::Document& text = *m_code->GetDocument();
+    const size_t line =
+        std::min(diagnostic.line == 0 ? 0 : diagnostic.line - 1, text.LineCount() - 1);
+    size_t offset = text.LineStart(line);
+    if (diagnostic.column > 1)
+    {
+        offset += std::min(diagnostic.column - 1, text.LineEnd(line) - offset);
+    }
+    m_code->SetSelection(offset, offset);
+    m_window.SetFocus(m_code);
 }
 
 void View::ShowFind()

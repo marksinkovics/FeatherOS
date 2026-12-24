@@ -157,6 +157,7 @@ std::string SerializeSession(const Session& session)
 {
     std::string text = std::string(SessionMagic) + "\n";
     text += "active\t" + std::to_string(session.active) + "\n";
+    text += std::string("panel\t") + (session.panel_open ? "1" : "0") + "\n";
     if (!session.folder.empty())
     {
         text += "folder\t" + session.folder + "\n";
@@ -190,6 +191,10 @@ Session ParseSession(std::string_view text)
         if (line.starts_with("active\t"))
         {
             session.active = Number(line.substr(7));
+        }
+        else if (line.starts_with("panel\t"))
+        {
+            session.panel_open = line.substr(6) != "0";
         }
         else if (line.starts_with("folder\t"))
         {

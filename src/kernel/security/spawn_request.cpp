@@ -96,7 +96,8 @@ uint64_t ParseSpawnRequest(const User::SpawnRequest& request, SpawnWithRequest* 
 
 uint64_t CheckPageLimit(const Credentials& credentials, uint64_t page_limit)
 {
-    return page_limit <= User::DefaultPageLimit || Has(credentials, User::RightIdentity)
+    return page_limit <= User::DefaultPageLimit || Has(credentials, User::RightIdentity) ||
+                   Has(credentials, User::RightPages)
                ? 0
                : User::SyscallErrorNotPermitted;
 }

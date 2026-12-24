@@ -90,6 +90,9 @@ TEST_CASE("code: the session text round trips", "[code]")
     CHECK(back.tabs[0].caret == 12);
     CHECK(back.tabs[0].scroll_y == 40);
     CHECK(ParseSession("garbage").tabs.empty());
+    CHECK(back.panel_open);
+    session.panel_open = false;
+    CHECK_FALSE(ParseSession(SerializeSession(session)).panel_open);
 }
 
 TEST_CASE("code: a file opens, edits, saves and reopens", "[code]")

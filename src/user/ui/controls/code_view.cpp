@@ -7,6 +7,7 @@
 #include "scroll_view.h"
 
 #include <algorithm>
+#include <cctype>
 
 namespace FeatherOS::UI
 {
@@ -91,6 +92,7 @@ void CodeView::SetDocument(Editor::Document* document)
     m_caret = 0;
     m_anchor = 0;
     m_revision = 0;
+    m_diagnostics.clear();
     Resync();
     InvalidateLayout();
     Invalidate();
@@ -148,6 +150,63 @@ void CodeView::SetOnChanged(std::function<void()> callback)
 void CodeView::SetOnCaretMoved(std::function<void()> callback)
 {
     m_on_caret = std::move(callback);
+}
+
+void CodeView::SetShowGutter(bool show)
+{
+    m_show_gutter = show;
+    InvalidateLayout();
+    Invalidate();
+}
+
+void CodeView::SetLineTone(std::function<std::optional<Tone>(size_t line)> tone)
+{
+    m_line_tone = std::move(tone);
+    Invalidate();
+}
+
+void CodeView::SetDiagnostics(std::vector<Editor::Diagnostic> diagnostics)
+{
+    m_diagnostics = std::move(diagnostics);
+    Invalidate();
+}
+
+const std::vector<Editor::Diagnostic>& CodeView::Diagnostics() const
+{
+    return m_diagnostics;
+}
+
+size_t CodeView::ErrorCount() const
+{
+    size_t count = 0;
+    for (const Editor::Diagnostic& diagnostic : m_diagnostics)
+    {
+        count += diagnostic.severity == Editor::Severity::Error ? 1 : 0;
+    }
+    return count;
+}
+
+const Editor::Diagnostic* CodeView::DiagnosticOnLine(size_t line) const
+{
+    for (const Editor::Diagnostic& diagnostic : m_diagnostics)
+    {
+        if (diagnostic.line == line + 1)
+        {
+            return &diagnostic;
+        }
+    }
+    return nullptr;
+}
+
+void CodeView::DropDiagnosticsFrom(size_t line)
+{
+    const size_t before = m_diagnostics.size();
+    std::erase_if(m_diagnostics, [line](const Editor::Diagnostic& diagnostic)
+                  { return diagnostic.line == 0 || diagnostic.line > line; });
+    if (m_diagnostics.size() != before)
+    {
+        Invalidate();
+    }
 }
 
 size_t CodeView::Caret() const
@@ -250,6 +309,7 @@ void CodeView::Redo()
 
 void CodeView::DocumentChanged()
 {
+    m_diagnostics.clear();
     m_revision = 0;
     Resync();
     InvalidateLayout();
@@ -295,6 +355,10 @@ int32_t CodeView::LineHeight() const
 
 int32_t CodeView::GutterWidth() const
 {
+    if (!m_show_gutter)
+    {
+        return 0;
+    }
     size_t digits = 2;
     for (size_t lines = m_document->LineCount(); lines >= 100; lines /= 10)
     {
@@ -635,6 +699,7 @@ bool CodeView::Edit(size_t offset, size_t length, std::string_view text)
 {
     const size_t before_lines = m_document->LineCount();
     const size_t first = m_document->LineOf(offset);
+    DropDiagnosticsFrom(first);
     bool changed = false;
     if (length != 0)
     {
@@ -683,6 +748,7 @@ void CodeView::InsertText(std::string_view text, bool typing)
     DeleteSelection();
     const size_t before_lines = m_document->LineCount();
     const size_t first = m_document->LineOf(m_caret);
+    DropDiagnosticsFrom(first);
     m_document->Insert(m_caret, text,
                        typing ? Editor::Document::Kind::Typing : Editor::Document::Kind::Command);
     const size_t after_lines = m_document->LineCount();
@@ -1177,8 +1243,24 @@ bool CodeView::Describe(uint32_t sub, SemanticNode* node) const
                     (m_preedit.empty() ? 0 : Mask(State::Composing));
     if (m_document->Size() <= DescribeLimit)
     {
-        m_described = m_document->Text();
+        // The node holds views of these strings: a move-assign would free the buffer a
+        // reader still points into, so only change them when the text differs, by copy.
+        const std::string text = m_document->Text();
+        if (m_described != text)
+        {
+            m_described.assign(text);
+        }
         node->value = m_described;
+    }
+    if (!m_diagnostics.empty())
+    {
+        const std::string marks = std::to_string(m_diagnostics.size()) + " marked";
+        if (m_marks_text != marks)
+        {
+            m_marks_text.assign(marks);
+        }
+        node->description = m_marks_text;
+        node->states |= Mask(State::Invalid);
     }
     node->text_length = static_cast<uint32_t>(m_document->Size());
     node->caret = static_cast<uint32_t>(m_caret);
@@ -1313,7 +1395,14 @@ void CodeView::PaintLine(Graphics::Canvas& canvas, const Theme& theme, size_t li
     }
     m_highlighter.Spans(*m_document, line, m_spans);
     size_t cursor = 0;
-    const Graphics::Color plain = theme.text;
+    Graphics::Color plain = theme.text;
+    if (m_line_tone)
+    {
+        if (const std::optional<Tone> tone = m_line_tone(line))
+        {
+            plain = ToneColor(theme, *tone);
+        }
+    }
     for (const Editor::Span& span : m_spans)
     {
         const size_t begin = std::min(span.begin, text.size());
@@ -1327,7 +1416,71 @@ void CodeView::PaintLine(Graphics::Canvas& canvas, const Theme& theme, size_t li
         cursor = finish;
     }
     DrawRun(canvas, text, cursor, text.size(), top, plain);
+    if (!m_diagnostics.empty())
+    {
+        PaintDiagnostics(canvas, theme, line, top, text);
+    }
     ++m_painted;
+}
+
+void CodeView::PaintDiagnostics(Graphics::Canvas& canvas, const Theme& theme, size_t line,
+                                int32_t top, const std::string& text)
+{
+    const Editor::Diagnostic* diagnostic = DiagnosticOnLine(line);
+    if (diagnostic == nullptr)
+    {
+        return;
+    }
+    const Graphics::Color color =
+        diagnostic->severity == Editor::Severity::Error ? theme.bad : theme.warn;
+    const int32_t cell = CellWidth();
+    size_t begin = 0;
+    size_t end = text.size();
+    if (diagnostic->column != 0 && diagnostic->column - 1 <= text.size())
+    {
+        begin = diagnostic->column - 1;
+        end = begin;
+        auto word = [&](size_t at)
+        { return std::isalnum(static_cast<unsigned char>(text[at])) != 0 || text[at] == '_'; };
+        while (end < text.size() && word(end))
+        {
+            ++end;
+        }
+        if (end == begin)
+        {
+            end = std::min(begin + 1, text.size());
+        }
+    }
+    else
+    {
+        while (begin < text.size() && (text[begin] == ' ' || text[begin] == '\t'))
+        {
+            ++begin;
+        }
+    }
+    int32_t x0 = ColumnX(line, begin);
+    int32_t x1 = ColumnX(line, end);
+    if (x1 <= x0)
+    {
+        x1 = x0 + cell;
+    }
+    const int32_t step = std::max(2, Px(2));
+    const int32_t thickness = std::max(1, Px(1));
+    const int32_t base = top + LineHeight() - 2 * thickness;
+    bool low = false;
+    for (int32_t x = x0; x < x1; x += step, low = !low)
+    {
+        canvas.FillRectangle({x, base + (low ? thickness : 0), std::min(step, x1 - x), thickness},
+                             color);
+    }
+    const Text::Style style = TextStyle(TypeRole::Body);
+    const int32_t left = ColumnX(line, text.size()) + 2 * cell;
+    const int32_t room = Bounds().width - left;
+    if (room > cell)
+    {
+        canvas.DrawLayout(m_cache.Lay(diagnostic->message, style), {left, top, room, LineHeight()},
+                          color);
+    }
 }
 
 void CodeView::PaintGutter(Graphics::Canvas& canvas, const Theme& theme, size_t first, size_t last)
@@ -1344,6 +1497,13 @@ void CodeView::PaintGutter(Graphics::Canvas& canvas, const Theme& theme, size_t 
     const size_t current = CaretLine();
     for (size_t line = first; line <= last; ++line)
     {
+        if (const Editor::Diagnostic* diagnostic = DiagnosticOnLine(line))
+        {
+            const int32_t size = Px(7);
+            canvas.FillRoundedRectangle(
+                {left + Px(3), LineTop(line) + (LineHeight() - size) / 2, size, size}, size / 2,
+                diagnostic->severity == Editor::Severity::Error ? theme.bad : theme.warn);
+        }
         const std::string number = std::to_string(line + 1);
         const int32_t x =
             left + gutter - Px(GutterPadding) - static_cast<int32_t>(number.size()) * cell;
@@ -1386,7 +1546,10 @@ void CodeView::PaintView(Graphics::Canvas& canvas, const Theme& theme)
         canvas.FillRectangle(
             {caret.x, caret.y + caret.height - 1, m_cache.Width(m_preedit, style), 1}, theme.text);
     }
-    PaintGutter(canvas, theme, static_cast<size_t>(first), static_cast<size_t>(last));
+    if (m_show_gutter)
+    {
+        PaintGutter(canvas, theme, static_cast<size_t>(first), static_cast<size_t>(last));
+    }
 }
 
 void CodeView::Paint(Graphics::Canvas& canvas, const PaintContext& context)
