@@ -103,6 +103,21 @@ As built (E1 start): `src/user/editor/document.{h,cpp}` (piece table over loaded
 
 E1 result: `CodeView` (`ui/controls/code_view.{h,cpp}`, role TextArea so `uitest` can set its text), `editor/{search,commands,highlight}`, the `code` app (`src/user/code.cpp`, `apps/code/{model,view}`, `initramfs/apps/code.app`, `rights=all`, `flags=deliver`) and smoke case `code_editor` (800/801, `CODE_EDITOR_TEST=ON`). Tests: `featheros_unit_tests "[editor]"` and `"[code]"`. Kept simple: the tab bar is rebuilt on a change (no remove in `TabBar`); the session file `~/.config/code/session` is tab-separated text; a regex find is reserved in `SearchOptions` and finds nothing; no soft wrap; no host scene test (the unit tests drive the control and the app through `UITest::Driver`).
 
+## Layout (E1b)
+
+The owner-approved mockup, at 100% (design pixels; each scales with the interface scale):
+
+- Window 1040 x 680. Title strip 40 (file name, inert Build and Run buttons until E2). Status bar 30, full width.
+- Activity bar 44 wide: Code (selected: raised background, 3 px accent bar at the left), Search, Git, Bookmarks (planned: dimmed, tooltip "planned").
+- Side panel 280 wide: header "PROJECT <folder>" and a parent-folder button, then the tree (rows 24 high, chevron, language swatch, name). The open file is raised with an accent bar; the keyboard cursor row is accent-soft.
+- Editor column: tab strip 34 (dirty dot, close x), the code view, then the build panel slot 176 high (shown by default; Build, Terminal, Problems labels and a dashed "planned, E2" chip; Cmd-J and a status bar button toggle it).
+- Find is a floating card at the top right of the editor, 430 wide: find field, "N of M", previous and next, replace field, Replace, All, Aa, Whole word. Cmd-F opens, Escape closes; all matches are marked, the current one stronger.
+- All colours are theme tokens.
+
+## E1b result
+
+Built: the layout above; `FileTree` (pure, lazy, folders first, hidden entries shown dimmed and never auto-expanded); `TreeView`; `Panel`, `Overlay`, `DashedChip`, `ActivityButton`, `DocTab`; glyphs code, git, bookmark, chevdown; `CodeView::SetCurrentMatch`; status parts and "saved N min ago". Departures: the ".." row became a parent-folder button; the window is 1040 x 680; the title strip is inside the window (the compositor owns the real title bar); the disabled ".* soon" toggle is not built. Tests: `code_tree_tests.cpp` (tree model), `scene/code_layout_scene_tests.cpp` (both scales), smoke case 800/801 extended (tree row, tab, "1 of 1").
+
 ## Decisions for the owner
 
 1. Name and form: `code` as a new app next to `notes`, the console `vi` stays. Recommended: yes.

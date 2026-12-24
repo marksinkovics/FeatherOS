@@ -231,6 +231,7 @@ add_executable(featheros_unit_tests
     user/apps/viewer_load_tests.cpp
     user/apps/viewer_model_tests.cpp
     user/apps/code_tests.cpp
+    user/apps/code_tree_tests.cpp
     user/apps/notes_view_tests.cpp
     user/apps/ntp_tests.cpp
     user/apps/settings_facts_tests.cpp
@@ -384,6 +385,7 @@ add_executable(featheros_unit_tests
     scene/bridge.cpp
     scene/bar_switch_tests.cpp
     scene/calculator_scene_tests.cpp
+    scene/code_layout_scene_tests.cpp
     scene/tasks_scene_tests.cpp
     scene/viewer_scene_tests.cpp
     scene/zone_tests.cpp
@@ -641,6 +643,8 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/apps/calc/view.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/notes/markdown.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/code/model.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/code/tree.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/code/tree_view.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/code/view.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/notes/model.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/notes/view.cpp"
@@ -927,6 +931,9 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/ui/controls/tab_view.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/tabs.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/code_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/activity_button.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/doc_tab.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/panel.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/text_area.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/text_field.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/toggle.cpp"

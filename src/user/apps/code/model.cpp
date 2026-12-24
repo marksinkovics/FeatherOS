@@ -3,6 +3,7 @@
 #include "user/text/utf8.h"
 
 #include <string.h>
+#include <time.h>
 
 #include <algorithm>
 #include <charconv>
@@ -77,6 +78,7 @@ bool SaveTab(Tab& tab, std::string* error)
         return false;
     }
     tab.text.MarkSaved();
+    tab.saved_at = std::max<int64_t>(1, time(nullptr));
     return true;
 }
 
@@ -98,6 +100,7 @@ bool SaveTabAs(Tab& tab, std::unique_ptr<UI::Document> file, std::string* error)
     tab.language = Editor::LanguageForPath(tab.name);
     tab.file = std::move(file);
     tab.text.MarkSaved();
+    tab.saved_at = std::max<int64_t>(1, time(nullptr));
     return true;
 }
 
@@ -111,16 +114,43 @@ std::string WindowTitle(const Tab* tab)
     return tab == nullptr ? "Code" : TabTitle(*tab) + " - Code";
 }
 
-std::string StatusText(const Tab& tab, size_t line, size_t column, int tab_width, bool use_spaces)
+std::string SavedAgo(bool dirty, int64_t saved_at, int64_t now)
 {
-    std::string text = "Ln " + std::to_string(line + 1) + ", Col " + std::to_string(column + 1);
-    text += "    ";
-    text += Editor::LanguageName(tab.language);
-    text += "    UTF-8    ";
-    text += tab.text.LineEnding() == Editor::Document::Eol::Crlf ? "CRLF" : "LF";
-    text += use_spaces ? "    Spaces: " : "    Tab Size: ";
-    text += std::to_string(tab_width);
-    return text;
+    if (dirty)
+    {
+        return "Unsaved changes";
+    }
+    if (saved_at == 0)
+    {
+        return "No changes";
+    }
+    const int64_t seconds = std::max<int64_t>(0, now - saved_at);
+    if (seconds < 10)
+    {
+        return "Saved just now";
+    }
+    if (seconds < 60)
+    {
+        return "Saved " + std::to_string(seconds) + " s ago";
+    }
+    if (seconds < 3600)
+    {
+        return "Saved " + std::to_string(seconds / 60) + " min ago";
+    }
+    return "Saved " + std::to_string(seconds / 3600) + " h ago";
+}
+
+StatusParts StatusPartsOf(const Tab& tab, size_t line, size_t column, int tab_width,
+                          bool use_spaces, int64_t now)
+{
+    StatusParts parts;
+    parts.position = "Ln " + std::to_string(line + 1) + ", Col " + std::to_string(column + 1);
+    parts.language = Editor::LanguageName(tab.language);
+    parts.encoding = "UTF-8";
+    parts.line_ending = tab.text.LineEnding() == Editor::Document::Eol::Crlf ? "CRLF" : "LF";
+    parts.indent = (use_spaces ? "Spaces: " : "Tab Size: ") + std::to_string(tab_width);
+    parts.saved = SavedAgo(tab.text.Dirty(), tab.saved_at, now);
+    return parts;
 }
 
 std::string SerializeSession(const Session& session)

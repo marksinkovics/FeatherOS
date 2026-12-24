@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -20,6 +21,12 @@ namespace
 {
 
 constexpr int32_t Margin = 6;
+constexpr int32_t TitleHeight = 40;
+constexpr int32_t SideWidth = 280;
+constexpr int32_t ActivityWidth = 44;
+constexpr int32_t BuildPanelHeight = 176;
+constexpr int32_t StatusHeight = 30;
+constexpr int32_t FindCardWidth = 430;
 constexpr uint16_t KeyEscape = 1;
 constexpr uint16_t KeyW = 17;
 constexpr uint16_t KeyT = 20;
@@ -28,6 +35,7 @@ constexpr uint16_t KeyA = 30;
 constexpr uint16_t KeyS = 31;
 constexpr uint16_t KeyF = 33;
 constexpr uint16_t KeyG = 34;
+constexpr uint16_t KeyJ = 36;
 constexpr uint16_t KeyL = 38;
 constexpr uint16_t KeyX = 45;
 constexpr uint16_t KeyC = 46;
@@ -52,9 +60,22 @@ std::string ParentOf(const std::string& path)
     return path.substr(0, slash);
 }
 
-std::string Join(const std::string& folder, const std::string& name)
+bool ListFolder(const std::string& path, std::vector<TreeEntry>* entries)
 {
-    return (folder == "/" ? std::string() : folder) + "/" + name;
+    UI::DirectoryLister lister(UI::SystemDocumentFiles(), path);
+    UI::DirectoryLister::State state;
+    while ((state = lister.Step()) == UI::DirectoryLister::State::Reading)
+    {
+    }
+    if (state != UI::DirectoryLister::State::Done)
+    {
+        return false;
+    }
+    for (const UI::DirectoryEntry& entry : lister.Entries())
+    {
+        entries->push_back({entry.name, entry.kind == UI::EntryKind::Directory, entry.hidden});
+    }
+    return true;
 }
 
 } // namespace
@@ -71,7 +92,8 @@ std::string DefaultSessionFile()
 
 View::View(UI::Window& window, std::function<void()> finish,
            std::function<void(const std::string&)> set_title)
-    : m_window(window), m_finish(std::move(finish)), m_set_title(std::move(set_title))
+    : m_window(window), m_finish(std::move(finish)), m_set_title(std::move(set_title)),
+      m_tree(ListFolder)
 {
     Build();
     BuildMenus();
@@ -79,62 +101,104 @@ View::View(UI::Window& window, std::function<void()> finish,
 
 void View::Build()
 {
+    using Direction = UI::Box::Direction;
     UI::LayoutParams grows;
     grows.stretch = 1;
-    auto content = std::make_unique<UI::Box>(UI::Box::Direction::Column);
+    UI::LayoutParams centered;
+    centered.align = UI::Align::Center;
+    UI::LayoutParams centered_grows = centered;
+    centered_grows.stretch = 1;
+    auto content = std::make_unique<UI::Panel>(Direction::Column, UI::Panel::Fill::None);
     content->SetRole(UI::Role::Window);
     content->SetLabel("Code");
 
-    auto holder = std::make_unique<UI::Box>(UI::Box::Direction::Row);
-    m_tab_holder = holder.get();
-    content->Add(std::move(holder));
-
-    auto find_bar = std::make_unique<UI::Box>(UI::Box::Direction::Row);
-    find_bar->SetSpacing(Margin);
-    find_bar->SetPadding({Margin, Margin, Margin, Margin});
-    find_bar->SetVisible(false);
-    auto find = std::make_unique<UI::TextField>(m_window);
-    find->SetLabel("Find");
-    find->SetPlaceholder("Find");
-    find->SetLayout(grows);
-    find->SetOnChanged([this] { UpdateMatches(); });
-    find->SetOnActivated([this] { FindStep(true); });
-    m_find = find.get();
-    find_bar->Add(std::move(find));
-    auto replace = std::make_unique<UI::TextField>(m_window);
-    replace->SetLabel("Replace");
-    replace->SetPlaceholder("Replace");
-    replace->SetLayout(grows);
-    replace->SetOnActivated([this] { ReplaceOne(); });
-    m_replace = replace.get();
-    find_bar->Add(std::move(replace));
-    auto add_button = [&](const char* text, std::function<void()> action)
+    auto title = std::make_unique<UI::Panel>(Direction::Row, UI::Panel::Fill::Bar);
+    title->SetFixedHeight(TitleHeight);
+    title->SetEdge(UI::Panel::Edge::Bottom);
+    title->SetPadding({Margin * 2, 0, Margin * 2, 0});
+    title->SetSpacing(Margin);
+    auto file_label = std::make_unique<UI::Label>("Code", UI::TypeRole::Body);
+    file_label->SetLayout(centered_grows);
+    m_file_label = file_label.get();
+    title->Add(std::move(file_label));
+    for (const char* name : {"Build", "Run"})
     {
-        auto button = std::make_unique<UI::PushButton>(text);
-        button->SetOnActivated(std::move(action));
-        find_bar->Add(std::move(button));
-    };
-    add_button("Prev", [this] { FindStep(false); });
-    add_button("Next", [this] { FindStep(true); });
-    add_button("Replace", [this] { ReplaceOne(); });
-    add_button("All", [this] { ReplaceEverything(); });
-    auto match_case = std::make_unique<UI::CheckBox>("Case");
-    match_case->SetOnToggled([this](bool) { UpdateMatches(); });
-    m_case = match_case.get();
-    find_bar->Add(std::move(match_case));
-    auto whole = std::make_unique<UI::CheckBox>("Word");
-    whole->SetOnToggled([this](bool) { UpdateMatches(); });
-    m_word = whole.get();
-    find_bar->Add(std::move(whole));
-    auto count = std::make_unique<UI::Label>("", UI::TypeRole::Body);
-    count->SetTone(UI::Tone::Muted);
-    m_count = count.get();
-    find_bar->Add(std::move(count));
-    add_button("Done", [this] { HideBars(); });
-    m_find_bar = find_bar.get();
-    content->Add(std::move(find_bar));
+        auto button = std::make_unique<UI::PushButton>(name);
+        button->SetEnabled(false);
+        button->SetTip("Planned, E2");
+        button->SetLayout(centered);
+        title->Add(std::move(button));
+    }
+    content->Add(std::move(title));
 
-    auto goto_bar = std::make_unique<UI::Box>(UI::Box::Direction::Row);
+    auto body = std::make_unique<UI::Box>(Direction::Row);
+    body->SetLayout(grows);
+
+    auto activity = std::make_unique<UI::Panel>(Direction::Column, UI::Panel::Fill::Bar);
+    activity->SetFixedWidth(ActivityWidth);
+    activity->SetEdge(UI::Panel::Edge::Right);
+    struct Item
+    {
+        UI::GlyphId glyph;
+        const char* label;
+        bool planned;
+    };
+    for (const Item& item :
+         {Item{UI::GlyphId::Code, "Code", false}, Item{UI::GlyphId::Search, "Search", true},
+          Item{UI::GlyphId::Git, "Git", true}, Item{UI::GlyphId::Bookmark, "Bookmarks", true}})
+    {
+        auto button = std::make_unique<UI::ActivityButton>(item.glyph, item.label);
+        button->SetSelected(!item.planned);
+        button->SetPlanned(item.planned);
+        button->SetTip(item.planned ? std::string(item.label) + ": planned" : item.label);
+        button->SetOnActivated([this] { m_window.SetFocus(m_tree_view); });
+        activity->Add(std::move(button));
+    }
+    body->Add(std::move(activity));
+
+    auto side = std::make_unique<UI::Panel>(Direction::Column, UI::Panel::Fill::Surface);
+    side->SetFixedWidth(SideWidth);
+    side->SetEdge(UI::Panel::Edge::Right);
+    auto header = std::make_unique<UI::Box>(Direction::Row);
+    header->SetPadding({Margin * 2, Margin, Margin, Margin});
+    header->SetSpacing(Margin);
+    auto heading = std::make_unique<UI::Label>("PROJECT", UI::TypeRole::Body);
+    heading->SetTone(UI::Tone::Muted);
+    heading->SetLayout(centered);
+    header->Add(std::move(heading));
+    auto folder = std::make_unique<UI::Label>("", UI::TypeRole::Body);
+    folder->SetLayout(centered_grows);
+    m_folder_label = folder.get();
+    header->Add(std::move(folder));
+    auto up = std::make_unique<UI::PushButton>("", UI::ButtonKind::Quiet);
+    up->SetGlyph(UI::GlyphId::Up);
+    up->SetLabel("Parent folder");
+    up->SetTip("Parent folder");
+    up->SetOnActivated([this] { GoUp(); });
+    up->SetLayout(centered);
+    header->Add(std::move(up));
+    side->Add(std::move(header));
+    auto tree_scroll = std::make_unique<UI::ScrollView>();
+    tree_scroll->SetLabel("Folder");
+    tree_scroll->SetLayout(grows);
+    auto tree = std::make_unique<TreeView>(m_window, m_tree);
+    tree->SetOnOpenFile([this](const std::string& path) { OpenPath(path); });
+    m_tree_view = tree.get();
+    tree_scroll->SetContent(std::move(tree));
+    side->Add(std::move(tree_scroll));
+    body->Add(std::move(side));
+
+    auto column = std::make_unique<UI::Box>(Direction::Column);
+    column->SetLayout(grows);
+    auto strip = std::make_unique<UI::Panel>(Direction::Row, UI::Panel::Fill::Bar);
+    strip->SetFixedHeight(UI::DocTab::Height);
+    strip->SetEdge(UI::Panel::Edge::Bottom);
+    strip->SetRole(UI::Role::TabList);
+    strip->SetLabel("Tabs");
+    m_tab_strip = strip.get();
+    column->Add(std::move(strip));
+
+    auto goto_bar = std::make_unique<UI::Box>(Direction::Row);
     goto_bar->SetSpacing(Margin);
     goto_bar->SetPadding({Margin, Margin, Margin, Margin});
     goto_bar->SetVisible(false);
@@ -155,31 +219,12 @@ void View::Build()
     m_goto = line.get();
     goto_bar->Add(std::move(line));
     m_goto_bar = goto_bar.get();
-    content->Add(std::move(goto_bar));
+    column->Add(std::move(goto_bar));
 
-    auto body = std::make_unique<UI::Box>(UI::Box::Direction::Row);
-    body->SetLayout(grows);
-    auto side = std::make_unique<UI::Box>(UI::Box::Direction::Column);
-    auto folder = std::make_unique<UI::Label>("", UI::TypeRole::Body);
-    folder->SetTone(UI::Tone::Muted);
-    m_folder_label = folder.get();
-    side->Add(std::move(folder));
-    auto tree_scroll = std::make_unique<UI::ScrollView>();
-    tree_scroll->SetLabel("Folder");
-    tree_scroll->SetLayout(grows);
-    auto tree = std::make_unique<UI::ListView>(m_window);
-    tree->SetLabel("Files");
-    tree->SetOnActivated([this](size_t row) { TreeActivated(row); });
-    m_tree = tree.get();
-    tree_scroll->SetContent(std::move(tree));
-    side->Add(std::move(tree_scroll));
-    body->Add(std::move(side));
-
+    auto overlay = std::make_unique<UI::Overlay>();
+    overlay->SetLayout(grows);
     auto scroll = std::make_unique<UI::ScrollView>();
     scroll->SetLabel("Editor");
-    UI::LayoutParams wide;
-    wide.stretch = 3;
-    scroll->SetLayout(wide);
     auto code = std::make_unique<UI::CodeView>(m_window);
     code->SetLabel("Code");
     code->SetTabWidth(TabWidth);
@@ -188,12 +233,134 @@ void View::Build()
     m_code = code.get();
     scroll->SetContent(std::move(code));
     m_scroll = scroll.get();
-    body->Add(std::move(scroll));
+    overlay->Add(std::move(scroll));
+
+    auto card = std::make_unique<UI::Panel>(Direction::Column, UI::Panel::Fill::Raised);
+    card->SetCard(true);
+    card->SetFixedWidth(FindCardWidth);
+    card->SetPadding({Margin, Margin, Margin, Margin});
+    card->SetSpacing(Margin);
+    card->SetVisible(false);
+    card->SetLabel("Find");
+    auto first = std::make_unique<UI::Box>(Direction::Row);
+    first->SetSpacing(Margin);
+    auto find = std::make_unique<UI::TextField>(m_window);
+    find->SetLabel("Find");
+    find->SetPlaceholder("Find");
+    find->SetLayout(grows);
+    find->SetOnChanged([this] { UpdateMatches(); });
+    find->SetOnActivated([this] { FindStep(true); });
+    m_find = find.get();
+    first->Add(std::move(find));
+    auto count = std::make_unique<UI::Label>("", UI::TypeRole::Body);
+    count->SetTone(UI::Tone::Muted);
+    count->SetLayout(centered);
+    m_count = count.get();
+    first->Add(std::move(count));
+    auto step_button = [&](UI::GlyphId glyph, const char* name, bool forward)
+    {
+        auto button = std::make_unique<UI::PushButton>("");
+        button->SetGlyph(glyph);
+        button->SetLabel(name);
+        button->SetTip(name);
+        button->SetOnActivated([this, forward] { FindStep(forward); });
+        first->Add(std::move(button));
+    };
+    step_button(UI::GlyphId::Up, "Previous match", false);
+    step_button(UI::GlyphId::Chevdown, "Next match", true);
+    card->Add(std::move(first));
+    auto second = std::make_unique<UI::Box>(Direction::Row);
+    second->SetSpacing(Margin);
+    auto replace = std::make_unique<UI::TextField>(m_window);
+    replace->SetLabel("Replace");
+    replace->SetPlaceholder("Replace");
+    replace->SetLayout(grows);
+    replace->SetOnActivated([this] { ReplaceOne(); });
+    m_replace = replace.get();
+    second->Add(std::move(replace));
+    auto replace_button = std::make_unique<UI::PushButton>("Replace");
+    replace_button->SetOnActivated([this] { ReplaceOne(); });
+    second->Add(std::move(replace_button));
+    auto all_button = std::make_unique<UI::PushButton>("All");
+    all_button->SetOnActivated([this] { ReplaceEverything(); });
+    second->Add(std::move(all_button));
+    card->Add(std::move(second));
+    auto third = std::make_unique<UI::Box>(Direction::Row);
+    third->SetSpacing(Margin * 2);
+    auto match_case = std::make_unique<UI::CheckBox>("Aa");
+    match_case->SetLabel("Match case");
+    match_case->SetOnToggled([this](bool) { UpdateMatches(); });
+    m_case = match_case.get();
+    third->Add(std::move(match_case));
+    auto whole = std::make_unique<UI::CheckBox>("Whole word");
+    whole->SetOnToggled([this](bool) { UpdateMatches(); });
+    m_word = whole.get();
+    third->Add(std::move(whole));
+    auto pattern = std::make_unique<UI::CheckBox>(".* soon");
+    pattern->SetEnabled(false);
+    third->Add(std::move(pattern));
+    card->Add(std::move(third));
+    m_find_card = card.get();
+    overlay->Add(std::move(card));
+    column->Add(std::move(overlay));
+
+    auto build = std::make_unique<UI::Panel>(Direction::Column, UI::Panel::Fill::Sunken);
+    build->SetFixedHeight(BuildPanelHeight);
+    build->SetEdge(UI::Panel::Edge::Top);
+    build->SetLabel("Build panel");
+    auto build_header = std::make_unique<UI::Box>(Direction::Row);
+    build_header->SetSpacing(Margin);
+    auto build_tabs = std::make_unique<UI::TabBar>();
+    for (const char* name : {"Build", "Terminal", "Problems"})
+    {
+        build_tabs->AddTab(name);
+    }
+    build_tabs->SetLayout(grows);
+    build_header->Add(std::move(build_tabs));
+    auto chip = std::make_unique<UI::DashedChip>("planned, E2");
+    chip->SetLayout(centered);
+    build_header->Add(std::move(chip));
+    build->Add(std::move(build_header));
+    auto build_body = std::make_unique<UI::Box>(Direction::Column);
+    build_body->SetLayout(grows);
+    build->Add(std::move(build_body));
+    m_build_panel = build.get();
+    column->Add(std::move(build));
+    body->Add(std::move(column));
     content->Add(std::move(body));
 
-    auto status = std::make_unique<UI::Label>("", UI::TypeRole::Body);
-    status->SetTone(UI::Tone::Muted);
-    m_status = status.get();
+    auto status = std::make_unique<UI::Panel>(Direction::Row, UI::Panel::Fill::Bar);
+    status->SetFixedHeight(StatusHeight);
+    status->SetEdge(UI::Panel::Edge::Top);
+    status->SetPadding({Margin * 2, 0, Margin, 0});
+    status->SetSpacing(Margin * 3);
+    auto cell = [&](UI::Label*& slot, UI::Tone tone)
+    {
+        auto label = std::make_unique<UI::Label>("", UI::TypeRole::Body);
+        label->SetTone(tone);
+        label->SetLayout(centered);
+        slot = label.get();
+        status->Add(std::move(label));
+    };
+    cell(m_position, UI::Tone::Text);
+    cell(m_language, UI::Tone::Muted);
+    cell(m_encoding, UI::Tone::Muted);
+    cell(m_line_ending, UI::Tone::Muted);
+    cell(m_indent, UI::Tone::Muted);
+    auto spacer = std::make_unique<UI::Box>(Direction::Row);
+    spacer->SetLayout(grows);
+    status->Add(std::move(spacer));
+    cell(m_saved, UI::Tone::Muted);
+    auto problems = std::make_unique<UI::Label>("0 errors", UI::TypeRole::Body);
+    problems->SetTone(UI::Tone::Muted);
+    problems->SetLayout(centered);
+    status->Add(std::move(problems));
+    auto panel_button = std::make_unique<UI::PushButton>("Panel", UI::ButtonKind::Quiet);
+    panel_button->SetTip("Build panel (Super+J)");
+    panel_button->SetOnActivated([this] { ToggleBuildPanel(); });
+    panel_button->SetLayout(centered);
+    m_panel_button = panel_button.get();
+    status->Add(std::move(panel_button));
     content->Add(std::move(status));
     m_window.GetRoot().SetContent(std::move(content));
 
@@ -210,6 +377,7 @@ void View::Build()
         m_window.AddShortcut(KeyG, command, [this] { FindStep(true); });
         m_window.AddShortcut(KeyG, command | shift, [this] { FindStep(false); });
         m_window.AddShortcut(KeyL, command, [this] { ShowGoTo(); });
+        m_window.AddShortcut(KeyJ, command, [this] { ToggleBuildPanel(); });
     }
     m_window.AddShortcut(KeyEscape, 0, [this] { HideBars(); });
 }
@@ -240,6 +408,8 @@ void View::BuildMenus()
     find->AddItem("Find Next", [this] { FindStep(true); }).shortcut = "Super+G";
     find->AddItem("Find Previous", [this] { FindStep(false); }).shortcut = "Super+Shift+G";
     find->AddItem("Go to Line...", [this] { ShowGoTo(); }).shortcut = "Super+L";
+    UI::MenuModel* view = m_menus.AddMenu("View");
+    view->AddItem("Toggle Build Panel", [this] { ToggleBuildPanel(); }).shortcut = "Super+J";
 }
 
 const UI::MenuBarModel& View::Menus() const
@@ -340,49 +510,46 @@ std::string View::FolderPath() const
 void View::SetFolder(const std::string& path)
 {
     m_folder = path;
-    m_rows.clear();
-    m_tree->Clear();
+    m_tree.SetRoot(path);
     m_folder_label->SetText(path == "/" ? "/" : BaseName(path));
-    if (path != "/")
-    {
-        m_rows.push_back({"..", true});
-        m_tree->AddItem("..");
-    }
-    UI::DirectoryLister lister(UI::SystemDocumentFiles(), path);
-    while (lister.Step() == UI::DirectoryLister::State::Reading)
-    {
-    }
-    for (const UI::DirectoryEntry& entry : lister.Entries())
-    {
-        if (entry.hidden)
-        {
-            continue;
-        }
-        const bool directory = entry.kind == UI::EntryKind::Directory;
-        m_rows.push_back({entry.name, directory});
-        m_tree->AddItem(std::string(entry.display.Bytes()) + (directory ? "/" : ""));
-    }
+    m_tree_view->Rebuild();
+    SyncTree();
 }
 
-void View::TreeActivated(size_t row)
+void View::GoUp()
 {
-    if (row >= m_rows.size())
-    {
-        return;
-    }
-    const Row entry = m_rows[row];
-    if (entry.name == "..")
+    if (m_folder != "/")
     {
         SetFolder(ParentOf(m_folder));
     }
-    else if (entry.folder)
+}
+
+void View::SyncTree()
+{
+    const Tab* tab = Active();
+    const std::string path = tab != nullptr ? tab->path : std::string();
+    if (!path.empty() && m_tree.Reveal(path))
     {
-        SetFolder(Join(m_folder, entry.name));
+        m_tree_view->Rebuild();
     }
-    else
-    {
-        OpenPath(Join(m_folder, entry.name));
-    }
+    m_tree_view->SetOpenPath(path);
+}
+
+void View::AfterSave()
+{
+    m_tree.Refresh();
+    m_tree_view->Rebuild();
+    SyncTree();
+}
+
+TreeView& View::Files()
+{
+    return *m_tree_view;
+}
+
+FileTree& View::Tree()
+{
+    return m_tree;
 }
 
 bool View::OpenPath(const std::string& given)
@@ -469,6 +636,7 @@ void View::Activate(size_t index)
     m_code->SetSelection(tab.anchor, tab.caret);
     m_scroll->ScrollTo(0, tab.scroll_y);
     RebuildTabs();
+    SyncTree();
     UpdateMatches();
     Refresh();
     m_window.SetFocus(m_code);
@@ -476,29 +644,35 @@ void View::Activate(size_t index)
 
 void View::RebuildTabs()
 {
-    if (m_tab_bar != nullptr)
+    while (m_tab_strip->ChildCount() > 0)
     {
-        m_tab_holder->Remove(*m_tab_bar);
+        m_tab_strip->Remove(*m_tab_strip->ChildAt(0));
     }
-    auto bar = std::make_unique<UI::TabBar>();
-    for (const std::unique_ptr<Tab>& tab : m_tabs)
+    for (size_t index = 0; index < m_tabs.size(); ++index)
     {
-        bar->AddTab(TabTitle(*tab));
+        const Tab& tab = *m_tabs[index];
+        auto widget = std::make_unique<UI::DocTab>(tab.name, TabTitle(tab), tab.text.Dirty(),
+                                                   index == m_active);
+        widget->SetOnSelect([this, index] { Activate(index); });
+        widget->SetOnClose([this, index] { CloseTab(index); });
+        m_tab_strip->Add(std::move(widget));
     }
-    bar->SetSelected(m_active);
-    bar->SetOnChanged([this](size_t index) { Activate(index); });
-    UI::LayoutParams grows;
-    grows.stretch = 1;
-    bar->SetLayout(grows);
-    m_tab_bar = bar.get();
-    m_tab_holder->Add(std::move(bar));
+}
+
+void View::CloseTab(size_t index)
+{
+    if (index < m_tabs.size())
+    {
+        Activate(index);
+        CloseActive();
+    }
 }
 
 void View::Edited()
 {
     const Tab* tab = Active();
-    if (tab != nullptr && m_tab_bar != nullptr && m_active < m_tab_bar->TabCount() &&
-        m_tab_bar->TabText(m_active) != TabTitle(*tab))
+    if (tab != nullptr && m_active < m_tab_strip->ChildCount() &&
+        m_tab_strip->ChildAt(m_active)->Label() != TabTitle(*tab))
     {
         RebuildTabs();
     }
@@ -513,7 +687,16 @@ void View::Refresh()
     {
         return;
     }
-    m_status->SetText(StatusText(*tab, m_code->CaretLine(), m_code->CaretColumn(), TabWidth, true));
+    const StatusParts parts = StatusPartsOf(*tab, m_code->CaretLine(), m_code->CaretColumn(),
+                                            TabWidth, true, time(nullptr));
+    m_position->SetText(parts.position);
+    m_language->SetText(parts.language);
+    m_encoding->SetText(parts.encoding);
+    m_line_ending->SetText(parts.line_ending);
+    m_indent->SetText(parts.indent);
+    m_saved->SetText(parts.saved);
+    m_file_label->SetText(TabTitle(*tab));
+    UpdateCurrent();
     const std::string title = WindowTitle(tab);
     if (title != m_shown_title)
     {
@@ -569,6 +752,10 @@ void View::SaveActive(const std::function<void()>& proceed)
     const bool saved = SaveTab(*tab, &error);
     RebuildTabs();
     Refresh();
+    if (saved)
+    {
+        AfterSave();
+    }
     if (!saved)
     {
         Fail("The file was not saved", error);
@@ -605,6 +792,10 @@ void View::ChooseName(const std::function<void()>& proceed)
                                 }
                                 RebuildTabs();
                                 Refresh();
+                                if (saved)
+                                {
+                                    AfterSave();
+                                }
                                 if (!saved)
                                 {
                                     Fail("The file was not saved", error);
@@ -723,16 +914,33 @@ void View::StoreSession()
 
 void View::HideBars()
 {
-    m_find_bar->SetVisible(false);
+    m_find_card->SetVisible(false);
     m_goto_bar->SetVisible(false);
+    m_matches.clear();
     m_code->SetMatches({});
+    m_code->SetCurrentMatch(SIZE_MAX);
     m_window.SetFocus(m_code);
+}
+
+bool View::FindShown() const
+{
+    return m_find_card->Visible();
+}
+
+void View::ToggleBuildPanel()
+{
+    m_build_panel->SetVisible(!m_build_panel->Visible());
+}
+
+bool View::BuildPanelShown() const
+{
+    return m_build_panel->Visible();
 }
 
 void View::ShowFind()
 {
     m_goto_bar->SetVisible(false);
-    m_find_bar->SetVisible(true);
+    m_find_card->SetVisible(true);
     if (m_code->HasSelection())
     {
         const std::string selected = m_code->Selected();
@@ -747,7 +955,7 @@ void View::ShowFind()
 
 void View::ShowGoTo()
 {
-    m_find_bar->SetVisible(false);
+    m_find_card->SetVisible(false);
     m_goto_bar->SetVisible(true);
     m_goto->SetText("");
     m_window.SetFocus(m_goto);
@@ -755,7 +963,7 @@ void View::ShowGoTo()
 
 void View::SetFindText(const std::string& needle)
 {
-    m_find_bar->SetVisible(true);
+    m_find_card->SetVisible(true);
     m_find->SetText(needle);
     UpdateMatches();
 }
@@ -770,24 +978,50 @@ Editor::SearchOptions View::Options() const
 
 void View::UpdateMatches()
 {
-    if (!m_find_bar->Visible())
+    if (!m_find_card->Visible())
     {
         return;
     }
     const std::string& needle = m_find->Text();
-    std::vector<Editor::Match> matches;
+    m_matches.clear();
     if (!needle.empty())
     {
-        matches = Editor::FindAll(m_code->GetDocument()->Text(), needle, Options());
+        m_matches = Editor::FindAll(m_code->GetDocument()->Text(), needle, Options());
     }
-    m_count->SetText(needle.empty() ? "" : std::to_string(matches.size()) + " found");
-    m_code->SetMatches(std::move(matches));
+    m_code->SetMatches(m_matches);
+    UpdateCurrent();
+}
+
+void View::UpdateCurrent()
+{
+    if (!m_find_card->Visible())
+    {
+        return;
+    }
+    if (m_matches.empty())
+    {
+        m_count->SetText(m_find->Text().empty() ? "" : "No results");
+        m_code->SetCurrentMatch(SIZE_MAX);
+        return;
+    }
+    const size_t low = std::min(m_code->Caret(), m_code->Anchor());
+    size_t at = 0;
+    while (at + 1 < m_matches.size() && m_matches[at].offset < low)
+    {
+        ++at;
+    }
+    if (m_matches[at].offset < low)
+    {
+        at = 0;
+    }
+    m_count->SetText(std::to_string(at + 1) + " of " + std::to_string(m_matches.size()));
+    m_code->SetCurrentMatch(m_matches[at].offset);
 }
 
 void View::FindStep(bool forward)
 {
     const std::string& needle = m_find->Text();
-    if (needle.empty())
+    if (needle.empty() || !m_find_card->Visible())
     {
         ShowFind();
         return;
@@ -798,10 +1032,11 @@ void View::FindStep(bool forward)
                                         forward, true, Options());
     if (!match)
     {
-        m_count->SetText("Not found");
+        m_count->SetText("No results");
         return;
     }
     m_code->SetSelection(match->offset, match->offset + match->length);
+    UpdateCurrent();
 }
 
 void View::ReplaceOne()

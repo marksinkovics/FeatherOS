@@ -210,6 +210,15 @@ void CodeView::SetMatches(std::vector<Editor::Match> matches)
     Invalidate();
 }
 
+void CodeView::SetCurrentMatch(size_t offset)
+{
+    if (m_current_match != offset)
+    {
+        m_current_match = offset;
+        Invalidate();
+    }
+}
+
 void CodeView::ReplaceSelection(std::string_view text)
 {
     InsertText(text, false);
@@ -1284,7 +1293,8 @@ void CodeView::PaintLine(Graphics::Canvas& canvas, const Theme& theme, size_t li
                                    { return match.offset + match.length < value; });
         for (; it != m_matches.end() && it->offset <= end; ++it)
         {
-            fill(it->offset, it->offset + it->length, false, Graphics::WithAlpha(theme.warn, 110));
+            fill(it->offset, it->offset + it->length, false,
+                 Graphics::WithAlpha(theme.warn, it->offset == m_current_match ? 230 : 110));
         }
     }
     if (HasSelection())

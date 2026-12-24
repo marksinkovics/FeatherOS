@@ -103,6 +103,8 @@ add_library(featheros_user_support STATIC
     apps/calc/view.cpp
     apps/notes/markdown.cpp
     apps/code/model.cpp
+    apps/code/tree.cpp
+    apps/code/tree_view.cpp
     apps/code/view.cpp
     apps/notes/model.cpp
     apps/notes/view.cpp
@@ -393,6 +395,9 @@ add_library(featheros_user_support STATIC
     ui/controls/tab_view.cpp
     ui/controls/tabs.cpp
     ui/controls/code_view.cpp
+    ui/controls/activity_button.cpp
+    ui/controls/doc_tab.cpp
+    ui/controls/panel.cpp
     ui/controls/text_area.cpp
     ui/controls/text_field.cpp
     ui/controls/toggle.cpp

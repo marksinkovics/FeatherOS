@@ -65,6 +65,8 @@ public:
 
     // The matches the find bar highlights, sorted; they are the caller's to keep current.
     void SetMatches(std::vector<Editor::Match> matches);
+    // The match the find bar is on, drawn stronger; SIZE_MAX for none.
+    void SetCurrentMatch(size_t offset);
 
     void Undo();
     void Redo();
@@ -162,6 +164,7 @@ private:
     std::string m_preedit;
     mutable std::string m_described;
     std::vector<Editor::Match> m_matches;
+    size_t m_current_match = SIZE_MAX;
     std::vector<Editor::Span> m_spans;
     std::function<void()> m_on_changed;
     std::function<void()> m_on_caret;

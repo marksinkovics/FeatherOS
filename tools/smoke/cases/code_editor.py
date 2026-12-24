@@ -10,6 +10,9 @@ REOPEN_PATH = "/tmp/code-reopen"
 EDIT_SCRIPT = (
     "wait TextArea Code --window code --timeout 600000",
     "dump",
+    "click ListItem t.c --window code",
+    "advance 200",
+    "dump",
     "focus TextArea Code",
     "key Ctrl+End",
     "key Q W",
@@ -83,7 +86,9 @@ class CodeEditor(Case):
             "the editor window": r'== code "t\.c - Code"',
             "the dirty title": r'== code "t\.c \u2022 - Code"',
             "no alert": None,
-            "one find match": r"1 found",
+            "the tree row": r'ListItem "t\.c" \{[^}]*Selected',
+            "the tab": r'Tab "t\.c" \{[^}]*Selected',
+            "one find match": r'Label "1 of 1"',
             "the saved file": (r"^int main\(void\) \{ return 0; \}\r?\nz\r?$"),
             "the first script end": rf"^uitest: \[{len(EDIT_SCRIPT)}\] exit 0",
             "the second script end": (

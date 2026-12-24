@@ -27,6 +27,8 @@ struct Tab
     size_t caret = 0;
     size_t anchor = 0;
     int32_t scroll_y = 0;
+    // Seconds of the last save by this editor; 0 when none.
+    int64_t saved_at = 0;
     // Closing was chosen over saving; the tab is not asked about again.
     bool discard = false;
 };
@@ -43,7 +45,22 @@ bool SaveTabAs(Tab& tab, std::unique_ptr<UI::Document> file, std::string* error)
 std::string BaseName(std::string_view path);
 std::string TabTitle(const Tab& tab);
 std::string WindowTitle(const Tab* tab);
-std::string StatusText(const Tab& tab, size_t line, size_t column, int tab_width, bool use_spaces);
+
+// The cells of the status bar.
+struct StatusParts
+{
+    std::string position;
+    std::string language;
+    std::string encoding;
+    std::string line_ending;
+    std::string indent;
+    std::string saved;
+};
+
+StatusParts StatusPartsOf(const Tab& tab, size_t line, size_t column, int tab_width,
+                          bool use_spaces, int64_t now);
+// "Unsaved changes", "No changes" for a file never saved here, or how long ago the save was.
+std::string SavedAgo(bool dirty, int64_t saved_at, int64_t now);
 
 struct SessionTab
 {
