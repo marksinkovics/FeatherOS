@@ -8,6 +8,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ARCH="${1:?architecture}" BIN="${2:?toolchain bin directory}" OUT="$(cd -- "${3:?build directory}" && pwd)"
+# The host driver otherwise finds build/<arch>/swift-frontend (the on-device binary) for its dependency scanner.
+export SWIFT_DRIVER_SWIFT_FRONTEND_EXEC="$BIN/swift-frontend"
 SW="${SWIFT_SRC:-$SCRIPT_DIR/../../deps/swift-compiler}"
 export WORK="$OUT/${SWIFT_CXX_DIR:-swift-compiler-cxx}"
 export OBJECTS=1 OPT="${SWIFT_CXX_OPT:--Os}"

@@ -9,6 +9,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd)"
 ARCH="$1" SWIFTC="$2" OUT="$(cd -- "$3" && pwd)"
+# The host driver otherwise finds build/<arch>/swift-frontend (the on-device binary) for its dependency scanner.
+export SWIFT_DRIVER_SWIFT_FRONTEND_EXEC="$(dirname -- "$SWIFTC")/swift-frontend"
 SW="${SWIFT_SRC:-$REPO_ROOT/deps/swift-compiler}"
 LLVM_SRC="${LLVM_SRC:-$REPO_ROOT/deps/llvm}"
 CW="${CLANG_WORK:-$OUT/clang-work/build}"
