@@ -825,11 +825,11 @@ int SpawnLargeHeap(uint64_t pages)
     return 0;
 }
 
-// uid 0 still, but without Identity.
+// uid 0 still, but without Identity and Pages.
 [[noreturn]] void LargeHeapRefusedChild()
 {
     Require(SpawnLargeHeap(HalfGibibytePages) == EPERM,
-            "a 512 MiB page limit without Identity was not EPERM");
+            "a 512 MiB page limit without Identity or Pages was not EPERM");
     exit(0);
 }
 
@@ -841,7 +841,7 @@ void CheckHeadroom()
     Require(SpawnLargeHeap(HalfGibibytePages) == 0, "a 512 MiB page limit with Identity");
     User::SpawnRequest request = {};
     request.flags = User::SpawnSetRights;
-    request.rights = User::RightsAll & ~User::RightIdentity;
+    request.rights = User::RightsAll & ~(User::RightIdentity | User::RightPages);
     uint64_t child = User::SpawnWith("sectest child largerefused", &request);
     Require(!User::IsSyscallError(child), "could not start a child without Identity");
     Require(WaitFor(child) == 0, "the child without Identity");
