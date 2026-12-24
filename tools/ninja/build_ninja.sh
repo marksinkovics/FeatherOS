@@ -37,9 +37,15 @@ fi
 mkdir -p "$WORK"
 
 cxx="$ARCH-elf-g++"
+# The libc has its own getopt: keep ninja's Windows copy under other names.
+rename=(-Dgetopt=ninja_getopt -Doptarg=ninja_optarg -Doptind=ninja_optind -Dopterr=ninja_opterr -Doptopt=ninja_optopt)
+mkdir -p "$WORK/inc"
+sed 's/int getopt (int argc, char \*\*argv, char \*optstring);/int getopt (int argc, char *const *argv, const char *optstring);/' \
+    "$SRC/src/getopt.h" >"$WORK/inc/getopt.h"
 flags=(-std=c++23 -O2 -g0 -DARCH_"$ARCH" -DNINJA_FEATHEROS -DUSE_PPOLL -ffreestanding -fno-builtin
     -fno-stack-protector -fpie ${arch_flags:+"$arch_flags"} -nostdlib -nodefaultlibs -fno-exceptions -fno-rtti
-    -w -include stddef.h -isystem "$SDK/include/c++" -isystem "$SDK/include/c" -I "$SDK/include" -I "$SRC/src")
+    -w -include stddef.h "${rename[@]}" -isystem "$SDK/include/c++" -isystem "$SDK/include/c" -I "$SDK/include"
+    -I "$WORK/inc" -I "$SRC/src")
 
 objects=()
 for name in "${sources[@]}"; do
@@ -53,7 +59,7 @@ done
 # ninja's own getopt (src/getopt.c, written for Windows): our libc has none.
 cc="$ARCH-elf-gcc"
 if [ ! -f "$WORK/getopt.o" ]; then
-    "$cc" -O2 -g0 -ffreestanding -fno-builtin -fno-stack-protector -fpie ${arch_flags:+"$arch_flags"} -w \
+    "$cc" -O2 -g0 -ffreestanding -fno-builtin -fno-stack-protector -fpie ${arch_flags:+"$arch_flags"} -w "${rename[@]}" \
         -isystem "$SDK/include/c" -c "$SRC/src/getopt.c" -o "$WORK/getopt.o"
 fi
 objects+=("$WORK/getopt.o")
