@@ -105,6 +105,8 @@ TEST_CASE("sudo and su give no right the caller's base lacks, but to root", "[au
     // Never more than the program holds, which the kernel would refuse.
     CHECK(ShellRights(User::RightSignal, all) == User::RightSignal);
     CHECK((SessionRights & (User::RightIdentity | User::RightMount | User::RightService)) == 0);
+    CHECK((SessionRights & User::RightPages) == 0);
+    CHECK(SessionRights == 0x1b66);
 }
 
 TEST_CASE("the command's environment is fixed", "[auth][elevate]")

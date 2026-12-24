@@ -20,6 +20,8 @@
 #include "user/desktop/session/control.h"
 #include "user/auth/elevate.h"
 #include "user/desktop/session/control_reader.h"
+#include "user/desktop/session/launch_plan.h"
+#include "user/desktop/session/registry.h"
 #include "user/proc_values.h"
 #include "user/syscall.h"
 #include "user/ui/card.h"
@@ -175,6 +177,34 @@ bool LoadBootPicture(std::vector<uint8_t>* bytes)
     return got == 0;
 }
 
+// Pages only for a program whose app entry names it, as `desktop` does for an app.
+uint64_t PagesOfApp(const char* command)
+{
+    const size_t length = strcspn(command, " ");
+    if (length == 0 || length > 64)
+    {
+        return 0;
+    }
+    const std::string id(command, length);
+    const std::string path = "/system/apps/" + id + ".app";
+    const int descriptor = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (descriptor < 0)
+    {
+        return 0;
+    }
+    char text[4096];
+    const ssize_t got = read(descriptor, text, sizeof(text));
+    close(descriptor);
+    FeatherOS::Desktop::Session::AppEntry entry;
+    std::string error;
+    if (got <= 0 || !FeatherOS::Desktop::Session::ParseAppEntry(
+                        id, std::string_view(text, static_cast<size_t>(got)), &entry, &error))
+    {
+        return 0;
+    }
+    return FeatherOS::Desktop::Session::AppRights(entry) & FeatherOS::User::RightPages;
+}
+
 uint64_t StartAsPerson(const char* command)
 {
     // A rival compositor is no client, and the reserved name it tries for needs Service (D11): it
@@ -193,7 +223,7 @@ uint64_t StartAsPerson(const char* command)
     request.user = StartedUser;
     request.group = StartedUser;
     request.file_mask = SessionFileMask;
-    request.rights = own.rights & FeatherOS::User::Auth::SessionRights;
+    request.rights = own.rights & (FeatherOS::User::Auth::SessionRights | PagesOfApp(command));
     return FeatherOS::User::SpawnWith(command, &request);
 }
 

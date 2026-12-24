@@ -2311,6 +2311,7 @@ TEST_CASE("session S7-2: an app's rights are its entry's, at most an unconfined 
     CHECK(RightsToStart(Kind::App, All, AppRights(named), true) == (U::RightIpc | U::RightPages));
     named.rights = U::RightsAll;
     CHECK((AppRights(named) & U::RightPages) == 0);
+    CHECK((RightsToStart(Kind::App, All & ~U::RightPages, All, true) & U::RightPages) == 0);
 
     AppEntry entry;
     CHECK(entry.rights == All);

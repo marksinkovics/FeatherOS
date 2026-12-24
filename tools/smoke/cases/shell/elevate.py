@@ -44,8 +44,8 @@ ELEVATE_LINES = (
         r"SHELL=/system/shell\r?\n"
         r"SUDO_USER=root\r?\n"
     ),
-    # Signal, NetClient, NetServer, Ipc, Power, Seat, Elevate, Sound and Pages.
-    re.compile(r"^Rights:\s+0x3b66\r?$", re.MULTILINE),
+    # Signal, NetClient, NetServer, Ipc, Power, Seat, Elevate and Sound.
+    re.compile(r"^Rights:\s+0x1b66\r?$", re.MULTILINE),
     re.compile(r"> sudo id\r?\nuid=0\(root\) gid=0\(root\)"),
     re.compile(r"/home/anna> whoami\r?\nanna\r?\n"),
     re.compile(r"^/home/anna\r?$", re.MULTILINE),

@@ -137,7 +137,7 @@ A request passes only if all three allow it. From the four alternatives: users a
 | `Service` | Binding `feather-` names (D11); the compositor's privileged roles; asking `desktop` to launch | The compositor, the desktop shell, the portal, `desktop` |
 | `Ipc` | Binding or connecting to other abstract names, so a confined app cannot talk to another app's socket | Unconfined programs |
 | `Sound` | Opening `/dev/audio` (uid 0 needs no right) | Console and desktop sessions, unconfined apps, the desktop shell |
-| `Pages` | A spawn with a page limit above 16384 (up to 262144), nothing else of `Identity` | init and root, console and desktop sessions, and an app whose entry names `pages` (the `code` editor: its builds run `toolrun`) |
+| `Pages` | A spawn with a page limit above 16384 (up to 262144), nothing else of `Identity` | init and root, and an app whose entry names `pages` (the `code` editor: its builds run `toolrun`); not console or desktop sessions (`SessionRights`), whose programs ask for no more than 16384 pages. `compositor --start` keeps it for a program whose `/system/apps/<name>.app` names it |
 
 **How it meets the machine.**
 
