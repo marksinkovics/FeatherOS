@@ -46,7 +46,11 @@ Split by area. Find a section by name below.
 | Scheduling on every CPU | [development/kernel.md](development/kernel.md) |
 | Networking | [development/kernel.md](development/kernel.md) |
 | Wall Clock | [development/kernel.md](development/kernel.md) |
+| Battery (x86-64) | [development/kernel.md](development/kernel.md) |
+| Backtraces | [development/kernel.md](development/kernel.md) |
+| /proc/perf (PERF_TEST) | [development/kernel.md](development/kernel.md) |
 | Shell And Console Input | [development/shell.md](development/shell.md) |
+| On-device toolchain commands | [development/shell.md](development/shell.md) |
 | Swift programs | [development/swift.md](development/swift.md) |
 | Swift concurrency | [development/swift.md](development/swift.md) |
 | Swift and C++ | [development/swift.md](development/swift.md) |

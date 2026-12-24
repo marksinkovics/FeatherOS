@@ -173,7 +173,7 @@ The on-device compilers are built for FeatherOS from `deps/llvm` and `deps/swift
 - `llvm-runtime`, `lld`, `llvm-tools`: libc++ and friends, `ld.lld`, `llvm-ar` and `llvm-mc` (above).
 - `clang`: `tools/llvm/build_clang.sh`, a clang that compiles C and C++ (`clang++` is a link to it with its own `.cfg`); `libfeatheros_eh.a` (libc++abi and libunwind for exceptions and RTTI, `docs/plans/l3-eh.md`) comes with `llvm-runtime`.
 - `swift-compiler-fetch`: the Swift compiler sources into `deps/swift-compiler`. `swift-in-swift`: the Swift-in-Swift compiler modules (needs `clang` run first for the generated headers). `swift-frontend`: the whole compiler, stripped (`swift-frontend.unstripped` beside it). `swift-syntax`: the macro-plugin stack and the `macroplugin` program (`SWIFT_SYNTAX_OPT=Onone|O`). All of them need a Swift toolchain (swiftly or `SWIFTC`).
-- `sdk`, `ninja`, `zlib`, `git`: "Host SDK" and "Ninja on the device" above.
+- `sdk`, `ninja`, `zlib`, `git`, `make`: "Host SDK" and "Ninja on the device" above.
 
 ## AArch64 Target
 
