@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -26,6 +27,7 @@ std::string Project(bool with_makefile = false)
     const std::string root = pattern;
     REQUIRE(system(("mkdir " + root + "/src " + root + "/.git").c_str()) == 0);
     std::ofstream(root + "/main.c") << "int main(void)\n{\n    return 0;\n}\n";
+    std::ofstream(root + "/notes.c") << "int notes(void) { return 2; }\n";
     std::ofstream(root + "/src/util.c") << "int util(void) { return 1; }\n";
     if (with_makefile)
     {
@@ -98,7 +100,7 @@ void CheckLayout(int32_t scale)
     Rig rig(scale);
     Scene& scene = rig.scene;
 
-    SECTION("activity bar: Code is selected, the others are planned")
+    SECTION("activity bar: Code is selected")
     {
         CHECK(scene.Find("code/Button:Code").Has(UI::State::Selected));
         for (const char* name : {"Search", "Git", "Bookmarks"})
@@ -108,6 +110,20 @@ void CheckLayout(int32_t scale)
         const UI::Rectangle bar = scene.ScreenOf(scene.Find("code/Button:Code"));
         CHECK(bar.width == bar.height);
         CHECK(bar.width == 44 * scale / 1000);
+    }
+
+    SECTION("the activity bar switches the side panel")
+    {
+        rig.Click("code/Button:Search");
+        CHECK(scene.Find("code/Button:Search").Has(UI::State::Selected));
+        CHECK_FALSE(scene.Find("code/Button:Code").Has(UI::State::Selected));
+        CHECK(scene.Exists("code/TextField:Search in folder"));
+        CHECK_FALSE(scene.Exists("code/ListItem:main.c"));
+        rig.Click("code/Button:Bookmarks");
+        CHECK(scene.Exists("code/Button:Toggle"));
+        CHECK_FALSE(scene.Exists("code/TextField:Search in folder"));
+        rig.Click("code/Button:Code");
+        CHECK(scene.Exists("code/ListItem:main.c"));
     }
 
     SECTION("the tree lists the folder, opens a file by click and folds folders")
@@ -136,6 +152,7 @@ void CheckLayout(int32_t scale)
         CHECK_FALSE(scene.Exists("code/ListItem:util.c"));
         rig.Key("End");
         rig.Key("Up");
+        rig.Key("Up");
         rig.Key("Enter");
         CHECK(scene.Exists("code/Tab:CMakeLists.txt"));
     }
@@ -163,6 +180,84 @@ void CheckLayout(int32_t scale)
         CHECK(scene.ScreenOf(scene.Find("code/TextArea:Code")).height > code.height);
         rig.Key("Super+J");
         CHECK(rig.view->BuildPanelShown());
+    }
+}
+
+void Pump(Rig& rig, const std::function<bool()>& busy)
+{
+    for (int step = 0; step < 600 && busy(); ++step)
+    {
+        usleep(10000);
+        rig.scene.Advance(100);
+    }
+    REQUIRE(rig.scene.WaitIdle());
+}
+
+void CheckPanels(int32_t scale)
+{
+    Rig rig(scale);
+    Scene& scene = rig.scene;
+    Code::View& view = *rig.view;
+
+    SECTION("search: results list, a click jumps and selects the match")
+    {
+        rig.Click("code/Button:Search");
+        view.SearchProject("return");
+        Pump(rig, [&] { return view.SearchActive(); });
+        CHECK(scene.Exists("code/ListItem:main.c:3  return 0;"));
+        CHECK(view.SearchHits().size() == 3);
+        CHECK_FALSE(scene.Exists("code/ProgressBar"));
+        rig.Click("code/ListItem:main.c:3  return 0;");
+        CHECK(view.Code().CaretLine() == 2);
+        CHECK(view.Code().Selected() == "return");
+        view.SearchProject("nothing-like-this");
+        Pump(rig, [&] { return view.SearchActive(); });
+        CHECK(scene.Exists("code/Label:No results"));
+    }
+
+    SECTION("git: the changed files list and a click opens the file")
+    {
+        view.SetGitCommand({"sh", "-c", "printf ' M notes.c\\n?? main.c\\n'"});
+        rig.Click("code/Button:Git");
+        Pump(rig, [&] { return view.GitBusy(); });
+        CHECK(scene.Exists("code/Label:2 changes"));
+        CHECK(scene.Exists("code/ListItem:M  notes.c"));
+        CHECK(scene.Exists("code/ListItem:?  main.c"));
+        rig.Click("code/ListItem:M  notes.c");
+        CHECK(scene.Exists("code/Tab:notes.c"));
+    }
+
+    SECTION("bookmarks: Super+F2 marks the line and the list jumps back")
+    {
+        rig.Click("code/Button:Bookmarks");
+        CHECK(view.CurrentPane() == Code::Pane::Bookmarks);
+        rig.Key("Super+F2");
+        CHECK(view.Code().BookmarkLines() == std::vector<size_t>{0});
+        CHECK(scene.Exists("code/ListItem:main.c:1  int main(void)"));
+        view.Code().SetSelection(10, 10);
+        rig.Click("code/ListItem:main.c:1  int main(void)");
+        CHECK(view.Code().CaretLine() == 0);
+        rig.Key("Super+F2");
+        CHECK(view.Code().BookmarkLines().empty());
+        CHECK_FALSE(scene.Exists("code/ListItem:main.c:1  int main(void)"));
+    }
+
+    SECTION("check on save: the problem shows in the list and the toggle stops it")
+    {
+        view.SetCheckPlanner(
+            [](const Code::Tab& tab)
+            {
+                FeatherOS::Editor::CheckPlan plan;
+                plan.directory = "/";
+                plan.argv = {"sh", "-c", "echo '" + tab.path + ":2:1: error: bad brace'; exit 1"};
+                return plan;
+            });
+        rig.Key("Super+S");
+        Pump(rig, [&] { return view.CheckActive(); });
+        CHECK(scene.Exists("code/ListItem:main.c:2:1  error: bad brace"));
+        CHECK(scene.Exists("code/Label:1 error"));
+        CHECK(view.Code().ErrorCount() == 1);
+        CHECK(scene.Exists("code/CheckBox:Check on save"));
     }
 }
 
@@ -322,6 +417,16 @@ TEST_CASE("code build: a project without a backend", "[scene][code][build]")
 {
     CheckNoBackend(1000);
     CheckNoBackend(2000);
+}
+
+TEST_CASE("code panels: search, git, bookmarks and check at 100%", "[scene][code][panels]")
+{
+    CheckPanels(1000);
+}
+
+TEST_CASE("code panels: search, git, bookmarks and check at 200%", "[scene][code][panels]")
+{
+    CheckPanels(2000);
 }
 
 TEST_CASE("code layout: the window at 100%", "[scene][code]")

@@ -47,6 +47,30 @@ std::string FindProgram(const std::string& name, const std::vector<std::string>&
 
 } // namespace
 
+std::vector<std::string> ToolEnvironment()
+{
+    std::vector<std::string> variables;
+    bool path = false;
+    for (char** entry = environ; *entry != nullptr; ++entry)
+    {
+        std::string variable = *entry;
+        if (variable.rfind("PATH=", 0) == 0)
+        {
+            path = true;
+            if (variable.find("/opt/dev") == std::string::npos)
+            {
+                variable += ":/opt/dev:/opt/bin";
+            }
+        }
+        variables.push_back(std::move(variable));
+    }
+    if (!path)
+    {
+        variables.push_back("PATH=/bin:/sbin:/system:/opt/dev:/opt/bin");
+    }
+    return variables;
+}
+
 ProcessRun::~ProcessRun()
 {
     Kill();

@@ -62,6 +62,9 @@ public:
     void SetDiagnostics(std::vector<Editor::Diagnostic> diagnostics);
     const std::vector<Editor::Diagnostic>& Diagnostics() const;
     size_t ErrorCount() const;
+    // Lines (0-based, sorted) that carry a bookmark: an accent bar at the gutter's right edge.
+    void SetBookmarkLines(std::vector<size_t> lines);
+    const std::vector<size_t>& BookmarkLines() const;
 
     size_t Caret() const;
     size_t Anchor() const;
@@ -185,6 +188,7 @@ private:
     bool m_show_gutter = true;
     std::function<std::optional<Tone>(size_t)> m_line_tone;
     std::vector<Editor::Diagnostic> m_diagnostics;
+    std::vector<size_t> m_bookmark_lines;
     std::function<void()> m_on_changed;
     std::function<void()> m_on_caret;
 };

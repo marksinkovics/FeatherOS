@@ -4,7 +4,12 @@
 #include "model.h"
 #include "tree.h"
 #include "tree_view.h"
+#include "user/editor/background_command.h"
+#include "user/editor/bookmarks.h"
 #include "user/editor/build_session.h"
+#include "user/editor/checker.h"
+#include "user/editor/git_status.h"
+#include "user/editor/project_search.h"
 #include "user/editor/search.h"
 #include "user/ui/controls/activity_button.h"
 #include "user/ui/controls/button.h"
@@ -13,6 +18,7 @@
 #include "user/ui/controls/label.h"
 #include "user/ui/controls/list_view.h"
 #include "user/ui/controls/panel.h"
+#include "user/ui/controls/progress.h"
 #include "user/ui/controls/scroll_view.h"
 #include "user/ui/controls/tabs.h"
 #include "user/ui/controls/text_field.h"
@@ -31,6 +37,15 @@ namespace FeatherOS::CodeApp
 {
 
 constexpr UI::Size WindowSize{1040, 680};
+
+// The side panels the activity bar switches between.
+enum class Pane
+{
+    Code,
+    Search,
+    Git,
+    Bookmarks,
+};
 
 // The window of the code editor (design d3-editor, E1b): a title strip, an activity bar, the
 // project tree, the tabs over a CodeView with a find overlay, a slot for the build panel and a
@@ -84,13 +99,57 @@ public:
     void SetFolder(const std::string& path);
     void StoreSession();
 
+    void ShowPane(Pane pane);
+    Pane CurrentPane() const;
+
+    // Check on save (E4): a syntax-only compile of the saved file, in the background.
+    bool StartCheck();
+    bool CheckActive() const;
+    bool CheckOnSave() const;
+    void SetCheckOnSave(bool on);
+    const std::vector<Editor::Diagnostic>& CheckDiagnostics() const;
+    // Replaces how a tab becomes a command; for tests.
+    void SetCheckPlanner(std::function<Editor::CheckPlan(const Tab&)> planner);
+    // Polls the check, the git status and the project search once; the window timer calls it.
+    void PollBackground();
+
+    // Project search (E5): runs in slices from the window timer.
+    void SearchProject(const std::string& needle);
+    bool SearchActive() const;
+    const std::vector<Editor::SearchHit>& SearchHits() const;
+    UI::ListView& SearchResults();
+    UI::TextField& SearchField();
+    void OpenHit(size_t row);
+
+    Editor::Bookmarks& Marks();
+    // Toggles a bookmark on the caret's line of a file with a path.
+    void ToggleBookmark();
+    UI::ListView& BookmarkList();
+    void OpenBookmark(size_t row);
+
+    void RefreshGit();
+    bool GitBusy() const;
+    const std::vector<Editor::GitChange>& GitChanges() const;
+    UI::ListView& GitList();
+    // Replaces `git status --porcelain=v1`; for tests.
+    void SetGitCommand(std::vector<std::string> argv);
+
 private:
+    void BuildPanes(UI::Box& side);
+    void StartBackgroundTimer();
+    void FinishCheck();
+    void FinishGit();
+    void ShowSearchStatus();
+    void FillBookmarks();
+    void ApplyBookmarkLines();
+    void JumpToLocation(const std::string& path, size_t line, size_t column);
     void Build();
     void BuildMenus();
     void PollBuild();
     void UpdateBuildPanel();
     void FillProblems();
     void SetMarks();
+    void SetMarksFrom(const std::vector<Editor::Diagnostic>& found);
     void ApplyMarks();
     void CountMarks();
     void OutputCaretMoved();
@@ -177,6 +236,39 @@ private:
     UI::Label* m_indent = nullptr;
     UI::Label* m_saved = nullptr;
     std::string m_shown_title;
+    Pane m_pane = Pane::Code;
+    std::vector<UI::ActivityButton*> m_activity;
+    UI::Box* m_pane_boxes[4] = {};
+    Editor::BackgroundCommand m_check;
+    std::string m_check_path;
+    std::string m_check_directory;
+    std::vector<Editor::Diagnostic> m_check_diagnostics;
+    enum class ProblemSource
+    {
+        Build,
+        Check,
+    };
+    ProblemSource m_problem_source = ProblemSource::Build;
+    std::vector<Editor::Diagnostic> m_problem_items;
+    bool m_check_on_save = true;
+    bool m_saving_for_build = false;
+    UI::CheckBox* m_check_box = nullptr;
+    std::function<Editor::CheckPlan(const Tab&)> m_check_planner;
+    uint32_t m_background_timer = 0;
+    Editor::ProjectSearch m_search;
+    UI::TextField* m_search_field = nullptr;
+    UI::CheckBox* m_search_case = nullptr;
+    UI::CheckBox* m_search_word = nullptr;
+    UI::Label* m_search_status = nullptr;
+    UI::ProgressBar* m_search_progress = nullptr;
+    UI::ListView* m_search_list = nullptr;
+    Editor::Bookmarks m_bookmarks;
+    UI::ListView* m_bookmark_list = nullptr;
+    Editor::BackgroundCommand m_git;
+    std::vector<std::string> m_git_command;
+    std::vector<Editor::GitChange> m_git_changes;
+    UI::Label* m_git_status = nullptr;
+    UI::ListView* m_git_list = nullptr;
 };
 
 std::string DefaultSessionFile();

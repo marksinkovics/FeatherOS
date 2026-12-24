@@ -158,6 +158,11 @@ std::string SerializeSession(const Session& session)
     std::string text = std::string(SessionMagic) + "\n";
     text += "active\t" + std::to_string(session.active) + "\n";
     text += std::string("panel\t") + (session.panel_open ? "1" : "0") + "\n";
+    text += std::string("check\t") + (session.check_on_save ? "1" : "0") + "\n";
+    for (const Editor::Bookmark& mark : session.bookmarks)
+    {
+        text += "mark\t" + std::to_string(mark.line) + "\t" + mark.path + "\n";
+    }
     if (!session.folder.empty())
     {
         text += "folder\t" + session.folder + "\n";
@@ -195,6 +200,20 @@ Session ParseSession(std::string_view text)
         else if (line.starts_with("panel\t"))
         {
             session.panel_open = line.substr(6) != "0";
+        }
+        else if (line.starts_with("check\t"))
+        {
+            session.check_on_save = line.substr(6) != "0";
+        }
+        else if (line.starts_with("mark\t"))
+        {
+            const std::string_view rest = line.substr(5);
+            const size_t split = rest.find('\t');
+            if (split != std::string_view::npos && split + 1 < rest.size())
+            {
+                session.bookmarks.push_back(
+                    {std::string(rest.substr(split + 1)), Number(rest.substr(0, split))});
+            }
         }
         else if (line.starts_with("folder\t"))
         {

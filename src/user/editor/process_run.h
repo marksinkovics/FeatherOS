@@ -10,6 +10,9 @@
 namespace FeatherOS::Editor
 {
 
+// The caller's environment with `/opt/dev:/opt/bin` appended to PATH when missing.
+std::vector<std::string> ToolEnvironment();
+
 // One child with its standard output and error read through a non-blocking pipe, so the caller
 // polls from a timer and never waits. argv[0] is searched in PATH.
 class ProcessRun

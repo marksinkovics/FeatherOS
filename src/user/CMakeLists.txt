@@ -110,6 +110,11 @@ add_library(featheros_user_support STATIC
     editor/builder.cpp
     editor/process_run.cpp
     editor/build_session.cpp
+    editor/background_command.cpp
+    editor/checker.cpp
+    editor/project_search.cpp
+    editor/git_status.cpp
+    editor/bookmarks.cpp
     editor/commands.cpp
     editor/highlight.cpp
     apps/files/delete_now.cpp

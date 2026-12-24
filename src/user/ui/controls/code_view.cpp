@@ -171,6 +171,21 @@ void CodeView::SetDiagnostics(std::vector<Editor::Diagnostic> diagnostics)
     Invalidate();
 }
 
+void CodeView::SetBookmarkLines(std::vector<size_t> lines)
+{
+    if (lines == m_bookmark_lines)
+    {
+        return;
+    }
+    m_bookmark_lines = std::move(lines);
+    Invalidate();
+}
+
+const std::vector<size_t>& CodeView::BookmarkLines() const
+{
+    return m_bookmark_lines;
+}
+
 const std::vector<Editor::Diagnostic>& CodeView::Diagnostics() const
 {
     return m_diagnostics;
@@ -1503,6 +1518,12 @@ void CodeView::PaintGutter(Graphics::Canvas& canvas, const Theme& theme, size_t 
             canvas.FillRoundedRectangle(
                 {left + Px(3), LineTop(line) + (LineHeight() - size) / 2, size, size}, size / 2,
                 diagnostic->severity == Editor::Severity::Error ? theme.bad : theme.warn);
+        }
+        if (std::binary_search(m_bookmark_lines.begin(), m_bookmark_lines.end(), line))
+        {
+            canvas.FillRectangle(
+                {left + gutter - Px(3), LineTop(line) + Px(2), Px(3), LineHeight() - Px(4)},
+                theme.accent);
         }
         const std::string number = std::to_string(line + 1);
         const int32_t x =

@@ -48,6 +48,10 @@ constexpr uint16_t KeySlash = 53;
 constexpr int TabWidth = 4;
 constexpr size_t SessionTabLimit = 32;
 constexpr uint32_t PollMs = 100;
+constexpr uint16_t KeyF2 = 60;
+constexpr uint64_t CheckTimeoutMs = 600000;
+constexpr uint64_t GitTimeoutMs = 120000;
+constexpr size_t SearchSliceBytes = 128 * 1024;
 
 uint64_t NowMs()
 {
@@ -78,6 +82,28 @@ bool ReadSmall(const std::string& path, std::string* text)
     }
     text->assign(buffer, static_cast<size_t>(got));
     return true;
+}
+
+bool ReadAll(const std::string& path, std::string* text)
+{
+    const int file = open(path.c_str(), O_RDONLY);
+    if (file < 0)
+    {
+        return false;
+    }
+    text->clear();
+    char buffer[4096];
+    ssize_t got;
+    while ((got = read(file, buffer, sizeof(buffer))) > 0)
+    {
+        text->append(buffer, static_cast<size_t>(got));
+        if (text->size() > Editor::ProjectSearch::FileLimit)
+        {
+            break;
+        }
+    }
+    close(file);
+    return got >= 0;
 }
 
 std::string Plural(size_t count, const char* noun)
@@ -118,6 +144,26 @@ bool ListFolder(const std::string& path, std::vector<TreeEntry>* entries)
     return true;
 }
 
+bool ListEntries(const std::string& path, std::vector<Editor::DirEntry>* entries)
+{
+    std::vector<TreeEntry> listed;
+    if (!ListFolder(path, &listed))
+    {
+        return false;
+    }
+    for (const TreeEntry& entry : listed)
+    {
+        entries->push_back({entry.name, entry.folder});
+    }
+    return true;
+}
+
+std::string Relative(const std::string& folder, const std::string& path)
+{
+    const std::string prefix = folder == "/" ? "/" : folder + "/";
+    return path.compare(0, prefix.size(), prefix) == 0 ? path.substr(prefix.size()) : path;
+}
+
 } // namespace
 
 std::string DefaultSessionFile()
@@ -133,8 +179,11 @@ std::string DefaultSessionFile()
 View::View(UI::Window& window, std::function<void()> finish,
            std::function<void(const std::string&)> set_title)
     : m_window(window), m_finish(std::move(finish)), m_set_title(std::move(set_title)),
-      m_tree(ListFolder), m_builds(PathExists, ReadSmall)
+      m_tree(ListFolder), m_builds(PathExists, ReadSmall), m_search(ListEntries, ReadAll),
+      m_git_command(Editor::GitStatusCommand())
 {
+    m_check_planner = [this](const Tab& tab)
+    { return Editor::PlanCheck(tab.language, tab.path, m_folder, ReadAll, PathExists); };
     Build();
     BuildMenus();
 }
@@ -187,15 +236,18 @@ void View::Build()
         const char* label;
         bool planned;
     };
+    size_t pane_index = 0;
     for (const Item& item :
-         {Item{UI::GlyphId::Code, "Code", false}, Item{UI::GlyphId::Search, "Search", true},
-          Item{UI::GlyphId::Git, "Git", true}, Item{UI::GlyphId::Bookmark, "Bookmarks", true}})
+         {Item{UI::GlyphId::Code, "Code", false}, Item{UI::GlyphId::Search, "Search", false},
+          Item{UI::GlyphId::Git, "Git", false}, Item{UI::GlyphId::Bookmark, "Bookmarks", false}})
     {
         auto button = std::make_unique<UI::ActivityButton>(item.glyph, item.label);
-        button->SetSelected(!item.planned);
+        button->SetSelected(pane_index == 0);
         button->SetPlanned(item.planned);
-        button->SetTip(item.planned ? std::string(item.label) + ": planned" : item.label);
-        button->SetOnActivated([this] { m_window.SetFocus(m_tree_view); });
+        button->SetTip(item.label);
+        const Pane pane = static_cast<Pane>(pane_index++);
+        button->SetOnActivated([this, pane] { ShowPane(pane); });
+        m_activity.push_back(button.get());
         activity->Add(std::move(button));
     }
     body->Add(std::move(activity));
@@ -203,6 +255,8 @@ void View::Build()
     auto side = std::make_unique<UI::Panel>(Direction::Column, UI::Panel::Fill::Surface);
     side->SetFixedWidth(SideWidth);
     side->SetEdge(UI::Panel::Edge::Right);
+    auto code_pane = std::make_unique<UI::Box>(Direction::Column);
+    code_pane->SetLayout(grows);
     auto header = std::make_unique<UI::Box>(Direction::Row);
     header->SetPadding({Margin * 2, Margin, Margin, Margin});
     header->SetSpacing(Margin);
@@ -221,7 +275,7 @@ void View::Build()
     up->SetOnActivated([this] { GoUp(); });
     up->SetLayout(centered);
     header->Add(std::move(up));
-    side->Add(std::move(header));
+    code_pane->Add(std::move(header));
     auto tree_scroll = std::make_unique<UI::ScrollView>();
     tree_scroll->SetLabel("Folder");
     tree_scroll->SetLayout(grows);
@@ -229,7 +283,10 @@ void View::Build()
     tree->SetOnOpenFile([this](const std::string& path) { OpenPath(path); });
     m_tree_view = tree.get();
     tree_scroll->SetContent(std::move(tree));
-    side->Add(std::move(tree_scroll));
+    code_pane->Add(std::move(tree_scroll));
+    m_pane_boxes[0] = code_pane.get();
+    side->Add(std::move(code_pane));
+    BuildPanes(*side);
     body->Add(std::move(side));
 
     auto column = std::make_unique<UI::Box>(Direction::Column);
@@ -385,6 +442,20 @@ void View::Build()
     chip(m_error_chip, UI::Tone::Bad);
     chip(m_warning_chip, UI::Tone::Warn);
     chip(m_elapsed_chip, UI::Tone::Muted);
+    auto check_box = std::make_unique<UI::CheckBox>("Check on save");
+    check_box->SetChecked(m_check_on_save);
+    check_box->SetOnToggled(
+        [this](bool on)
+        {
+            m_check_on_save = on;
+            if (!on)
+            {
+                m_check.Cancel();
+            }
+        });
+    check_box->SetLayout(centered);
+    m_check_box = check_box.get();
+    build_header->Add(std::move(check_box));
     auto stop_button = std::make_unique<UI::PushButton>("Stop", UI::ButtonKind::Quiet);
     stop_button->SetTip("Stop (Super+.)");
     stop_button->SetOnActivated([this] { StopBuild(); });
@@ -430,9 +501,9 @@ void View::Build()
     problems_list->SetLabel("Problems");
     auto jump = [this](size_t row)
     {
-        if (row < m_builds.Diagnostics().size())
+        if (row < m_problem_items.size())
         {
-            JumpTo(m_builds.Diagnostics()[row]);
+            JumpTo(m_problem_items[row]);
         }
     };
     problems_list->SetOnChanged(jump);
@@ -497,6 +568,13 @@ void View::Build()
         m_window.AddShortcut(KeyG, command | shift, [this] { FindStep(false); });
         m_window.AddShortcut(KeyL, command, [this] { ShowGoTo(); });
         m_window.AddShortcut(KeyJ, command, [this] { ToggleBuildPanel(); });
+        m_window.AddShortcut(KeyF2, command, [this] { ToggleBookmark(); });
+        m_window.AddShortcut(KeyF, command | shift,
+                             [this]
+                             {
+                                 ShowPane(Pane::Search);
+                                 m_window.SetFocus(m_search_field);
+                             });
         m_window.AddShortcut(KeyB, command, [this] { StartBuild(false); });
         m_window.AddShortcut(KeyR, command, [this] { StartBuild(true); });
         m_window.AddShortcut(KeyPeriod, command, [this] { StopBuild(); });
@@ -530,6 +608,14 @@ void View::BuildMenus()
     find->AddItem("Find Next", [this] { FindStep(true); }).shortcut = "Super+G";
     find->AddItem("Find Previous", [this] { FindStep(false); }).shortcut = "Super+Shift+G";
     find->AddItem("Go to Line...", [this] { ShowGoTo(); }).shortcut = "Super+L";
+    find->AddItem("Find in Folder...",
+                  [this]
+                  {
+                      ShowPane(Pane::Search);
+                      m_window.SetFocus(m_search_field);
+                  })
+        .shortcut = "Super+Shift+F";
+    find->AddItem("Toggle Bookmark", [this] { ToggleBookmark(); }).shortcut = "Super+F2";
     UI::MenuModel* build = m_menus.AddMenu("Build");
     build->AddItem("Build", [this] { StartBuild(false); }).shortcut = "Super+B";
     build->AddItem("Run", [this] { StartBuild(true); }).shortcut = "Super+R";
@@ -575,7 +661,7 @@ void View::Start(const std::vector<std::string>& paths, const std::string& sessi
     std::string folder;
     size_t restore_active = 0;
     std::vector<SessionTab> restore;
-    if (paths.empty() && !session_file.empty())
+    if (!session_file.empty())
     {
         const int file = open(session_file.c_str(), O_RDONLY);
         if (file >= 0)
@@ -589,10 +675,16 @@ void View::Start(const std::vector<std::string>& paths, const std::string& sessi
             }
             close(file);
             Session session = ParseSession(text);
-            folder = session.folder;
-            restore = std::move(session.tabs);
-            restore_active = session.active;
-            m_build_panel->SetVisible(session.panel_open);
+            m_bookmarks.Set(std::move(session.bookmarks));
+            m_check_on_save = session.check_on_save;
+            m_check_box->SetChecked(m_check_on_save);
+            if (paths.empty())
+            {
+                folder = session.folder;
+                restore = std::move(session.tabs);
+                restore_active = session.active;
+                m_build_panel->SetVisible(session.panel_open);
+            }
         }
     }
     for (const std::string& path : paths)
@@ -669,6 +761,18 @@ void View::AfterSave()
     m_tree.Refresh();
     m_tree_view->Rebuild();
     SyncTree();
+    if (m_saving_for_build)
+    {
+        return;
+    }
+    if (m_check_on_save)
+    {
+        StartCheck();
+    }
+    if (m_pane == Pane::Git)
+    {
+        RefreshGit();
+    }
 }
 
 TreeView& View::Files()
@@ -765,6 +869,7 @@ void View::Activate(size_t index)
     m_code->SetSelection(tab.anchor, tab.caret);
     m_scroll->ScrollTo(0, tab.scroll_y);
     ApplyMarks();
+    ApplyBookmarkLines();
     RebuildTabs();
     SyncTree();
     UpdateMatches();
@@ -1022,6 +1127,8 @@ void View::StoreSession()
     Session session;
     session.folder = m_folder;
     session.panel_open = m_build_panel->Visible();
+    session.check_on_save = m_check_on_save;
+    session.bookmarks = m_bookmarks.All();
     for (size_t index = 0; index < m_tabs.size(); ++index)
     {
         const Tab& tab = *m_tabs[index];
@@ -1125,7 +1232,9 @@ void View::SaveForBuild()
         }
     }
     RebuildTabs();
+    m_saving_for_build = true;
     AfterSave();
+    m_saving_for_build = false;
     Refresh();
 }
 
@@ -1136,6 +1245,9 @@ bool View::StartBuild(bool run)
         return false;
     }
     SaveForBuild();
+    m_check.Cancel();
+    m_problem_source = ProblemSource::Build;
+    m_check_diagnostics.clear();
     m_marks.clear();
     m_fileless_errors = 0;
     m_code->SetDiagnostics({});
@@ -1227,12 +1339,14 @@ void View::UpdateBuildPanel()
 
 void View::FillProblems()
 {
-    const auto& found = m_builds.Diagnostics();
+    const auto& found =
+        m_problem_source == ProblemSource::Check ? m_check_diagnostics : m_builds.Diagnostics();
     if (found.size() == m_shown_problems)
     {
         return;
     }
     m_shown_problems = found.size();
+    m_problem_items = found;
     m_problems->Clear();
     for (const Editor::Diagnostic& diagnostic : found)
     {
@@ -1254,9 +1368,14 @@ void View::FillProblems()
 
 void View::SetMarks()
 {
+    SetMarksFrom(m_builds.Diagnostics());
+}
+
+void View::SetMarksFrom(const std::vector<Editor::Diagnostic>& found)
+{
     m_marks.clear();
     m_fileless_errors = 0;
-    for (const Editor::Diagnostic& diagnostic : m_builds.Diagnostics())
+    for (const Editor::Diagnostic& diagnostic : found)
     {
         if (diagnostic.file.empty() || diagnostic.line == 0)
         {
@@ -1297,17 +1416,21 @@ void View::OutputCaretMoved()
 
 void View::JumpTo(const Editor::Diagnostic& diagnostic)
 {
-    if (diagnostic.file.empty() || !OpenPath(diagnostic.file))
+    JumpToLocation(diagnostic.file, diagnostic.line, diagnostic.column);
+}
+
+void View::JumpToLocation(const std::string& path, size_t line_number, size_t column)
+{
+    if (path.empty() || !OpenPath(path))
     {
         return;
     }
     Editor::Document& text = *m_code->GetDocument();
-    const size_t line =
-        std::min(diagnostic.line == 0 ? 0 : diagnostic.line - 1, text.LineCount() - 1);
+    const size_t line = std::min(line_number == 0 ? 0 : line_number - 1, text.LineCount() - 1);
     size_t offset = text.LineStart(line);
-    if (diagnostic.column > 1)
+    if (column > 1)
     {
-        offset += std::min(diagnostic.column - 1, text.LineEnd(line) - offset);
+        offset += std::min(column - 1, text.LineEnd(line) - offset);
     }
     m_code->SetSelection(offset, offset);
     m_window.SetFocus(m_code);
@@ -1452,6 +1575,492 @@ void View::ReplaceEverything()
     m_code->DocumentChanged();
     Edited();
     m_count->SetText(std::to_string(count) + " replaced");
+}
+
+void View::BuildPanes(UI::Box& side)
+{
+    using Direction = UI::Box::Direction;
+    UI::LayoutParams grows;
+    grows.stretch = 1;
+    UI::LayoutParams centered;
+    centered.align = UI::Align::Center;
+    UI::LayoutParams centered_grows = centered;
+    centered_grows.stretch = 1;
+    auto heading = [&](const char* title, UI::Box& into)
+    {
+        auto row = std::make_unique<UI::Box>(Direction::Row);
+        row->SetPadding({Margin * 2, Margin, Margin, Margin});
+        row->SetSpacing(Margin);
+        auto label = std::make_unique<UI::Label>(title, UI::TypeRole::Body);
+        label->SetTone(UI::Tone::Muted);
+        label->SetLayout(centered_grows);
+        row->Add(std::move(label));
+        UI::Box* raw = row.get();
+        into.Add(std::move(row));
+        return raw;
+    };
+    auto muted = [&](UI::Label*& slot, UI::Box& into)
+    {
+        auto label = std::make_unique<UI::Label>("", UI::TypeRole::Body);
+        label->SetTone(UI::Tone::Muted);
+        slot = label.get();
+        auto row = std::make_unique<UI::Box>(Direction::Row);
+        row->SetPadding({Margin * 2, 0, Margin, Margin});
+        row->Add(std::move(label));
+        into.Add(std::move(row));
+    };
+    auto list_in = [&](UI::ListView*& slot, const char* name, UI::Box& into)
+    {
+        auto scroll = std::make_unique<UI::ScrollView>();
+        scroll->SetLabel(name);
+        scroll->SetLayout(grows);
+        auto list = std::make_unique<UI::ListView>(m_window);
+        list->SetLabel(name);
+        slot = list.get();
+        scroll->SetContent(std::move(list));
+        into.Add(std::move(scroll));
+    };
+
+    auto search = std::make_unique<UI::Box>(Direction::Column);
+    search->SetLayout(grows);
+    search->SetVisible(false);
+    heading("SEARCH", *search);
+    auto field_row = std::make_unique<UI::Box>(Direction::Row);
+    field_row->SetPadding({Margin, 0, Margin, Margin});
+    auto field = std::make_unique<UI::TextField>(m_window);
+    field->SetLabel("Search in folder");
+    field->SetPlaceholder("Search in folder");
+    field->SetLayout(grows);
+    field->SetOnActivated([this] { SearchProject(m_search_field->Text()); });
+    m_search_field = field.get();
+    field_row->Add(std::move(field));
+    search->Add(std::move(field_row));
+    auto options = std::make_unique<UI::Box>(Direction::Row);
+    options->SetPadding({Margin * 2, 0, Margin, Margin});
+    options->SetSpacing(Margin * 2);
+    auto match_case = std::make_unique<UI::CheckBox>("Aa");
+    match_case->SetLabel("Match case");
+    m_search_case = match_case.get();
+    options->Add(std::move(match_case));
+    auto whole = std::make_unique<UI::CheckBox>("Whole word");
+    m_search_word = whole.get();
+    options->Add(std::move(whole));
+    search->Add(std::move(options));
+    muted(m_search_status, *search);
+    auto progress = std::make_unique<UI::ProgressBar>();
+    progress->SetIndeterminate(true);
+    progress->SetVisible(false);
+    m_search_progress = progress.get();
+    auto progress_row = std::make_unique<UI::Box>(Direction::Row);
+    progress_row->SetPadding({Margin * 2, 0, Margin, Margin});
+    progress->SetLayout(grows);
+    progress_row->Add(std::move(progress));
+    search->Add(std::move(progress_row));
+    list_in(m_search_list, "Search results", *search);
+    m_search_list->SetOnChanged([this](size_t row) { OpenHit(row); });
+    m_search_list->SetOnActivated([this](size_t row) { OpenHit(row); });
+    m_pane_boxes[1] = search.get();
+    side.Add(std::move(search));
+
+    auto git = std::make_unique<UI::Box>(Direction::Column);
+    git->SetLayout(grows);
+    git->SetVisible(false);
+    UI::Box* git_head = heading("GIT", *git);
+    auto refresh = std::make_unique<UI::PushButton>("Refresh", UI::ButtonKind::Quiet);
+    refresh->SetTip("Refresh the status");
+    refresh->SetOnActivated([this] { RefreshGit(); });
+    refresh->SetLayout(centered);
+    git_head->Add(std::move(refresh));
+    muted(m_git_status, *git);
+    list_in(m_git_list, "Changed files", *git);
+    auto open_change = [this](size_t row)
+    {
+        if (row < m_git_changes.size() && m_git_changes[row].chip != 'D')
+        {
+            OpenPath(m_folder + "/" + m_git_changes[row].path);
+        }
+    };
+    m_git_list->SetOnChanged(open_change);
+    m_git_list->SetOnActivated(open_change);
+    m_pane_boxes[2] = git.get();
+    side.Add(std::move(git));
+
+    auto marks = std::make_unique<UI::Box>(Direction::Column);
+    marks->SetLayout(grows);
+    marks->SetVisible(false);
+    UI::Box* marks_head = heading("BOOKMARKS", *marks);
+    auto toggle = std::make_unique<UI::PushButton>("Toggle", UI::ButtonKind::Quiet);
+    toggle->SetTip("Toggle a bookmark on this line (Super+F2)");
+    toggle->SetOnActivated([this] { ToggleBookmark(); });
+    toggle->SetLayout(centered);
+    marks_head->Add(std::move(toggle));
+    list_in(m_bookmark_list, "Bookmarks", *marks);
+    m_bookmark_list->SetOnChanged([this](size_t row) { OpenBookmark(row); });
+    m_bookmark_list->SetOnActivated([this](size_t row) { OpenBookmark(row); });
+    m_pane_boxes[3] = marks.get();
+    side.Add(std::move(marks));
+}
+
+void View::ShowPane(Pane pane)
+{
+    m_pane = pane;
+    for (size_t index = 0; index < 4; ++index)
+    {
+        m_pane_boxes[index]->SetVisible(index == static_cast<size_t>(pane));
+        m_activity[index]->SetSelected(index == static_cast<size_t>(pane));
+    }
+    if (pane == Pane::Git)
+    {
+        RefreshGit();
+    }
+    else if (pane == Pane::Bookmarks)
+    {
+        FillBookmarks();
+    }
+    else if (pane == Pane::Code)
+    {
+        m_window.SetFocus(m_tree_view);
+    }
+}
+
+Pane View::CurrentPane() const
+{
+    return m_pane;
+}
+
+void View::StartBackgroundTimer()
+{
+    if (m_background_timer == 0)
+    {
+        m_background_timer = m_window.AddRepeating(PollMs, [this] { PollBackground(); });
+    }
+}
+
+void View::PollBackground()
+{
+    const uint64_t now = NowMs();
+    if (m_check.Tick(now))
+    {
+        FinishCheck();
+    }
+    if (m_git.Tick(now))
+    {
+        FinishGit();
+    }
+    if (m_search.Active())
+    {
+        m_search.Step(SearchSliceBytes);
+        ShowSearchStatus();
+    }
+    if (m_background_timer != 0 && !m_check.Running() && !m_git.Running() && !m_search.Active())
+    {
+        m_window.CancelTimer(m_background_timer);
+        m_background_timer = 0;
+    }
+}
+
+bool View::StartCheck()
+{
+    const Tab* tab = Active();
+    if (tab == nullptr || tab->path.empty() || m_builds.Active())
+    {
+        return false;
+    }
+    const Editor::CheckPlan plan = m_check_planner(*tab);
+    if (plan.argv.empty())
+    {
+        m_check.Cancel();
+        return false;
+    }
+    m_check_path = tab->path;
+    m_check_directory = plan.directory;
+    if (!m_check.Start(plan.argv, plan.directory, NowMs(), CheckTimeoutMs))
+    {
+        m_state_chip->SetText("Check failed: " + m_check.Error());
+        return false;
+    }
+    m_state_chip->SetText("Checking " + tab->name);
+    StartBackgroundTimer();
+    return true;
+}
+
+void View::FinishCheck()
+{
+    if (m_check.GetState() != Editor::BackgroundCommand::State::Done)
+    {
+        m_state_chip->SetText("Check failed: " + m_check.Error());
+        return;
+    }
+    m_check_diagnostics.clear();
+    for (Editor::Diagnostic& diagnostic : Editor::ParseOutput(m_check.Output(), m_check_directory))
+    {
+        if (diagnostic.severity != Editor::Severity::Note)
+        {
+            m_check_diagnostics.push_back(std::move(diagnostic));
+        }
+    }
+    if (m_check_diagnostics.empty() && m_check.ExitStatus() != 0)
+    {
+        Editor::Diagnostic failure;
+        failure.severity = Editor::Severity::Error;
+        failure.message = "the check exited with status " + std::to_string(m_check.ExitStatus());
+        m_check_diagnostics.push_back(std::move(failure));
+    }
+    m_problem_source = ProblemSource::Check;
+    m_shown_problems = SIZE_MAX;
+    SetMarksFrom(m_check_diagnostics);
+    size_t errors = 0;
+    size_t warnings = 0;
+    for (const Editor::Diagnostic& diagnostic : m_check_diagnostics)
+    {
+        (diagnostic.severity == Editor::Severity::Error ? errors : warnings) += 1;
+    }
+    m_state_chip->SetText("Checked " + BaseName(m_check_path));
+    m_error_chip->SetText(Plural(errors, "error"));
+    m_error_chip->SetVisible(errors != 0);
+    m_warning_chip->SetText(Plural(warnings, "warning"));
+    m_warning_chip->SetVisible(warnings != 0);
+    FillProblems();
+    if (!m_check_diagnostics.empty() && m_build_panel->Visible() && !m_builds.Active())
+    {
+        ShowBuildTab(2);
+    }
+}
+
+bool View::CheckActive() const
+{
+    return m_check.Running();
+}
+
+bool View::CheckOnSave() const
+{
+    return m_check_on_save;
+}
+
+void View::SetCheckOnSave(bool on)
+{
+    m_check_on_save = on;
+    m_check_box->SetChecked(on);
+    if (!on)
+    {
+        m_check.Cancel();
+    }
+}
+
+const std::vector<Editor::Diagnostic>& View::CheckDiagnostics() const
+{
+    return m_check_diagnostics;
+}
+
+void View::SetCheckPlanner(std::function<Editor::CheckPlan(const Tab&)> planner)
+{
+    m_check_planner = std::move(planner);
+}
+
+void View::SearchProject(const std::string& needle)
+{
+    if (m_search_field->Text() != needle)
+    {
+        m_search_field->SetText(needle);
+    }
+    Editor::SearchOptions options;
+    options.match_case = m_search_case->Checked();
+    options.whole_word = m_search_word->Checked();
+    m_search_list->Clear();
+    m_search.Start(m_folder, needle, options);
+    ShowSearchStatus();
+    if (m_search.Active())
+    {
+        StartBackgroundTimer();
+    }
+}
+
+void View::ShowSearchStatus()
+{
+    const auto& hits = m_search.Hits();
+    for (size_t row = m_search_list->ItemCount(); row < hits.size(); ++row)
+    {
+        const Editor::SearchHit& hit = hits[row];
+        m_search_list->AddItem(Relative(m_folder, hit.path) + ":" + std::to_string(hit.line) +
+                               "  " + hit.text);
+    }
+    const bool active = m_search.Active();
+    m_search_progress->SetVisible(active);
+    std::string text;
+    if (m_search.Needle().empty())
+    {
+        text = "";
+    }
+    else if (active)
+    {
+        text = "Searching... " + std::to_string(m_search.FilesScanned()) + " files, " +
+               Plural(hits.size(), "result");
+    }
+    else if (hits.empty())
+    {
+        text = "No results";
+    }
+    else
+    {
+        text = Plural(hits.size(), "result") + (m_search.Truncated() ? " (first ones)" : "") +
+               " in " + Plural(m_search.FilesScanned(), "file") + " scanned";
+    }
+    m_search_status->SetText(text);
+}
+
+bool View::SearchActive() const
+{
+    return m_search.Active();
+}
+
+const std::vector<Editor::SearchHit>& View::SearchHits() const
+{
+    return m_search.Hits();
+}
+
+UI::ListView& View::SearchResults()
+{
+    return *m_search_list;
+}
+
+UI::TextField& View::SearchField()
+{
+    return *m_search_field;
+}
+
+void View::OpenHit(size_t row)
+{
+    if (row >= m_search.Hits().size())
+    {
+        return;
+    }
+    const Editor::SearchHit hit = m_search.Hits()[row];
+    JumpToLocation(hit.path, hit.line, hit.column);
+    const Tab* tab = Active();
+    if (tab != nullptr && tab->path == hit.path)
+    {
+        const size_t begin = m_code->Caret();
+        const size_t end = std::min(begin + m_search.Needle().size(), tab->text.Size());
+        m_code->SetSelection(begin, end);
+    }
+}
+
+Editor::Bookmarks& View::Marks()
+{
+    return m_bookmarks;
+}
+
+void View::ToggleBookmark()
+{
+    const Tab* tab = Active();
+    if (tab == nullptr || tab->path.empty())
+    {
+        return;
+    }
+    m_bookmarks.Toggle(tab->path, m_code->CaretLine());
+    ApplyBookmarkLines();
+    FillBookmarks();
+    StoreSession();
+}
+
+void View::ApplyBookmarkLines()
+{
+    const Tab* tab = Active();
+    m_code->SetBookmarkLines(tab != nullptr ? m_bookmarks.LinesIn(tab->path)
+                                            : std::vector<size_t>());
+}
+
+void View::FillBookmarks()
+{
+    m_bookmark_list->Clear();
+    std::map<std::string, std::string> texts;
+    for (const Editor::Bookmark& mark : m_bookmarks.All())
+    {
+        std::string row = Relative(m_folder, mark.path) + ":" + std::to_string(mark.line + 1);
+        for (const auto& tab : m_tabs)
+        {
+            if (tab->path != mark.path || mark.line >= tab->text.LineCount())
+            {
+                continue;
+            }
+            const std::string& all = texts.try_emplace(mark.path, tab->text.Text()).first->second;
+            const size_t begin = tab->text.LineStart(mark.line);
+            std::string line = all.substr(begin, tab->text.LineEnd(mark.line) - begin);
+            const size_t first = line.find_first_not_of(" \t");
+            row += "  " + (first == std::string::npos ? std::string() : line.substr(first, 120));
+        }
+        m_bookmark_list->AddItem(row);
+    }
+}
+
+UI::ListView& View::BookmarkList()
+{
+    return *m_bookmark_list;
+}
+
+void View::OpenBookmark(size_t row)
+{
+    if (row < m_bookmarks.All().size())
+    {
+        const Editor::Bookmark mark = m_bookmarks.All()[row];
+        JumpToLocation(mark.path, mark.line + 1, 1);
+    }
+}
+
+void View::RefreshGit()
+{
+    if (!m_git.Start(m_git_command, m_folder, NowMs(), GitTimeoutMs))
+    {
+        m_git_changes.clear();
+        m_git_list->Clear();
+        m_git_status->SetText("git: " + m_git.Error());
+        return;
+    }
+    m_git_status->SetText("Reading status...");
+    StartBackgroundTimer();
+}
+
+void View::FinishGit()
+{
+    m_git_changes.clear();
+    m_git_list->Clear();
+    if (m_git.GetState() != Editor::BackgroundCommand::State::Done)
+    {
+        m_git_status->SetText("git: " + m_git.Error());
+        return;
+    }
+    if (m_git.ExitStatus() != 0)
+    {
+        m_git_status->SetText("Not a git repository");
+        return;
+    }
+    m_git_changes = Editor::ParseGitStatus(m_git.Output());
+    for (const Editor::GitChange& change : m_git_changes)
+    {
+        m_git_list->AddItem(std::string(1, change.chip) + "  " + change.path);
+    }
+    m_git_status->SetText(m_git_changes.empty() ? "No changes"
+                                                : Plural(m_git_changes.size(), "change"));
+}
+
+bool View::GitBusy() const
+{
+    return m_git.Running();
+}
+
+const std::vector<Editor::GitChange>& View::GitChanges() const
+{
+    return m_git_changes;
+}
+
+UI::ListView& View::GitList()
+{
+    return *m_git_list;
+}
+
+void View::SetGitCommand(std::vector<std::string> argv)
+{
+    m_git_command = std::move(argv);
 }
 
 } // namespace FeatherOS::CodeApp

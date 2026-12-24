@@ -13,6 +13,7 @@ from smoke.cases.clangxx_eh import ClangxxEh
 from smoke.cases.clangxx_opt import ClangxxOpt, ClangxxReal
 from smoke.cases.cmake import Cmake, CmakeC
 from smoke.cases.code_build import CodeBuild
+from smoke.cases.code_check import CodeCheck
 from smoke.cases.code_editor import CodeEditor
 from smoke.cases.compositor import Compositor
 from smoke.cases.compositor_hostile import CompositorHostile
@@ -383,6 +384,12 @@ SWITCHES = {
         CodeBuild,
         "Build a C project from the code editor on the device, read the "
         "error in Problems, fix it, build again and run the program",
+    ),
+    "code-check": (
+        CodeCheck,
+        "Save a broken C file in the code editor on the device, read the "
+        "check's problem, search the project, bookmark a line, list the git "
+        "changes and reopen the editor",
     ),
     "code-editor": (
         CodeEditor,

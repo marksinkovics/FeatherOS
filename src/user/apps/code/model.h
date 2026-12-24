@@ -1,6 +1,7 @@
 #ifndef FEATHEROS_USER_APPS_CODE_MODEL_H
 #define FEATHEROS_USER_APPS_CODE_MODEL_H
 
+#include "user/editor/bookmarks.h"
 #include "user/editor/document.h"
 #include "user/editor/lexer.h"
 #include "user/ui/document.h"
@@ -75,6 +76,8 @@ struct Session
     size_t active = 0;
     std::string folder;
     bool panel_open = true;
+    bool check_on_save = true;
+    std::vector<Editor::Bookmark> bookmarks;
 };
 
 std::string SerializeSession(const Session& session);

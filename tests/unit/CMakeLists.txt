@@ -448,6 +448,11 @@ add_executable(featheros_unit_tests
     user/editor/search_tests.cpp
     user/editor/diagnostics_tests.cpp
     user/editor/build_session_tests.cpp
+    user/editor/checker_tests.cpp
+    user/editor/project_search_tests.cpp
+    user/editor/git_status_tests.cpp
+    user/editor/bookmarks_tests.cpp
+    user/editor/background_command_tests.cpp
     user/editor/commands_tests.cpp
     user/editor/highlight_tests.cpp
     user/utf8_tests.cpp
@@ -885,6 +890,11 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/editor/builder.cpp"
     "${FEATHEROS_ROOT}/src/user/editor/process_run.cpp"
     "${FEATHEROS_ROOT}/src/user/editor/build_session.cpp"
+    "${FEATHEROS_ROOT}/src/user/editor/background_command.cpp"
+    "${FEATHEROS_ROOT}/src/user/editor/checker.cpp"
+    "${FEATHEROS_ROOT}/src/user/editor/project_search.cpp"
+    "${FEATHEROS_ROOT}/src/user/editor/git_status.cpp"
+    "${FEATHEROS_ROOT}/src/user/editor/bookmarks.cpp"
     "${FEATHEROS_ROOT}/src/user/editor/commands.cpp"
     "${FEATHEROS_ROOT}/src/user/editor/highlight.cpp"
     "${FEATHEROS_ROOT}/src/user/init_control.cpp"

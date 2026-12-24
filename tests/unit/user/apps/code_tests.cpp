@@ -2,6 +2,7 @@
 
 #include "user/apps/code/model.h"
 #include "user/apps/code/view.h"
+#include "user/editor/checker.h"
 #include "user/ui/art.h"
 #include "user/ui/keymap.h"
 #include "user/ui/offscreen_host.h"
@@ -11,14 +12,18 @@
 #include <stdlib.h>
 #include <unistd.h>
 
+#include <chrono>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <sstream>
 #include <string>
+#include <thread>
 
 namespace Graphics = FeatherOS::Graphics;
 namespace UI = FeatherOS::UI;
 using namespace FeatherOS::CodeApp;
+namespace Editor = FeatherOS::Editor;
 
 namespace
 {
@@ -59,9 +64,9 @@ public:
             window, [this] { ++finished; }, [this](const std::string& text) { title = text; });
     }
 
-    void Start(const std::vector<std::string>& paths)
+    void Start(const std::vector<std::string>& paths, const std::string& session = "")
     {
-        view->Start(paths, "");
+        view->Start(paths, session);
         driver.Settle();
         driver.KeyFocus(true);
     }
@@ -153,4 +158,171 @@ TEST_CASE("code: a second file opens in a new tab and a text that is not UTF-8 i
         unlink((folder + "/" + name).c_str());
     }
     rmdir(folder.c_str());
+}
+
+namespace
+{
+
+void Settled(Rig& rig, const std::function<bool()>& done)
+{
+    for (int step = 0; step < 1000 && !done(); ++step)
+    {
+        rig.view->PollBackground();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    rig.driver.Settle();
+}
+
+void Cleanup(const std::string& folder)
+{
+    REQUIRE(system(("rm -rf " + folder).c_str()) == 0);
+}
+
+} // namespace
+
+TEST_CASE("code: the session keeps bookmarks and the check setting", "[code]")
+{
+    Session session;
+    session.check_on_save = false;
+    session.bookmarks = {{"/p/a b.c", 7}, {"/p/c.c", 0}};
+    const Session back = ParseSession(SerializeSession(session));
+    CHECK_FALSE(back.check_on_save);
+    REQUIRE(back.bookmarks.size() == 2);
+    CHECK(back.bookmarks[0].path == "/p/a b.c");
+    CHECK(back.bookmarks[0].line == 7);
+    CHECK(ParseSession(SerializeSession(Session{})).check_on_save);
+}
+
+TEST_CASE("code: bookmarks toggle, list, jump and persist across a restart", "[code]")
+{
+    const std::string folder = Folder();
+    Write(folder + "/a.c", "one\ntwo\nthree\nfour\n");
+    Write(folder + "/b.c", "alpha\nbeta\n");
+    const std::string session = folder + "/session";
+    {
+        Rig rig;
+        rig.Start({folder + "/a.c"}, session);
+        rig.view->Code().SetSelection(8, 8);
+        rig.view->ToggleBookmark();
+        REQUIRE(rig.view->Marks().All().size() == 1);
+        CHECK(rig.view->Marks().Has(folder + "/a.c", 2));
+        CHECK(rig.view->Code().BookmarkLines() == std::vector<size_t>{2});
+        rig.view->OpenPath(folder + "/b.c");
+        rig.view->Code().SetSelection(6, 6);
+        rig.view->ToggleBookmark();
+        rig.view->ShowPane(Pane::Bookmarks);
+        REQUIRE(rig.view->BookmarkList().ItemCount() == 2);
+        CHECK(rig.view->BookmarkList().ItemText(0) == "a.c:3  three");
+        CHECK(rig.view->BookmarkList().ItemText(1) == "b.c:2  beta");
+        rig.view->OpenBookmark(0);
+        CHECK(rig.view->Active()->path == folder + "/a.c");
+        CHECK(rig.view->Code().CaretLine() == 2);
+        rig.view->ToggleBookmark();
+        CHECK(rig.view->Marks().All().size() == 1);
+        rig.view->ToggleBookmark();
+    }
+    {
+        Rig rig;
+        rig.Start({folder + "/a.c"}, session);
+        REQUIRE(rig.view->Marks().All().size() == 2);
+        CHECK(rig.view->Code().BookmarkLines() == std::vector<size_t>{2});
+    }
+    Cleanup(folder);
+}
+
+TEST_CASE("code: the project search lists hits and a click jumps", "[code]")
+{
+    const std::string folder = Folder();
+    REQUIRE(system(("mkdir " + folder + "/sub " + folder + "/build " + folder + "/.git").c_str()) ==
+            0);
+    Write(folder + "/a.c", "int a;\nint needle = 1;\n");
+    Write(folder + "/sub/b.c", "// needle\n");
+    Write(folder + "/build/c.c", "needle\n");
+    Write(folder + "/.git/d", "needle\n");
+    Write(folder + "/bin.dat", std::string("needle\0x", 8));
+    Rig rig;
+    rig.Start({folder + "/a.c"});
+    rig.view->ShowPane(Pane::Search);
+    rig.view->SearchProject("needle");
+    CHECK(rig.view->SearchActive());
+    Settled(rig, [&] { return !rig.view->SearchActive(); });
+    REQUIRE(rig.view->SearchHits().size() == 2);
+    REQUIRE(rig.view->SearchResults().ItemCount() == 2);
+    CHECK(rig.view->SearchResults().ItemText(0) == "a.c:2  int needle = 1;");
+    CHECK(rig.view->SearchResults().ItemText(1) == "sub/b.c:1  // needle");
+    rig.view->OpenHit(1);
+    CHECK(rig.view->Active()->path == folder + "/sub/b.c");
+    CHECK(rig.view->Code().Selected() == "needle");
+    rig.view->SearchProject("zzz");
+    Settled(rig, [&] { return !rig.view->SearchActive(); });
+    CHECK(rig.view->SearchResults().ItemCount() == 0);
+    Cleanup(folder);
+}
+
+TEST_CASE("code: the git panel lists changes from the status command", "[code]")
+{
+    const std::string folder = Folder();
+    Write(folder + "/a.c", "a\n");
+    Rig rig;
+    rig.Start({folder + "/a.c"});
+    rig.view->SetGitCommand({"sh", "-c", "printf ' M a.c\\n?? new.txt\\n D gone.c\\n'"});
+    rig.view->ShowPane(Pane::Git);
+    CHECK(rig.view->GitBusy());
+    Settled(rig, [&] { return !rig.view->GitBusy(); });
+    REQUIRE(rig.view->GitList().ItemCount() == 3);
+    CHECK(rig.view->GitList().ItemText(0) == "M  a.c");
+    CHECK(rig.view->GitList().ItemText(1) == "?  new.txt");
+    CHECK(rig.view->GitList().ItemText(2) == "D  gone.c");
+    rig.view->SetGitCommand({"sh", "-c", "exit 128"});
+    rig.view->RefreshGit();
+    Settled(rig, [&] { return !rig.view->GitBusy(); });
+    CHECK(rig.view->GitList().ItemCount() == 0);
+    Cleanup(folder);
+}
+
+TEST_CASE("code: saving runs the check, marks the file and lists the problem", "[code]")
+{
+    const std::string folder = Folder();
+    const std::string path = folder + "/a.c";
+    Write(path, "int a;\n");
+    Rig rig;
+    rig.Start({path});
+    int runs = 0;
+    rig.view->SetCheckPlanner(
+        [&](const Tab& tab)
+        {
+            ++runs;
+            Editor::CheckPlan plan;
+            plan.directory = "/";
+            plan.argv = {"sh", "-c",
+                         "echo '" + tab.path + ":1:5: error: expected something'; "
+                         "echo '" + tab.path + ":2:1: warning: careful'; exit 1"};
+            return plan;
+        });
+    rig.driver.Type("x");
+    rig.view->SaveActive();
+    CHECK(rig.view->CheckActive());
+    Settled(rig, [&] { return !rig.view->CheckActive(); });
+    CHECK(runs == 1);
+    REQUIRE(rig.view->CheckDiagnostics().size() == 2);
+    CHECK(rig.view->Code().Diagnostics().size() == 2);
+    CHECK(rig.view->MarkedErrors() == 1);
+    REQUIRE(rig.view->Problems().ItemCount() == 2);
+    CHECK(rig.view->Problems().ItemText(0) == "a.c:1:5  error: expected something");
+
+    rig.view->SetCheckOnSave(false);
+    rig.driver.Type("y");
+    rig.view->SaveActive();
+    CHECK_FALSE(rig.view->CheckActive());
+    CHECK(runs == 1);
+
+    rig.view->SetCheckOnSave(true);
+    rig.driver.Type("z");
+    rig.view->SaveActive();
+    CHECK(rig.view->CheckActive());
+    rig.driver.Type("w");
+    rig.view->SaveActive();
+    Settled(rig, [&] { return !rig.view->CheckActive(); });
+    CHECK(runs == 3);
+    Cleanup(folder);
 }
