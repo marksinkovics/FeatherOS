@@ -145,7 +145,12 @@ def Run(command, case, arch, session_path):
                 pending_lines.pop(0)
                 fresh_seen = None
                 if isinstance(line, TypeWhen):
-                    Type(process, line.keys)
+                    Type(
+                        process,
+                        line.keys(clean_output)
+                        if callable(line.keys)
+                        else line.keys,
+                    )
                 elif pending_lines and pending_lines[0] in CONTROL_KEYS:
                     control_due = time.monotonic()
             # A whole line at a time: QEMU takes bytes from the pipe only as

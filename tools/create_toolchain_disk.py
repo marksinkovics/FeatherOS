@@ -29,7 +29,24 @@ PROGRAM_MODE = 0o100755
 BLOCK_SIZE = 4096
 MINIMUM_MIB = 16
 DEFAULT_MIB = 1024
-LLVM_TOOLS = ("ld.lld", "llvm-ar", "llvm-mc", "clang")
+BINUTILS = (
+    "llvm-nm",
+    "llvm-objdump",
+    "llvm-objcopy",
+    "llvm-size",
+    "llvm-readobj",
+    "llvm-symbolizer",
+    "llvm-cxxfilt",
+)
+LLVM_TOOLS = ("ld.lld", "llvm-ar", "llvm-mc", "clang", *BINUTILS)
+# These tools pick their mode from the name they are started as, so each alias
+# is a symlink beside the binary (the toolrun table names the alias).
+TOOL_ALIASES = (
+    ("llvm-ar", "llvm-ranlib"),
+    ("llvm-objcopy", "llvm-strip"),
+    ("llvm-readobj", "llvm-readelf"),
+    ("llvm-symbolizer", "llvm-addr2line"),
+)
 SDK_LIBRARIES = (
     "libfeatheros_c.a",
     "libfeatheros_cxx.a",
@@ -52,6 +69,29 @@ DEV_UX_TOOLS = (
     ("llvm-ar", 65536, "/opt/bin/llvm-ar"),
     ("ar", 65536, "/opt/bin/llvm-ar"),
     ("llvm-mc", 65536, "/opt/bin/llvm-mc"),
+    ("llvm-nm", 65536, "/opt/bin/llvm-nm"),
+    ("nm", 65536, "/opt/bin/llvm-nm"),
+    ("llvm-objdump", 65536, "/opt/bin/llvm-objdump"),
+    ("objdump", 65536, "/opt/bin/llvm-objdump"),
+    ("llvm-objcopy", 65536, "/opt/bin/llvm-objcopy"),
+    ("objcopy", 65536, "/opt/bin/llvm-objcopy"),
+    ("llvm-strip", 65536, "/opt/bin/llvm-strip"),
+    ("strip", 65536, "/opt/bin/llvm-strip"),
+    ("llvm-ranlib", 65536, "/opt/bin/llvm-ranlib"),
+    ("ranlib", 65536, "/opt/bin/llvm-ranlib"),
+    ("llvm-size", 65536, "/opt/bin/llvm-size"),
+    ("size", 65536, "/opt/bin/llvm-size"),
+    ("llvm-readobj", 65536, "/opt/bin/llvm-readobj"),
+    ("readobj", 65536, "/opt/bin/llvm-readobj"),
+    ("llvm-readelf", 65536, "/opt/bin/llvm-readelf"),
+    ("readelf", 65536, "/opt/bin/llvm-readelf"),
+    ("llvm-symbolizer", 65536, "/opt/bin/llvm-symbolizer"),
+    ("symbolizer", 65536, "/opt/bin/llvm-symbolizer"),
+    ("llvm-addr2line", 65536, "/opt/bin/llvm-addr2line"),
+    ("addr2line", 65536, "/opt/bin/llvm-addr2line"),
+    ("llvm-cxxfilt", 65536, "/opt/bin/llvm-cxxfilt"),
+    ("c++filt", 65536, "/opt/bin/llvm-cxxfilt"),
+    ("cxxfilt", 65536, "/opt/bin/llvm-cxxfilt"),
     ("ninja", 65536, "/opt/bin/ninja"),
     ("swift-frontend", 131072, "/opt/bin/swift-frontend"),
 )
@@ -456,6 +496,9 @@ def build_tree(source, arguments):
         target.chmod(0o755)
         if program.name == "clang":
             (source / "bin" / "clang++").symlink_to("clang")
+    for original, alias in TOOL_ALIASES:
+        if (source / "bin" / original).exists():
+            (source / "bin" / alias).symlink_to(original)
     for path, name in arguments.extra:
         target = source / name
         target.parent.mkdir(parents=True, exist_ok=True)

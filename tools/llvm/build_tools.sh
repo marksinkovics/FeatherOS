@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Builds an llvm-ar and llvm-mc for FeatherOS from deps/llvm against our libc and the LLVM runtime.
+# Builds llvm-ar, llvm-mc and the binary utilities (nm, objdump, objcopy, size, readobj, symbolizer, cxxfilt) for FeatherOS from deps/llvm against our libc and the LLVM runtime.
 # usage: build_tools.sh <arch> <toolchain-bin> <out-dir>
-# <out-dir> is build/<arch>/llvm-runtime's parent: it holds llvm-runtime/ and gets llvm-tools/, llvm-ar and llvm-mc.
+# <out-dir> is build/<arch>/llvm-runtime's parent: it holds llvm-runtime/ and gets llvm-tools/ and the tool binaries.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -70,8 +70,11 @@ if ! cmp -s "$SCRIPT_DIR/config/$ARCH/config.h" "$config"; then
     cp "$SCRIPT_DIR/config/$ARCH/config.h" "$config"
 fi
 
-SWIFT_TOOLCHAIN_BIN="$BIN" ninja -C "$LLD/build" llvm-ar llvm-mc
-for tool in llvm-ar llvm-mc; do
+# llvm-ranlib, llvm-strip, llvm-readelf and llvm-addr2line are the same binaries under other names.
+TOOLS="llvm-ar llvm-mc llvm-nm llvm-objdump llvm-objcopy llvm-size llvm-readobj llvm-symbolizer llvm-cxxfilt"
+# shellcheck disable=SC2086
+SWIFT_TOOLCHAIN_BIN="$BIN" ninja -C "$LLD/build" $TOOLS
+for tool in $TOOLS; do
     "$BIN/llvm-objcopy" --strip-all "$LLD/build/bin/$tool" "$OUT/$tool.new"
     mv "$OUT/$tool.new" "$OUT/$tool"
 done

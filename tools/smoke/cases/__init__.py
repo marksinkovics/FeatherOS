@@ -4,6 +4,7 @@ from smoke.cases.access import Access
 from smoke.cases.ahci import Ahci
 from smoke.cases.app import App, Sdk, SdkEh, SdkGui
 from smoke.cases.apps import Apps
+from smoke.cases.bintools import Bintools
 from smoke.cases.calc import Calc
 from smoke.cases.clang import Clang
 from smoke.cases.clang_link import ClangBig, ClangLink
@@ -357,6 +358,11 @@ SWITCHES = {
         DevUx,
         "Compile, link and run C and C++ (with exceptions) on the device with "
         "cc, c++, ar and ld.lld typed by name, no page-limit prefix, no flags",
+    ),
+    "bintools": (
+        Bintools,
+        "Run nm, objdump, size, readelf, strip, ranlib and cxxfilt on an "
+        "object compiled on the device, and symbolise a crash address",
     ),
     "timer": (Timer, "Expect the architecture-specific periodic timer test"),
     "scheduler": (Scheduler, "Expect cooperative task switching to pass"),

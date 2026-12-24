@@ -13,7 +13,8 @@ SUSPEND_RUNNING = object()
 class TypeWhen:
     """Keys typed once text appears, for a program that shows no prompt. A
     fresh one waits for a copy that appears after the line before it was
-    typed, not for one the session already holds."""
+    typed, not for one the session already holds. Keys may be a function of
+    the output so far, for input that depends on what the guest printed."""
 
     def __init__(self, text, keys, fresh=False):
         self.text = text.encode()

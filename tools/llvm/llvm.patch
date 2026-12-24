@@ -566,3 +566,53 @@ index f58747700..5a716f14e 100644
    if (!CanonicalPrefixes) {
      SmallString<128> ExecutablePath(Argv0);
      // Do a PATH lookup if Argv0 isn't a valid path.
+diff --git a/llvm/tools/llvm-cxxfilt/llvm-cxxfilt.cpp b/llvm/tools/llvm-cxxfilt/llvm-cxxfilt.cpp
+index 1467093e7..7b0ecc218 100644
+--- a/llvm/tools/llvm-cxxfilt/llvm-cxxfilt.cpp
++++ b/llvm/tools/llvm-cxxfilt/llvm-cxxfilt.cpp
+@@ -189,8 +189,21 @@ int llvm_cxxfilt_main(int argc, char **argv, const llvm::ToolContext &) {
+ 
+   std::vector<std::string> Decorated = Args.getAllArgValues(OPT_INPUT);
+   if (Decorated.empty())
+-    for (std::string Mangled; std::getline(std::cin, Mangled);)
++    // No <iostream> on FeatherOS (no libc++ localization).
++    for (;;) {
++      std::string Mangled;
++      int C = 0;
++      bool Any = false;
++      while ((C = getchar()) != EOF) {
++        Any = true;
++        if (C == '\n')
++          break;
++        Mangled.push_back(static_cast<char>(C));
++      }
++      if (!Any)
++        break;
+       demangleLine(llvm::outs(), Mangled, true);
++    }
+   else
+     for (const auto &Symbol : Decorated)
+       demangleLine(llvm::outs(), Symbol, false);
+diff --git a/llvm/tools/llvm-symbolizer/llvm-symbolizer.cpp b/llvm/tools/llvm-symbolizer/llvm-symbolizer.cpp
+index 4784dafeb..1ea5f8d1c 100644
+--- a/llvm/tools/llvm-symbolizer/llvm-symbolizer.cpp
++++ b/llvm/tools/llvm-symbolizer/llvm-symbolizer.cpp
+@@ -465,8 +465,17 @@ static object::BuildID parseBuildIDArg(const opt::InputArgList &Args, int ID) {
+ // Symbolize markup from stdin and write the result to stdout.
+ static void filterMarkup(const opt::InputArgList &Args, LLVMSymbolizer &Symbolizer) {
+   MarkupFilter Filter(outs(), Symbolizer, parseColorArg(Args));
++  // No <iostream> on FeatherOS (no libc++ localization).
+   std::string InputString;
+-  while (std::getline(std::cin, InputString)) {
++  int C;
++  while ((C = getchar()) != EOF) {
++    InputString += static_cast<char>(C);
++    if (C == '\n') {
++      Filter.filter(std::move(InputString));
++      InputString.clear();
++    }
++  }
++  if (!InputString.empty()) {
+     InputString += '\n';
+     Filter.filter(std::move(InputString));
+   }

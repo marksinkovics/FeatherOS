@@ -112,6 +112,13 @@ void PrintUserFault(UserExecutionContext* context, uint64_t program_counter, uin
     WriteHex(stack_pointer);
     Serial::Write(" address ");
     WriteHex(fault_address);
+    const uint64_t image_base = Process::UserImageBase(context);
+    if (image_base != 0)
+    {
+        Serial::Write(" image ");
+        WriteHex(image_base);
+        Serial::Write(" (symbolizer -e <program> <address minus image>)");
+    }
     Serial::Write("\n");
     size_t index = 0;
     auto write = [&index](uint64_t address)

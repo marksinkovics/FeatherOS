@@ -173,6 +173,8 @@ bool LoadUserProgram(const ELF::Image& image, const ELF::Source& source,
 bool HandleUserPageFault(UserExecutionContext* context, uint64_t fault_address);
 // Records the user program counter an interrupt found in /proc/perf's profile.
 void SampleUser(UserExecutionContext* context, uint64_t pc);
+// Where the program's image is loaded (0 without a program), for crash reports.
+uint64_t UserImageBase(const UserExecutionContext* context);
 // For signal frames: copy between kernel memory and the current program's memory, mapping
 // stack pages on demand. False for memory the program cannot write or read.
 bool CopyToCurrentUser(UserExecutionContext* context, uint64_t address, const void* source,

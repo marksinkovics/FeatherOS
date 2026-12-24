@@ -100,6 +100,7 @@ _usage() {
     printf 'ONDEVICE_REAL_TEST=ON builds wc and calc from src/user on the device with ninja at ONDEVICE_REAL_OPT (default -O1) and compares them with the host-built programs.\n'
     printf 'CODE_EDITOR_TEST=ON opens a C file in the code app under the compositor, edits it with uitest (typing, undo, find), saves it and opens it again.\n'
     printf 'DEV_UX_TEST=ON boots a FEATHERTOOLS disk laid out for daily use (create_toolchain_disk.py --dev-ux) and runs cc, c++, ar and ld.lld by name: C and C++ (with exceptions) compile, link and run with no page-limit prefix and no flags; swiftc reports a missing frontend.\n'
+    printf 'BINTOOLS_TEST=ON boots a FEATHERTOOLS disk with the LLVM binary utilities (llvm-tools action) and runs nm, objdump, size, readelf, strip, ranlib and cxxfilt on an object compiled on the device, then symbolises a crash address with symbolizer and addr2line.\n'
     printf 'ONDEVICE_TOOLKIT_TEST=ON builds the GUI template (tools/sdk/templates/gui) on the device with ninja against the SDK toolkit library, starts it under the compositor and presses its button with uitest.\n'
     printf 'ONDEVICE_BUILD_TEST=ON builds a six-file C++ project (tests/ondevice, tools/smoke/ondevice_project.py) on the device: ninja -j1 drives clang++, llvm-ar and ld.lld, the two programs run, and a header edit rebuilds only its dependents.\n'
     printf 'MAKE_TEST=ON puts make (built by the make action, tools/make/) and the dev-ux toolchain on the FEATHERTOOLS disk and builds a three-file C program from a Makefile with make, then checks an incremental rebuild and make -j2.\n'
@@ -128,7 +129,7 @@ _usage() {
     printf 'POLISH_TEST=ON runs desktop with the shell and checks its notices; POLISH_PART=states (default): the almost-full disk and an app that quit; scale (with SCALE=200 SCREEN=1920x1080): the desktop, the gallery, a Terminal and the login screen against guirender.\n'
     printf 'SESSION_TEST=ON boots the session=desktop image headless with a password on the account (the disk'"'"'s feather) and checks the login and lock screens against guirender session (build it with ./build.sh unit-test first); SESSION_PART=lock (a wrong and a right password, Super+L, keys and a click that must not reach the window under the lock, the greeter, the compositor and desktop killed while locked; the default) session (no password and the desktop shell: log out, a hung window, log in again, restart, shut down) refuse (the same disk: an unsaved Notes cancels a log out, Log Out Anyway ends it) idle (the same disk with lock.idle=1: a key postpones the lock, then it locks and Enter opens) power (the same disk: the ACPI power button, pressed through QMP, opens the shell'"'"'s Shut Down dialog once, x86-64 only) zone (a password and /etc/timezone: the login and lock screens show local time) autologin (the password account with autologin=feather: the start-up login, lock, log out, a desktop restart and a second boot) restart (the compositor killed under the Calculator, also while locked: the window comes back with its digits) or mount (no password: T26, a hostile ext4 stick mounted, unmounted and ejected through desktop, and T30'"'"'s refused callers).\n'
     printf 'LIMINE_TIMEOUT=N makes the ISO'"'"'s Limine wait N seconds at its menu (default 0, which hides it).\n'
-    printf 'Actions: build, llvm-runtime (libc++, libc++abi, builtins), lld (ld.lld in build/<arch>/), llvm-tools (llvm-ar, llvm-mc), swift-syntax (the macro-plugin stack and the macroplugin program, SWIFT_SYNTAX_OPT=Onone|O), swift-in-swift (SwiftCompilerSources objects in build/<arch>/swift-compiler/), swift-frontend (the Swift compiler in build/<arch>/swift-frontend), swift-compiler-fetch (Swift compiler sources into deps/swift-compiler), ninja (build/<arch>/ninja), zlib (libz.a into build/<arch>/zlib and the SDK, build/<arch>/ztest), git (build/<arch>/git), make (build/<arch>/make), clang (C-only clang in build/<arch>/), sdk (build/<arch>/sdk), iso, run, test, smoke (iso and test without building), test-all, unit-test, unit-test-tsan,\n'
+    printf 'Actions: build, llvm-runtime (libc++, libc++abi, builtins), lld (ld.lld in build/<arch>/), llvm-tools (llvm-ar, llvm-mc, nm, objdump, objcopy, size, readobj, symbolizer, cxxfilt), swift-syntax (the macro-plugin stack and the macroplugin program, SWIFT_SYNTAX_OPT=Onone|O), swift-in-swift (SwiftCompilerSources objects in build/<arch>/swift-compiler/), swift-frontend (the Swift compiler in build/<arch>/swift-frontend), swift-compiler-fetch (Swift compiler sources into deps/swift-compiler), ninja (build/<arch>/ninja), zlib (libz.a into build/<arch>/zlib and the SDK, build/<arch>/ztest), git (build/<arch>/git), make (build/<arch>/make), clang (C-only clang in build/<arch>/), sdk (build/<arch>/sdk), iso, run, test, smoke (iso and test without building), test-all, unit-test, unit-test-tsan,\n'
     printf '         benchmark, debug, desktop, all, clean, fullclean, command-line (prints what iso, or with\n'
     printf '         command-line-smoke what smoke, would put on the kernel command line and in limine.conf)\n'
 }
@@ -648,7 +649,7 @@ sdk() {
     (cd "$(_build_dir)" && cmake --build . --target featheros_sdk)
 }
 
-# llvm-ar and llvm-mc for ARCH in build/<arch>/ (stripped, ELF only, no lld; on no image by default).
+# llvm-ar, llvm-mc and the binary utilities for ARCH in build/<arch>/ (stripped, ELF only, no lld; on no image by default).
 llvm_tools() {
     _require_arch
     _require_tools git cmake ninja
@@ -1494,6 +1495,9 @@ smoke_test() {
     if _is_on "${DEV_UX_TEST:-OFF}"; then
         smoke_args+=(--expect-devux)
     fi
+    if _is_on "${BINTOOLS_TEST:-OFF}"; then
+        smoke_args+=(--expect-bintools)
+    fi
     if _is_on "${SHELL_UI_TEST:-OFF}"; then
         smoke_args+=(--expect-shell-ui)
     fi
@@ -1902,8 +1906,11 @@ for action in "${ACTIONS[@]}"; do
                 || _is_on "${CXX_EH_DEVICE_TEST:-OFF}" || _is_on "${CXX_CORPUS_TEST:-OFF}" \
                 || _is_on "${ONDEVICE_BUILD_TEST:-OFF}" || _is_on "${ONDEVICE_REAL_TEST:-OFF}" \
                 || _is_on "${ONDEVICE_TOOLKIT_TEST:-OFF}" || _is_on "${DEV_UX_TEST:-OFF}" \
-                || _is_on "${PERF_TEST:-OFF}"; then
+                || _is_on "${BINTOOLS_TEST:-OFF}" || _is_on "${PERF_TEST:-OFF}"; then
                 clang
+            fi
+            if _is_on "${BINTOOLS_TEST:-OFF}"; then
+                llvm_tools
             fi
             if _is_on "${ONDEVICE_BUILD_TEST:-OFF}" || _is_on "${ONDEVICE_REAL_TEST:-OFF}" || _is_on "${ONDEVICE_TOOLKIT_TEST:-OFF}" \
                 || _is_on "${DEV_UX_TEST:-OFF}"; then
@@ -1915,7 +1922,7 @@ for action in "${ACTIONS[@]}"; do
                 || _is_on "${CLANGXX_REAL_TEST:-OFF}" || _is_on "${CXX_EH_DEVICE_TEST:-OFF}" \
                 || _is_on "${CXX_CORPUS_TEST:-OFF}" || _is_on "${ONDEVICE_BUILD_TEST:-OFF}" \
                 || _is_on "${ONDEVICE_REAL_TEST:-OFF}" || _is_on "${ONDEVICE_TOOLKIT_TEST:-OFF}" \
-                || _is_on "${DEV_UX_TEST:-OFF}" \
+                || _is_on "${DEV_UX_TEST:-OFF}" || _is_on "${BINTOOLS_TEST:-OFF}" \
                 || _is_on "${PERF_TEST:-OFF}"; then
                 sdk
                 lld

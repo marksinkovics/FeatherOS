@@ -6,13 +6,16 @@ Goal: type `cc hello.c -o hello`, not `withpages 65536 /opt/bin/clang @rsp`. Smo
 ## Commands (toolchain disk mounted at /opt)
 
 `cc`, `c++`, `clang`, `clang++`, `ld.lld` (also `ld`), `ar` (`llvm-ar`), `llvm-mc`, `ninja`, `swiftc`
-(`swift-frontend` when present). PATH is `/bin:/sbin:/system:/opt/dev:/opt/bin`.
+(`swift-frontend` when present), and the binary utilities `nm`, `objdump`, `objcopy`, `strip`, `ranlib`, `size`, `readelf` (also `readobj`), `symbolizer`, `addr2line`, `c++filt` (also `cxxfilt`), each also by its `llvm-` name (`BINTOOLS_TEST=ON`, `tools/smoke/cases/bintools.py`, matrix 830/831). PATH is `/bin:/sbin:/system:/opt/dev:/opt/bin`.
 
 - `cc a.c b.c -o prog`, `c++ a.cpp -o prog`: compile and link; `-O1` by default, `-O0/-O2/-O3/-Os` by flag.
   C++ defaults: C++20, `-fexceptions -frtti`, our libc++ headers, `libfeatheros_eh.a`.
 - `swiftc a.swift b.swift -o prog [-O] [-embedded] [-c] [-I dir] [-Xcc flag] [-v]`: full Swift by
   default; `swift-frontend -c` then `ld.lld`. The module cache is `/opt/work/.swift-module-cache`
   (`/tmp` is 4 MiB). Not tested end to end: no `swift-frontend` binary was available to the lane.
+- A user program that dies on a CPU fault makes the kernel print `KERN/USERFAULT pc ... image <base>`; the
+  program is position-independent and loaded at a random base, so `symbolizer -e <program> <pc minus image>`
+  (or `addr2line -f -e ...`) names the function and `file:line` when the program was built with `-g`.
 - Work in `/opt/work` (world-writable, on the tools disk).
 
 ## Mechanism

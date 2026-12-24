@@ -5205,6 +5205,15 @@ void SampleUser(UserExecutionContext* context, uint64_t pc)
     }
 }
 
+uint64_t UserImageBase(const UserExecutionContext* context)
+{
+    if (context == nullptr || context->program == nullptr)
+    {
+        return 0;
+    }
+    return static_cast<const UserProgram*>(context->program)->layout.image_base;
+}
+
 bool CopyToCurrentUser(UserExecutionContext* context, uint64_t address, const void* source,
                        size_t size)
 {

@@ -13,7 +13,7 @@
 
 ## User crashes
 
-The kernel prints `KERN/USERFAULT` for a user process that dies on a CPU fault, with the program counter, stack pointer, fault address and up to 16 return addresses from the user frame-pointer chain, read through the user-copy path (no fault possible). User programs are built without frame pointers by default, so the chain is often one or two frames. Addresses are raw; symbolising them is a host or shell step.
+The kernel prints `KERN/USERFAULT` for a user process that dies on a CPU fault, with the program counter, stack pointer, fault address and up to 16 return addresses from the user frame-pointer chain, read through the user-copy path (no fault possible). User programs are built without frame pointers by default, so the chain is often one or two frames. The line also prints `image <base>`, where the program's image is loaded (random per spawn), so `symbolizer -e <program> <address minus image>` works on the device (`docs/plans/dev-ux.md`). Addresses are raw; symbolising them is a host or shell step.
 
 Options for symbols of a user ELF, none built yet:
 
