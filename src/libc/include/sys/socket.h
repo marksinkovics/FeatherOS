@@ -57,9 +57,12 @@ struct sockaddr_storage
 // <featheros/security.h>), which feather_peer reads.
 #define SO_PEERCRED_FEATHER 0x10011
 #define SO_RCVTIMEO 20
+#define SO_SNDTIMEO 21
 
 #define SOMAXCONN 16
+#define MSG_PEEK 0x2
 #define MSG_DONTWAIT 0x40
+#define MSG_WAITALL 0x100
 #define MSG_NOSIGNAL 0x4000
 // recvmsg's flags: descriptors came with the message that the control buffer had no room for, or
 // that the table could not take, and were closed; and, as a flag to recvmsg, close-on-exec for the

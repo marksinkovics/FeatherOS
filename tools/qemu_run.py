@@ -125,6 +125,8 @@ def main():
             # An empty romfile skips the network boot ROM.
             else "virtio-net-pci,netdev=featheros_net,disable-legacy=off,"
             "romfile=",
+            "-device",
+            "virtio-rng-pci,disable-legacy=on",
         ]
     )
     # Sound through the Mac's speakers; other hosts get no audio device.

@@ -751,6 +751,8 @@ CASES = [
     # speedtest against the harness's HTTP server, over both versions, with a
     # body that never ends stopped by -t.
     *Both(570, "speedtest", NETWORK_TEST=ON, NETWORK_PART="speedtest"),
+    # getrandom, /dev/urandom, arc4random and /proc/entropy (D7 stage 1).
+    *Both(580, "entropy", NETWORK_TEST=ON, NETWORK_PART="entropy"),
     # The remote probe (a PROBE_BUILD=ON image) on an e1000e: init starts it,
     # it reaches the harness's probe server through slirp and runs nicdbg,
     # signed both ways.

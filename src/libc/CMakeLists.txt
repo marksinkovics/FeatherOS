@@ -6,6 +6,8 @@ add_library(featheros_c STATIC
     local_address.cpp
     message_control.cpp
     arc4random.cpp
+    select.cpp
+    random.cpp
     ctype.cpp
     bit_count.cpp
     compiler_runtime.cpp

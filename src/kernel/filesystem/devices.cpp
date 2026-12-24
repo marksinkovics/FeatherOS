@@ -19,6 +19,7 @@ constexpr Entry Entries[] = {
     {"null", Device::Null},
     {"zero", Device::Zero},
     {"random", Device::Random},
+    {"urandom", Device::Random},
     {"tty", Device::ControllingTerminal},
     {"ptmx", Device::PseudoTerminalMaster},
     {"mouse", Device::Mouse},
@@ -243,19 +244,16 @@ void Read(Device device, void* buffer, uint64_t length, uint64_t* bytes_read)
         *bytes_read = 0;
         return;
     }
-    uint64_t random = 0;
-    for (uint64_t index = 0; index < length; ++index)
+    if (device == Device::Random)
     {
-        if (device == Device::Zero)
+        Random::Fill(bytes, length);
+    }
+    else
+    {
+        for (uint64_t index = 0; index < length; ++index)
         {
             bytes[index] = 0;
-            continue;
         }
-        if (index % sizeof(random) == 0)
-        {
-            random = Random::Next();
-        }
-        bytes[index] = static_cast<uint8_t>(random >> (8 * (index % sizeof(random))));
     }
     *bytes_read = length;
 }

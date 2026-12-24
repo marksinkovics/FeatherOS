@@ -14,6 +14,7 @@ constexpr uint32_t Cr4Smep = 1U << 20;
 constexpr uint32_t Cr4Smap = 1U << 21;
 
 Protections protections = {false, false, false};
+bool hardware_seed = false;
 
 void Cpuid(uint32_t leaf, uint32_t subleaf, uint32_t* eax, uint32_t* ebx, uint32_t* ecx)
 {
@@ -91,6 +92,7 @@ void InitializeCurrentCpu()
         if (max_leaf >= 7)
         {
             Cpuid(7, 0, &eax, &ebx, &ecx);
+            hardware_seed = (ebx & (1U << 18)) != 0;
             protections.execute_protection = (ebx & (1U << 7)) != 0;
             protections.access_protection = (ebx & (1U << 20)) != 0;
         }
@@ -137,6 +139,31 @@ uint64_t PageAttributeTableOf(uint32_t cpu)
 Protections Enabled()
 {
     return protections;
+}
+
+bool ReadHardwareSeed(uint64_t* value)
+{
+    if (!hardware_seed)
+    {
+        return false;
+    }
+    // RDSEED runs dry more readily than RDRAND; the loop is bounded.
+    for (uint32_t attempt = 0; attempt < 100; ++attempt)
+    {
+        uint8_t ok;
+        asm volatile("rdseed %0\n\tsetc %1" : "=r"(*value), "=qm"(ok) : : "cc");
+        if (ok != 0)
+        {
+            return true;
+        }
+        asm volatile("pause");
+    }
+    return false;
+}
+
+const char* HardwareRandomName()
+{
+    return hardware_seed ? "rdseed" : protections.hardware_random ? "rdrand" : nullptr;
 }
 
 bool ReadHardwareRandom(uint64_t* value)

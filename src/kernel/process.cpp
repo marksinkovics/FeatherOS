@@ -1926,6 +1926,37 @@ uint64_t SetClockSyscall(void*, uint64_t nanoseconds)
     return 0;
 }
 
+uint64_t GetRandomSyscall(void* context, uint64_t buffer, uint64_t length, uint64_t flags)
+{
+    auto* process = static_cast<ProcessRecord*>(context);
+    if ((flags & ~(User::RandomNonBlocking | User::RandomDevice)) != 0)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    if (length > User::MaximumRandomRequest)
+    {
+        length = User::MaximumRandomRequest;
+    }
+    uint8_t bytes[256];
+    uint64_t done = 0;
+    while (done < length)
+    {
+        const uint64_t count = length - done < sizeof(bytes) ? length - done : sizeof(bytes);
+        Random::FillMayReseed(bytes, count);
+        const bool copied = CopyToUser(*process, buffer + done, bytes, count);
+        for (uint8_t& byte : bytes)
+        {
+            byte = 0;
+        }
+        if (!copied)
+        {
+            return done != 0 ? done : User::SyscallErrorBadAddress;
+        }
+        done += count;
+    }
+    return done;
+}
+
 uint64_t ReadUptimeSyscall(void*)
 {
     return Time::TicksPerSecond() == 0 ? User::SyscallErrorFailed : Time::UptimeMilliseconds();
@@ -4665,6 +4696,7 @@ constexpr Syscall::Handlers ProcessSyscallHandlers = {
     .extend_heap = ExtendHeapSyscall,
     .sleep = SleepSyscall,
     .read_uptime = ReadUptimeSyscall,
+    .get_random = GetRandomSyscall,
     .current_cpu = CurrentCpuSyscall,
     .open = OpenSyscall,
     .read = ReadSyscall,
@@ -5097,12 +5129,27 @@ UserLayout RandomUserLayout()
 
 void Initialize(uint64_t offset)
 {
-    Procfs::SetSource({ProcessAt, DescribeProcess, DescribeMemory, DescribeSystem,
-                       VFS::DescribeMount, Usb::FormatDevices, KernelLog::Snapshot,
-                       Storage::FormatPartitions, DescribeMaps, ProcessFrom, VFS::DescribeVolume,
-                       Storage::FormatDiskStats, Network::FormatInterfaceStats, DescribeView,
-                       Accounts::Format, Power::FormatEvents, Arch::Power::FirmwareTables,
-                       Arch::Power::FormatBattery, Perf::Format});
+    Procfs::SetSource({ProcessAt,
+                       DescribeProcess,
+                       DescribeMemory,
+                       DescribeSystem,
+                       VFS::DescribeMount,
+                       Usb::FormatDevices,
+                       KernelLog::Snapshot,
+                       Storage::FormatPartitions,
+                       DescribeMaps,
+                       ProcessFrom,
+                       VFS::DescribeVolume,
+                       Storage::FormatDiskStats,
+                       Network::FormatInterfaceStats,
+                       DescribeView,
+                       Accounts::Format,
+                       Power::FormatEvents,
+                       Arch::Power::FirmwareTables,
+                       Arch::Power::FormatBattery,
+                       Perf::Format,
+                       Random::Describe,
+                       Time::DescribeWallClock});
 #ifdef FEATHEROS_PROBE
     Procfs::SetRequestHandler(Network::Device::Debug);
 #endif

@@ -42,3 +42,10 @@ Update this when a limit changes.
 - Load and compile speed on the device (`docs/plans/ondevice-perf.md`, matrix 790/791): a cold `clang++ --version` loads 97.8 MB in 1,477 device reads of up to 64 KiB (x86-64; was 22,653 reads of 4 KiB), 6 s in the guest instead of 15 s; every `exec` of clang still reads and copies the whole image (4-6 s warm, two per compile).
 
 - `tar` holds a whole archive in memory (create and extract), so an archive is limited by the 64 MiB default page limit; `gzip`, `gunzip` and `zcat` hold the whole input and output the same way and write fixed-Huffman deflate only (no zlib, about 2:1 on text); `patch` matches hunks exactly within 4096 lines of their stated place, with no fuzz; `diff` falls back to a coarse diff above 50 million line pairs; `awk` and `sed` read each input whole.
+
+## Entropy and sockets (D7 stage 1)
+
+- `getrandom` returns at most 4096 bytes a call; `getentropy` at most 256.
+- `fd_set` holds 64 descriptors; `select` and `pselect` never report the exception set and do not update the timeout.
+- `MSG_PEEK` is not supported (`EOPNOTSUPP`); `MSG_WAITALL` works in the library for connected streams.
+- `SO_SNDTIMEO`, `SO_KEEPALIVE` and `TCP_NODELAY` are accepted and ignored.

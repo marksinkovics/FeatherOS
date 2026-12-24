@@ -111,11 +111,16 @@ enum class SyscallNumber : uint64_t
     SetFileTimes = 95,
     // (descriptor, FileTimeChange* or 0) -> 0; SetFileTimes' for an open file
     FileSetFileTimes = 96,
+    GetRandom = 97, // (buffer, length, flags) -> bytes written (at most MaximumRandomRequest)
 };
 // The last number above. Whoever adds a syscall moves it: the rights table's static_assert
 // (kernel/security/rights.cpp) and a unit test comparing it with this header refuse a table that
 // does not decide the new number.
-constexpr SyscallNumber LastSyscallNumber = SyscallNumber::FileSetFileTimes;
+constexpr SyscallNumber LastSyscallNumber = SyscallNumber::GetRandom;
+
+constexpr uint64_t MaximumRandomRequest = 4096;
+constexpr uint64_t RandomNonBlocking = 1;
+constexpr uint64_t RandomDevice = 2;
 
 // Rights (docs/design/security.md 3): a 64-bit mask of which kernel services a process may use,
 // 14 bits used, in the order of the design's table.

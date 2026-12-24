@@ -79,6 +79,15 @@ uint64_t Next()
     return 0x0123456789ABCDEF + ++counter;
 }
 
+void Fill(void* buffer, size_t length)
+{
+    auto* bytes = static_cast<uint8_t*>(buffer);
+    for (size_t index = 0; index < length; ++index)
+    {
+        bytes[index] = static_cast<uint8_t>(Next() >> 8 * (index % 8));
+    }
+}
+
 } // namespace FeatherOS::Random
 
 namespace
@@ -490,7 +499,8 @@ TEST_CASE("/tmp works through file descriptors with the disk's sharing rules")
     REQUIRE(FeatherOS::Files::Write(&table, writer, "hello tmp", 9) == 9);
     REQUIRE(FeatherOS::Files::Open(&table, "/tmp/work/Notes.txt", OpenRead, Root()) ==
             FeatherOS::User::SyscallErrorBusy);
-    REQUIRE(FeatherOS::Files::Remove("/tmp/work/Notes.txt", Root()) == FeatherOS::User::SyscallErrorBusy);
+    REQUIRE(FeatherOS::Files::Remove("/tmp/work/Notes.txt", Root()) ==
+            FeatherOS::User::SyscallErrorBusy);
     REQUIRE(FeatherOS::Files::Close(&table, writer) == 0);
     REQUIRE(ReadAll("/tmp/work/Notes.txt") == "hello tmp");
     REQUIRE(FeatherOS::Files::Open(&table, "/tmp/work/notes.txt", OpenRead, Root()) ==
@@ -516,7 +526,8 @@ TEST_CASE("/tmp works through file descriptors with the disk's sharing rules")
     REQUIRE(FeatherOS::Files::RemoveDirectory("/tmp/work", Root()) == 0);
     REQUIRE(FeatherOS::Files::RemoveDirectory("/tmp", Root()) == FeatherOS::User::SyscallErrorBusy);
 
-    const uint64_t open_file = FeatherOS::Files::Open(&table, "/tmp/a.txt", OpenWrite | OpenCreate, Root());
+    const uint64_t open_file =
+        FeatherOS::Files::Open(&table, "/tmp/a.txt", OpenWrite | OpenCreate, Root());
     REQUIRE(FeatherOS::Files::Rename("/tmp/a.txt", "/tmp/b.txt", Root()) ==
             FeatherOS::User::SyscallErrorBusy);
     REQUIRE(FeatherOS::Files::Close(&table, open_file) == 0);
@@ -562,8 +573,8 @@ TEST_CASE("/tmp holds 200-byte names and paths near PATH_MAX, listed whole")
     REQUIRE(FeatherOS::Files::Stat(directory.c_str(), &status, Root()) == 0);
     REQUIRE(status.mode == (User::ModeDirectory | 0777));
     // Five more characters would pass PATH_MAX.
-    REQUIRE(FeatherOS::Files::MakeDirectory((path.substr(0, 1004) + "/xxxxxxxxxxxxxxx").c_str(), Root()) !=
-            0);
+    REQUIRE(FeatherOS::Files::MakeDirectory((path.substr(0, 1004) + "/xxxxxxxxxxxxxxx").c_str(),
+                                            Root()) != 0);
     FeatherOS::Tmpfs::Reset();
 }
 
@@ -588,7 +599,8 @@ TEST_CASE("the virtual filesystems report fixed modes, and mount points their ro
 
     std::map<std::string, uint64_t> nodes;
     User::DirectoryEntry entry{};
-    for (uint64_t index = 0; FeatherOS::Files::ReadDirectory("/", index, &entry, Root()) == 0; ++index)
+    for (uint64_t index = 0; FeatherOS::Files::ReadDirectory("/", index, &entry, Root()) == 0;
+         ++index)
     {
         nodes[entry.name] = entry.node;
     }
@@ -650,8 +662,8 @@ TEST_CASE("/dev devices read, take writes, and cannot be created or removed")
 {
     FeatherOS::Files::Table table{};
     FeatherOS::Files::OpenConsole(&table, nullptr);
-    REQUIRE(List("/dev") ==
-            std::vector<std::string>{"null", "zero", "random", "tty", "ptmx", "mouse", "audio", "pts/"});
+    REQUIRE(List("/dev") == std::vector<std::string>{"null", "zero", "random", "urandom", "tty",
+                                                     "ptmx", "mouse", "audio", "pts/"});
     const uint64_t null_device =
         FeatherOS::Files::Open(&table, "/dev/null", OpenRead | OpenWrite | OpenTruncate, Root());
     REQUIRE_FALSE(FeatherOS::User::IsSyscallError(null_device));
@@ -685,8 +697,10 @@ TEST_CASE("/dev devices read, take writes, and cannot be created or removed")
     REQUIRE(FeatherOS::Files::Open(&table, "/dev/new", OpenWrite | OpenCreate, Root()) ==
             FeatherOS::User::SyscallErrorReadOnly);
     REQUIRE(FeatherOS::Files::Remove("/dev/null", Root()) == FeatherOS::User::SyscallErrorReadOnly);
-    REQUIRE(FeatherOS::Files::MakeDirectory("/dev/sub", Root()) == FeatherOS::User::SyscallErrorReadOnly);
-    REQUIRE(FeatherOS::Files::RemoveDirectory("/dev", Root()) == FeatherOS::User::SyscallErrorReadOnly);
+    REQUIRE(FeatherOS::Files::MakeDirectory("/dev/sub", Root()) ==
+            FeatherOS::User::SyscallErrorReadOnly);
+    REQUIRE(FeatherOS::Files::RemoveDirectory("/dev", Root()) ==
+            FeatherOS::User::SyscallErrorReadOnly);
     FeatherOS::Files::CloseAll(&table);
 }
 
@@ -739,10 +753,12 @@ TEST_CASE("/dev/ttyN opens a virtual console's terminal")
     FeatherOS::Terminals::Terminal second(device.Device());
     FeatherOS::Terminals::Terminal* const consoles[] = {&first, &second};
     FeatherOS::Devices::SetConsoles(consoles, 2);
-    REQUIRE(List("/dev") == std::vector<std::string>{"null", "zero", "random", "tty", "ptmx",
-                                                     "mouse", "audio", "tty1", "tty2", "pts/"});
+    REQUIRE(List("/dev") == std::vector<std::string>{"null", "zero", "random", "urandom", "tty",
+                                                     "ptmx", "mouse", "audio", "tty1", "tty2",
+                                                     "pts/"});
     FeatherOS::Files::Table table{};
-    const uint64_t opened = FeatherOS::Files::Open(&table, "/dev/tty2", OpenRead | OpenWrite, Root());
+    const uint64_t opened =
+        FeatherOS::Files::Open(&table, "/dev/tty2", OpenRead | OpenWrite, Root());
     REQUIRE(opened == 0);
     REQUIRE(FeatherOS::Files::KindOf(&table, opened) == FeatherOS::Files::Kind::Terminal);
     FeatherOS::Terminals::Terminal* found = nullptr;
@@ -757,8 +773,8 @@ TEST_CASE("/dev/ttyN opens a virtual console's terminal")
     }
     FeatherOS::Files::CloseAll(&table);
     FeatherOS::Devices::SetConsoles(nullptr, 0);
-    REQUIRE(List("/dev") ==
-            std::vector<std::string>{"null", "zero", "random", "tty", "ptmx", "mouse", "audio", "pts/"});
+    REQUIRE(List("/dev") == std::vector<std::string>{"null", "zero", "random", "urandom", "tty",
+                                                     "ptmx", "mouse", "audio", "pts/"});
 }
 
 TEST_CASE("/dev/mouse reads whole pointer events from its own cursor and discards writes")
@@ -768,8 +784,8 @@ TEST_CASE("/dev/mouse reads whole pointer events from its own cursor and discard
     FeatherOS::Files::Table table{};
     FeatherOS::Files::OpenConsole(&table, nullptr);
     const uint64_t blocking = FeatherOS::Files::Open(&table, "/dev/mouse", OpenRead, Root());
-    const uint64_t nonblocking =
-        FeatherOS::Files::Open(&table, "/dev/mouse", OpenRead | OpenWrite | User::OpenNonBlocking, Root());
+    const uint64_t nonblocking = FeatherOS::Files::Open(
+        &table, "/dev/mouse", OpenRead | OpenWrite | User::OpenNonBlocking, Root());
     const uint64_t write_only = FeatherOS::Files::Open(&table, "/dev/mouse", OpenWrite, Root());
     REQUIRE_FALSE(User::IsSyscallError(blocking));
     REQUIRE_FALSE(User::IsSyscallError(nonblocking));
@@ -780,9 +796,8 @@ TEST_CASE("/dev/mouse reads whole pointer events from its own cursor and discard
     REQUIRE(FeatherOS::Files::Read(&table, nonblocking, events, sizeof(events)) ==
             User::SyscallErrorWouldBlock);
     REQUIRE(FeatherOS::Files::PollEvents(&table, nonblocking) == User::PollWritable);
-    const User::InputEvent report[] = {
-        {0, 0, User::InputEventRelative, User::InputRelativeX, 4},
-        {0, 0, User::InputEventSync, User::InputSyncReport, 0}};
+    const User::InputEvent report[] = {{0, 0, User::InputEventRelative, User::InputRelativeX, 4},
+                                       {0, 0, User::InputEventSync, User::InputSyncReport, 0}};
     Pointer::Submit(report, 2);
     REQUIRE(FeatherOS::Files::PollEvents(&table, nonblocking) ==
             (User::PollReadable | User::PollWritable));
@@ -861,8 +876,9 @@ TEST_CASE("/dev/fb0 exists only with a framebuffer, and is listed before the con
         FeatherOS::Terminals::Terminal* const consoles[] = {&first, &second};
         FeatherOS::Devices::SetConsoles(consoles, 2);
         const FramebufferDevice framebuffer;
-        REQUIRE(List("/dev") == std::vector<std::string>{"null", "zero", "random", "tty", "ptmx",
-                                                         "mouse", "audio", "fb0", "tty1", "tty2", "pts/"});
+        REQUIRE(List("/dev") == std::vector<std::string>{"null", "zero", "random", "urandom", "tty",
+                                                         "ptmx", "mouse", "audio", "fb0", "tty1",
+                                                         "tty2", "pts/"});
         const uint64_t opened = FeatherOS::Files::Open(&table, "/dev/fb0", OpenRead, Root());
         REQUIRE_FALSE(FeatherOS::User::IsSyscallError(opened));
         REQUIRE(FeatherOS::Files::KindOf(&table, opened) == FeatherOS::Files::Kind::Framebuffer);
@@ -874,8 +890,8 @@ TEST_CASE("/dev/fb0 exists only with a framebuffer, and is listed before the con
         FeatherOS::Files::CloseAll(&table);
         FeatherOS::Devices::SetConsoles(nullptr, 0);
     }
-    REQUIRE(List("/dev") ==
-            std::vector<std::string>{"null", "zero", "random", "tty", "ptmx", "mouse", "audio", "pts/"});
+    REQUIRE(List("/dev") == std::vector<std::string>{"null", "zero", "random", "urandom", "tty",
+                                                     "ptmx", "mouse", "audio", "pts/"});
     REQUIRE(FeatherOS::Files::Open(&table, "/dev/fb0", OpenRead, Root()) ==
             FeatherOS::User::SyscallErrorNotFound);
 }
@@ -886,7 +902,8 @@ TEST_CASE("pin T15: the framebuffer is refused, other devices pass")
     FeatherOS::Files::Table table{};
     REQUIRE(FeatherOS::Files::OpenConsole(&table, nullptr));
     const uint64_t pins = FeatherOS::Files::PinnedCount();
-    const uint64_t screen = FeatherOS::Files::Open(&table, "/dev/fb0", OpenRead | OpenWrite, Root());
+    const uint64_t screen =
+        FeatherOS::Files::Open(&table, "/dev/fb0", OpenRead | OpenWrite, Root());
     REQUIRE_FALSE(FeatherOS::User::IsSyscallError(screen));
     FeatherOS::Files::OpenFile* file = nullptr;
     REQUIRE(FeatherOS::Files::Pin(&table, screen, &file) ==
@@ -955,7 +972,8 @@ TEST_CASE("a child never inherits the framebuffer's file, even without close-on-
     REQUIRE(FeatherOS::Files::OpenConsole(&table, nullptr));
     const uint64_t opened = FeatherOS::Files::Open(&table, "/dev/fb0", OpenRead, Root());
     REQUIRE(FeatherOS::Files::DescriptorFlags(&table, opened, true, 0) == 0);
-    const uint64_t file = FeatherOS::Files::Open(&table, "/tmp/fb-file.txt", OpenRead | OpenWrite | OpenCreate, Root());
+    const uint64_t file = FeatherOS::Files::Open(&table, "/tmp/fb-file.txt",
+                                                 OpenRead | OpenWrite | OpenCreate, Root());
     REQUIRE_FALSE(FeatherOS::User::IsSyscallError(file));
 
     FeatherOS::Files::Table child{};
@@ -974,7 +992,8 @@ TEST_CASE("the framebuffer's file cannot be read, written or sought, and is a ch
     const FramebufferDevice framebuffer;
     FeatherOS::Files::Table table{};
     REQUIRE(FeatherOS::Files::OpenConsole(&table, nullptr));
-    const uint64_t opened = FeatherOS::Files::Open(&table, "/dev/fb0", OpenRead | OpenWrite, Root());
+    const uint64_t opened =
+        FeatherOS::Files::Open(&table, "/dev/fb0", OpenRead | OpenWrite, Root());
     char buffer[8];
     REQUIRE(FeatherOS::Files::Read(&table, opened, buffer, sizeof(buffer)) ==
             FeatherOS::User::SyscallErrorInvalidArgument);
@@ -993,7 +1012,8 @@ TEST_CASE("the framebuffer's file cannot be read, written or sought, and is a ch
             FeatherOS::User::SyscallErrorNotTerminal);
     REQUIRE(FeatherOS::Files::HoldFramebuffer(&table, 99, &owner) ==
             FeatherOS::User::SyscallErrorBadDescriptor);
-    const uint64_t file = FeatherOS::Files::Open(&table, "/tmp/fb-file.txt", OpenRead | OpenWrite | OpenCreate, Root());
+    const uint64_t file = FeatherOS::Files::Open(&table, "/tmp/fb-file.txt",
+                                                 OpenRead | OpenWrite | OpenCreate, Root());
     REQUIRE(FeatherOS::Files::HoldFramebuffer(&table, file, &owner) ==
             FeatherOS::User::SyscallErrorNotTerminal);
     FeatherOS::Files::CloseAll(&table);
@@ -1045,8 +1065,8 @@ TEST_CASE("/proc lists processes and generates their status and meminfo")
     UseFakeProcesses();
     REQUIRE(List("/proc") ==
             std::vector<std::string>{"meminfo", "stat", "mounts", "usb", "kmsg", "partitions",
-                                                     "fsstat", "diskstats", "netstat", "accounts",
-                                                     "power", "acpi", "battery", "perf", "1/", "4/", "12/"});
+                                     "fsstat", "diskstats", "netstat", "accounts", "power", "acpi",
+                                     "battery", "perf", "entropy", "clock", "1/", "4/", "12/"});
     REQUIRE(List("/proc/4") == std::vector<std::string>{"status", "maps", "view"});
     REQUIRE(ReadAll("/proc/12/status") ==
             "Name:\tshell\nState:\tR (running)\nPid:\t12\nPPid:\t1\nPgid:\t4\nPages:\t37\n"
@@ -1088,7 +1108,8 @@ TEST_CASE("/proc lists processes and generates their status and meminfo")
             FeatherOS::User::SyscallErrorReadOnly);
     REQUIRE(FeatherOS::Files::Open(&table, "/proc/new", OpenWrite | OpenCreate, Root()) ==
             FeatherOS::User::SyscallErrorReadOnly);
-    REQUIRE(FeatherOS::Files::Remove("/proc/meminfo", Root()) == FeatherOS::User::SyscallErrorReadOnly);
+    REQUIRE(FeatherOS::Files::Remove("/proc/meminfo", Root()) ==
+            FeatherOS::User::SyscallErrorReadOnly);
     const uint64_t reader = FeatherOS::Files::Open(&table, "/proc/4/status", OpenRead, Root());
     char text[16] = {};
     REQUIRE(FeatherOS::Files::Read(&table, reader, text, 10) == 10);
@@ -1191,13 +1212,12 @@ TEST_CASE("/proc/<pid>/maps has a line per range and stats as empty")
     FeatherOS::Procfs::SetSource({FakeProcessAt, FakeProcessStatus, FakeMemoryStatus,
                                   FakeSystemStatus, FakeMountAt, nullptr, nullptr, nullptr,
                                   FakeProcessMaps});
-    REQUIRE(ReadAll("/proc/4/maps") ==
-            "0000000000400000-0000000000403000 rwx image\n"
-            "0000000000403000-0000000000405000 rw- heap\n"
-            "0000200000000000-0000200000002000 rw- anonymous\n"
-            "0000200000002000-0000200000006000 r-- object 8\n"
-            "00006fffffff0000-0000700000000000 rw- stack\n"
-            "00007000000c1000-0000700000100000 rw- stack\n");
+    REQUIRE(ReadAll("/proc/4/maps") == "0000000000400000-0000000000403000 rwx image\n"
+                                       "0000000000403000-0000000000405000 rw- heap\n"
+                                       "0000200000000000-0000200000002000 rw- anonymous\n"
+                                       "0000200000002000-0000200000006000 r-- object 8\n"
+                                       "00006fffffff0000-0000700000000000 rw- stack\n"
+                                       "00007000000c1000-0000700000100000 rw- stack\n");
     REQUIRE(List("/proc/4") == std::vector<std::string>{"status", "maps", "view"});
     REQUIRE_FALSE(FeatherOS::VFS::IsDirectory("/proc/4/maps"));
 
@@ -1219,8 +1239,8 @@ TEST_CASE("/proc/<pid>/maps has a line per range and stats as empty")
     REQUIRE(FeatherOS::Files::Open(&table, "/proc/1/maps", OpenRead, Root()) ==
             FeatherOS::User::SyscallErrorNotFound);
 
-    FeatherOS::Procfs::SetSource({FakeProcessAt, FakeProcessStatus, FakeMemoryStatus,
-                                  FakeSystemStatus, FakeMountAt});
+    FeatherOS::Procfs::SetSource(
+        {FakeProcessAt, FakeProcessStatus, FakeMemoryStatus, FakeSystemStatus, FakeMountAt});
     REQUIRE(ReadAll("/proc/4/maps").empty());
     UseFakeProcesses();
 }
@@ -1228,11 +1248,10 @@ TEST_CASE("/proc/<pid>/maps has a line per range and stats as empty")
 TEST_CASE("/proc/partitions is what the storage layer formats")
 {
     FeatherOS::Procfs::SetSource({FakeProcessAt, FakeProcessStatus, FakeMemoryStatus,
-                                  FakeSystemStatus, FakeMountAt, nullptr, nullptr,
-                                  FakePartitions});
+                                  FakeSystemStatus, FakeMountAt, nullptr, nullptr, FakePartitions});
     REQUIRE(ReadAll("/proc/partitions") == "vda 1024 512 virtio\nvda1 512 512 ext4\n");
-    FeatherOS::Procfs::SetSource({FakeProcessAt, FakeProcessStatus, FakeMemoryStatus,
-                                  FakeSystemStatus, FakeMountAt});
+    FeatherOS::Procfs::SetSource(
+        {FakeProcessAt, FakeProcessStatus, FakeMemoryStatus, FakeSystemStatus, FakeMountAt});
     REQUIRE(ReadAll("/proc/partitions").empty());
 }
 
@@ -1277,8 +1296,8 @@ TEST_CASE("/proc/diskstats and /proc/netstat are what the layers format, and sta
     REQUIRE(status.size == 0);
     REQUIRE(Files::Open(&table, "/proc/netstat", OpenWrite, Root()) == User::SyscallErrorReadOnly);
 
-    FeatherOS::Procfs::SetSource({FakeProcessAt, FakeProcessStatus, FakeMemoryStatus,
-                                  FakeSystemStatus, FakeMountAt});
+    FeatherOS::Procfs::SetSource(
+        {FakeProcessAt, FakeProcessStatus, FakeMemoryStatus, FakeSystemStatus, FakeMountAt});
     REQUIRE(ReadAll("/proc/diskstats").empty());
     REQUIRE(ReadAll("/proc/netstat").empty());
     UseFakeProcesses();
@@ -1314,8 +1333,8 @@ TEST_CASE("/proc/accounts lists uid 0 first, then each account with something ch
     REQUIRE(status.read_only);
     REQUIRE(Files::Open(&table, "/proc/accounts", OpenWrite, Root()) == User::SyscallErrorReadOnly);
 
-    FeatherOS::Procfs::SetSource({FakeProcessAt, FakeProcessStatus, FakeMemoryStatus,
-                                  FakeSystemStatus, FakeMountAt});
+    FeatherOS::Procfs::SetSource(
+        {FakeProcessAt, FakeProcessStatus, FakeMemoryStatus, FakeSystemStatus, FakeMountAt});
     REQUIRE(ReadAll("/proc/accounts").empty());
     Accounts::Reset();
     UseFakeProcesses();
@@ -1578,8 +1597,8 @@ bool FakeFlaggedMount(uint32_t index, FeatherOS::Procfs::MountStatus* status)
 
 TEST_CASE("/proc/mounts adds noexec, suid and owner= to the options when they are set")
 {
-    FeatherOS::Procfs::SetSource({FakeProcessAt, FakeProcessStatus, FakeMemoryStatus,
-                                  FakeSystemStatus, FakeFlaggedMount});
+    FeatherOS::Procfs::SetSource(
+        {FakeProcessAt, FakeProcessStatus, FakeMemoryStatus, FakeSystemStatus, FakeFlaggedMount});
     REQUIRE(ReadAll("/proc/mounts") ==
             "sda1 /media/sda1 ext2 rw,noexec,suid 0 0\nsda1 /mnt fat16 ro,noexec,owner=1000 0 0\n");
     UseFakeProcesses();
@@ -1593,26 +1612,29 @@ TEST_CASE("unmounting /tmp waits for its users, and mounting it again keeps its 
     using FeatherOS::User::SyscallErrorNotFound;
     FeatherOS::Files::Table table{};
     FeatherOS::Files::OpenConsole(&table, nullptr);
-    const uint64_t writer =
-        FeatherOS::Files::Open(&table, "/tmp/mounted.txt", OpenWrite | OpenCreate | OpenTruncate, Root());
+    const uint64_t writer = FeatherOS::Files::Open(&table, "/tmp/mounted.txt",
+                                                   OpenWrite | OpenCreate | OpenTruncate, Root());
     REQUIRE(FeatherOS::Files::Write(&table, writer, "kept", 4) == 4);
 
     REQUIRE(FeatherOS::Files::Unmount("/tmp", NoWorkingDirectory, Root()) == SyscallErrorBusy);
     REQUIRE(FeatherOS::Files::Close(&table, writer) == 0);
     REQUIRE(FeatherOS::Files::Unmount("/tmp", EveryWorkingDirectory, Root()) == SyscallErrorBusy);
-    REQUIRE(FeatherOS::Files::Unmount("/nonexistent", NoWorkingDirectory, Root()) == SyscallErrorNotFound);
+    REQUIRE(FeatherOS::Files::Unmount("/nonexistent", NoWorkingDirectory, Root()) ==
+            SyscallErrorNotFound);
     REQUIRE(FeatherOS::Files::Unmount("/dev/null", NoWorkingDirectory, Root()) ==
             SyscallErrorInvalidArgument);
     REQUIRE(FeatherOS::Files::Unmount("/tmp", NoWorkingDirectory, Root()) == 0);
     REQUIRE(FeatherOS::Files::CheckDirectory("/tmp", Root()) != 0);
-    REQUIRE(FeatherOS::Files::Open(&table, "/tmp/mounted.txt", OpenRead, Root()) == SyscallErrorNotFound);
+    REQUIRE(FeatherOS::Files::Open(&table, "/tmp/mounted.txt", OpenRead, Root()) ==
+            SyscallErrorNotFound);
     REQUIRE(FeatherOS::Files::Unmount("/tmp", NoWorkingDirectory, Root()) == SyscallErrorNotFound);
 
     REQUIRE(FeatherOS::Files::Mount("tmp", "/tmp", "nosuchfs", Root()) ==
             FeatherOS::User::SyscallErrorUnknownFilesystemType);
     REQUIRE(FeatherOS::Files::Mount("nosuch", "/tmp", "tmpfs", Root()) == SyscallErrorNotFound);
     REQUIRE(FeatherOS::Files::Mount("tmp", "/no/such", "tmpfs", Root()) == SyscallErrorNotFound);
-    REQUIRE(FeatherOS::Files::Mount("tmp", "/dev/null", "tmpfs", Root()) == SyscallErrorNotDirectory);
+    REQUIRE(FeatherOS::Files::Mount("tmp", "/dev/null", "tmpfs", Root()) ==
+            SyscallErrorNotDirectory);
     REQUIRE(FeatherOS::Files::Mount("tmp", "/dev", "tmpfs", Root()) == SyscallErrorBusy);
     REQUIRE(FeatherOS::Files::Mount("etc", "/elsewhere", "tmpfs", Root()) == SyscallErrorBusy);
 
@@ -1634,7 +1656,8 @@ TEST_CASE("remount changes /tmp, and answers for the mounts that cannot change")
     using FeatherOS::Files::Remount;
     using FeatherOS::Filesystem::MountMode;
     REQUIRE(FeatherOS::Files::MakeDirectory("/tmp/inside", Root()) == 0);
-    REQUIRE(Remount("/tmp/inside", MountMode::ReadOnly, Root()) == User::SyscallErrorInvalidArgument);
+    REQUIRE(Remount("/tmp/inside", MountMode::ReadOnly, Root()) ==
+            User::SyscallErrorInvalidArgument);
     REQUIRE(Remount("/no/such", MountMode::ReadOnly, Root()) == User::SyscallErrorNotFound);
     REQUIRE(Remount("/system", MountMode::ReadOnly, Root()) == 0);
     REQUIRE(Remount("/system", MountMode::ReadWrite, Root()) == User::SyscallErrorReadOnly);
@@ -1644,8 +1667,8 @@ TEST_CASE("remount changes /tmp, and answers for the mounts that cannot change")
     REQUIRE(Remount("/dev", MountMode::ReadWrite, Root()) == User::SyscallErrorInvalidArgument);
 
     FeatherOS::Files::Table table{};
-    const uint64_t writer =
-        FeatherOS::Files::Open(&table, "/tmp/kept.txt", OpenWrite | OpenCreate | OpenTruncate, Root());
+    const uint64_t writer = FeatherOS::Files::Open(&table, "/tmp/kept.txt",
+                                                   OpenWrite | OpenCreate | OpenTruncate, Root());
     REQUIRE_FALSE(User::IsSyscallError(writer));
     REQUIRE(FeatherOS::Files::Write(&table, writer, "kept", 4) == 4);
     REQUIRE(Remount("/tmp", MountMode::ReadOnly, Root()) == User::SyscallErrorBusy);
@@ -1760,7 +1783,8 @@ TEST_CASE("fchmod and fchown judge the open file by the path rules (T11)")
         Files::Open(&table, "/tmp/a", OpenWrite | OpenCreate, alice.Caller(), nullptr);
     REQUIRE_FALSE(User::IsSyscallError(file));
 
-    REQUIRE(Files::FileChangeMode(&table, file, 0640, bob.Caller()) == User::SyscallErrorNotPermitted);
+    REQUIRE(Files::FileChangeMode(&table, file, 0640, bob.Caller()) ==
+            User::SyscallErrorNotPermitted);
     ExpectNode("/tmp/a", User::ModeRegular | 0600, 1000, 100);
     REQUIRE(Files::FileChangeMode(&table, file, 0640, alice.Caller()) == 0);
     ExpectNode("/tmp/a", User::ModeRegular | 0640, 1000, 100);
@@ -1783,7 +1807,8 @@ TEST_CASE("fchmod and fchown judge the open file by the path rules (T11)")
     ExpectNode("/tmp/a", User::ModeRegular | 0640, 1000, 300);
     REQUIRE(Files::FileChangeMode(&table, file, 02640, alice.Caller()) ==
             User::SyscallErrorNotPermitted);
-    REQUIRE(Files::FileChangeOwner(&table, file, uint64_t{User::KeepId} | (uint64_t{User::KeepId} << 32),
+    REQUIRE(Files::FileChangeOwner(&table, file,
+                                   uint64_t{User::KeepId} | (uint64_t{User::KeepId} << 32),
                                    bob.Caller()) == User::SyscallErrorNotPermitted);
     Files::CloseAll(&table);
 
@@ -1908,7 +1933,7 @@ TEST_CASE("/dev reports the device table of the design, and a pts belongs to its
 {
     namespace Files = FeatherOS::Files;
     namespace User = FeatherOS::User;
-    for (const char* open : {"null", "zero", "random", "tty", "ptmx"})
+    for (const char* open : {"null", "zero", "random", "urandom", "tty", "ptmx"})
     {
         ExpectNode((std::string("/dev/") + open).c_str(), User::ModeCharacterDevice | 0666, 0, 0);
     }
@@ -1952,8 +1977,8 @@ TEST_CASE("/proc reports its owners and modes (D8, T10)")
     namespace User = FeatherOS::User;
     UseFakeProcesses();
     ExpectNode("/proc", User::ModeDirectory | 0555, 0, 0);
-    for (const char* name : {"meminfo", "stat", "mounts", "usb", "partitions", "fsstat", "diskstats",
-                             "netstat", "accounts", "power"})
+    for (const char* name : {"meminfo", "stat", "mounts", "usb", "partitions", "fsstat",
+                             "diskstats", "netstat", "accounts", "power"})
     {
         ExpectNode((std::string("/proc/") + name).c_str(), User::ModeRegular | 0444, 0, 0);
     }
@@ -2010,8 +2035,9 @@ TEST_CASE("/proc/<pid>/view is the process's view, empty for none, and its owner
     namespace Files = FeatherOS::Files;
     namespace Security = FeatherOS::Security;
     namespace User = FeatherOS::User;
-    const FeatherOS::Security::ViewPath entries[] = {{"/system", 7, User::ViewRead | User::ViewExecute},
-                                                     {"/home/u", 7, User::ViewRead | User::ViewWrite}};
+    const FeatherOS::Security::ViewPath entries[] = {
+        {"/system", 7, User::ViewRead | User::ViewExecute},
+        {"/home/u", 7, User::ViewRead | User::ViewWrite}};
     fake_view = Security::MakeView(entries, 2);
     REQUIRE(fake_view != nullptr);
     FeatherOS::Procfs::SetSource({FakeProcessAt, FakeProcessStatus, FakeMemoryStatus,
@@ -2041,8 +2067,8 @@ TEST_CASE("/proc/<pid>/view is the process's view, empty for none, and its owner
           User::SyscallErrorNotFound);
     Files::CloseAll(&table);
 
-    FeatherOS::Procfs::SetSource({FakeProcessAt, FakeProcessStatus, FakeMemoryStatus,
-                                  FakeSystemStatus, FakeMountAt});
+    FeatherOS::Procfs::SetSource(
+        {FakeProcessAt, FakeProcessStatus, FakeMemoryStatus, FakeSystemStatus, FakeMountAt});
     CHECK(ReadAll("/proc/4/view").empty());
     UseFakeProcesses();
     Security::Release(fake_view);
@@ -2182,7 +2208,8 @@ TEST_CASE("T9b: devices open by the design's table, and a refusal changes nothin
     {
         for (const char* path : {"/dev/null", "/dev/zero", "/dev/random", "/dev/ptmx"})
         {
-            const uint64_t opened = Files::Open(&table, path, OpenRead | OpenWrite, who->Caller(), {});
+            const uint64_t opened =
+                Files::Open(&table, path, OpenRead | OpenWrite, who->Caller(), {});
             INFO(path);
             REQUIRE_FALSE(User::IsSyscallError(opened));
             REQUIRE(Files::Close(&table, opened) == 0);
@@ -2202,7 +2229,8 @@ TEST_CASE("T9b: devices open by the design's table, and a refusal changes nothin
         INFO(path);
         REQUIRE(Files::Open(&table, path, OpenRead, user_without_seat.Caller(), {}) ==
                 User::SyscallErrorAccessDenied);
-        REQUIRE(Files::Open(&table, path, OpenRead, user.Caller(), {}) == User::SyscallErrorAccessDenied);
+        REQUIRE(Files::Open(&table, path, OpenRead, user.Caller(), {}) ==
+                User::SyscallErrorAccessDenied);
     }
     REQUIRE(Files::Open(&table, "/dev/fb0", OpenRead, root_without_seat.Caller(), {}) ==
             User::SyscallErrorNotPermitted);
@@ -2224,11 +2252,13 @@ TEST_CASE("T9b: devices open by the design's table, and a refusal changes nothin
         REQUIRE_FALSE(User::IsSyscallError(seated));
         REQUIRE(Files::Close(&table, seated) == 0);
     }
-    const uint64_t console = Files::Open(&table, "/dev/tty1", OpenRead | OpenWrite, root.Caller(), {});
+    const uint64_t console =
+        Files::Open(&table, "/dev/tty1", OpenRead | OpenWrite, root.Caller(), {});
     REQUIRE_FALSE(User::IsSyscallError(console));
     Files::CloseAll(&table);
 
-    const uint64_t master = Files::Open(&table, "/dev/ptmx", OpenRead | OpenWrite, user.Caller(), {});
+    const uint64_t master =
+        Files::Open(&table, "/dev/ptmx", OpenRead | OpenWrite, user.Caller(), {});
     REQUIRE_FALSE(User::IsSyscallError(master));
     UnlockSlave(&table, master);
     const std::vector<std::string> slaves = List("/dev/pts");
@@ -2242,7 +2272,8 @@ TEST_CASE("T9b: devices open by the design's table, and a refusal changes nothin
     ExpectNode(slave.c_str(), User::ModeCharacterDevice | 0600, 1000, 1000);
     for (const Identity* who : {&user, &root, &root_without_seat})
     {
-        const uint64_t opened = Files::Open(&table, slave.c_str(), OpenRead | OpenWrite, who->Caller(), {});
+        const uint64_t opened =
+            Files::Open(&table, slave.c_str(), OpenRead | OpenWrite, who->Caller(), {});
         REQUIRE_FALSE(User::IsSyscallError(opened));
     }
     // A refused open took no reference: closing every descriptor frees the pair.
@@ -2251,8 +2282,9 @@ TEST_CASE("T9b: devices open by the design's table, and a refusal changes nothin
     FeatherOS::Devices::SetConsoles(nullptr, 0);
 }
 
-TEST_CASE("T9b: a console descriptor keeps the generation it was opened at, through dup and Inherit",
-          "[terminal][devices]")
+TEST_CASE(
+    "T9b: a console descriptor keeps the generation it was opened at, through dup and Inherit",
+    "[terminal][devices]")
 {
     namespace Files = FeatherOS::Files;
     namespace User = FeatherOS::User;
@@ -2263,7 +2295,8 @@ TEST_CASE("T9b: a console descriptor keeps the generation it was opened at, thro
     const Identity root(0, 0, User::RightsAll, User::RightsAll);
 
     Files::Table table{};
-    const uint64_t opened = Files::Open(&table, "/dev/tty1", OpenRead | OpenWrite, root.Caller(), {});
+    const uint64_t opened =
+        Files::Open(&table, "/dev/tty1", OpenRead | OpenWrite, root.Caller(), {});
     REQUIRE_FALSE(User::IsSyscallError(opened));
     const uint64_t copy = Files::Duplicate(&table, opened, 0, 0);
     REQUIRE_FALSE(User::IsSyscallError(copy));
@@ -2291,7 +2324,8 @@ TEST_CASE("T9b: a console descriptor keeps the generation it was opened at, thro
             REQUIRE(held.generation == 1);
         }
     }
-    const uint64_t later = Files::Open(&table, "/dev/tty1", OpenRead | OpenWrite, root.Caller(), {});
+    const uint64_t later =
+        Files::Open(&table, "/dev/tty1", OpenRead | OpenWrite, root.Caller(), {});
     REQUIRE(Files::FindTerminal(&table, later, &use) == 0);
     REQUIRE(use.generation == 2);
     Files::CloseAll(&child);
@@ -2337,7 +2371,8 @@ TEST_CASE("T9b: which console descriptors no hang-up ends", "[terminal][devices]
     REQUIRE(stamp("/dev/tty", OpenWrite, &first, user) == 1);
     REQUIRE(stamp("/dev/tty", OpenWrite, &first, setuid) == 1);
     // A pty is never stamped.
-    const uint64_t master = Files::Open(&table, "/dev/ptmx", OpenRead | OpenWrite, user.Caller(), {});
+    const uint64_t master =
+        Files::Open(&table, "/dev/ptmx", OpenRead | OpenWrite, user.Caller(), {});
     REQUIRE_FALSE(User::IsSyscallError(master));
     UnlockSlave(&table, master);
     const std::string slave = "/dev/pts/" + List("/dev/pts")[0];
@@ -2360,7 +2395,8 @@ TEST_CASE("T9b: /dev/tty is stamped with the generation the caller saw", "[termi
     HangUpConsole(&first);
     REQUIRE(first.Generation() == 2);
     Files::Table table{};
-    const uint64_t seen = Files::Open(&table, "/dev/tty", OpenRead | OpenWrite, user.Caller(), Files::Controlling{&first, 1});
+    const uint64_t seen = Files::Open(&table, "/dev/tty", OpenRead | OpenWrite, user.Caller(),
+                                      Files::Controlling{&first, 1});
     REQUIRE_FALSE(User::IsSyscallError(seen));
     Files::TerminalUse use{};
     REQUIRE(Files::FindTerminal(&table, seen, &use) == 0);
@@ -2370,7 +2406,8 @@ TEST_CASE("T9b: /dev/tty is stamped with the generation the caller saw", "[termi
             User::SyscallErrorInputOutput);
     REQUIRE(first.Write("x", 1, use.generation) == User::SyscallErrorInputOutput);
     // A bare terminal stands for the present generation.
-    const uint64_t bare = Files::Open(&table, "/dev/tty", OpenRead | OpenWrite, user.Caller(), &first);
+    const uint64_t bare =
+        Files::Open(&table, "/dev/tty", OpenRead | OpenWrite, user.Caller(), &first);
     REQUIRE(Files::FindTerminal(&table, bare, &use) == 0);
     REQUIRE(use.generation == 2);
     Files::CloseAll(&table);
@@ -2389,7 +2426,8 @@ TEST_CASE("T9b: FindTerminal reports whether the descriptor can read", "[termina
 
     Files::Table table{};
     const uint64_t write_only = Files::Open(&table, "/dev/tty1", OpenWrite, root.Caller(), {});
-    const uint64_t read_write = Files::Open(&table, "/dev/tty1", OpenRead | OpenWrite, root.Caller(), {});
+    const uint64_t read_write =
+        Files::Open(&table, "/dev/tty1", OpenRead | OpenWrite, root.Caller(), {});
     Files::TerminalUse use{};
     REQUIRE(Files::FindTerminal(&table, write_only, &use) == 0);
     REQUIRE_FALSE(use.readable);
@@ -2415,8 +2453,8 @@ std::vector<std::string> ListByCursor(const char* path, uint32_t batch)
     uint64_t cursor = 0;
     for (;;)
     {
-        const uint64_t count =
-            FeatherOS::Files::ReadDirectoryEntries(path, &cursor, entries.data(), batch, FeatherOS::Testing::Root());
+        const uint64_t count = FeatherOS::Files::ReadDirectoryEntries(
+            path, &cursor, entries.data(), batch, FeatherOS::Testing::Root());
         REQUIRE_FALSE(FeatherOS::User::IsSyscallError(count));
         REQUIRE(count <= std::min<uint64_t>(batch, FeatherOS::User::MaximumDirectoryBatch));
         if (count == 0)
@@ -2426,8 +2464,8 @@ std::vector<std::string> ListByCursor(const char* path, uint32_t batch)
         for (uint64_t index = 0; index < count; ++index)
         {
             names.emplace_back(entries[index].name);
-            if (entries[index].type == FeatherOS::User::ModeDirectory >>
-                    FeatherOS::User::EntryTypeShift)
+            if (entries[index].type ==
+                FeatherOS::User::ModeDirectory >> FeatherOS::User::EntryTypeShift)
             {
                 names.back() += '/';
             }
@@ -2483,7 +2521,8 @@ TEST_CASE("the cursor walks every built-in folder as the index does", "[director
     FeatherOS::Procfs::SetSource({FakeProcessAt, FakeProcessStatus, FakeMemoryStatus,
                                   FakeSystemStatus, FakeMountAt, nullptr, nullptr, nullptr, nullptr,
                                   FakeProcessFrom});
-    for (const char* path : {"/", "/system", "/etc", "/dev", "/dev/pts", "/proc", "/proc/4", "/tmp"})
+    for (const char* path :
+         {"/", "/system", "/etc", "/dev", "/dev/pts", "/proc", "/proc/4", "/tmp"})
     {
         CheckWalksAsByIndex(path);
     }
@@ -2512,7 +2551,10 @@ TEST_CASE("the cursor call refuses what it cannot list", "[directory-cursor]")
     User::DirectoryEntry entry{};
     uint64_t cursor = 0;
     const auto read = [&](const char* path, uint32_t capacity)
-    { return FeatherOS::Files::ReadDirectoryEntries(path, &cursor, &entry, capacity, FeatherOS::Testing::Root()); };
+    {
+        return FeatherOS::Files::ReadDirectoryEntries(path, &cursor, &entry, capacity,
+                                                      FeatherOS::Testing::Root());
+    };
     REQUIRE(read("/tmp", 0) == User::SyscallErrorInvalidArgument);
     REQUIRE(read("/tmp/file", 1) == User::SyscallErrorNotDirectory);
     REQUIRE(read("/dev/null", 1) == User::SyscallErrorNotDirectory);
@@ -2522,9 +2564,9 @@ TEST_CASE("the cursor call refuses what it cannot list", "[directory-cursor]")
     // Any cursor a program makes up gives entries or the end.
     for (const char* path : {"/", "/tmp", "/system", "/dev", "/dev/pts", "/proc"})
     {
-        for (const uint64_t wild : {uint64_t{1}, uint64_t{1} << 31, uint64_t{1} << 32,
-                                    (uint64_t{1} << 63) - 1, uint64_t{1} << 63,
-                                    (uint64_t{1} << 63) | (uint64_t{1} << 32), UINT64_MAX})
+        for (const uint64_t wild :
+             {uint64_t{1}, uint64_t{1} << 31, uint64_t{1} << 32, (uint64_t{1} << 63) - 1,
+              uint64_t{1} << 63, (uint64_t{1} << 63) | (uint64_t{1} << 32), UINT64_MAX})
         {
             INFO(path << " " << wild);
             cursor = wild;
@@ -2557,7 +2599,8 @@ TEST_CASE("a tmpfs walk keeps its place while names come and go", "[directory-cu
     };
     const auto remove = [&]
     {
-        const auto victim = std::next(present.begin(), below(static_cast<uint32_t>(present.size())));
+        const auto victim =
+            std::next(present.begin(), below(static_cast<uint32_t>(present.size())));
         const std::string name = *victim;
         REQUIRE(FeatherOS::Tmpfs::Remove(Tmp, name.c_str()));
         present.erase(victim);
@@ -2578,8 +2621,8 @@ TEST_CASE("a tmpfs walk keeps its place while names come and go", "[directory-cu
         for (int calls = 0; count != 0; ++calls)
         {
             REQUIRE(calls < 500);
-            count = FeatherOS::Files::ReadDirectoryEntries("/tmp", &cursor, entries.data(),
-                                                           1 + below(4), FeatherOS::Testing::Root());
+            count = FeatherOS::Files::ReadDirectoryEntries(
+                "/tmp", &cursor, entries.data(), 1 + below(4), FeatherOS::Testing::Root());
             REQUIRE(count <= 4);
             for (uint64_t index = 0; index < count; ++index)
             {
@@ -2625,7 +2668,8 @@ TEST_CASE("a process that exits during a walk of /proc makes it skip no other",
     std::vector<std::string> seen;
     FeatherOS::User::DirectoryEntry entry{};
     uint64_t cursor = 0;
-    while (FeatherOS::Files::ReadDirectoryEntries("/proc", &cursor, &entry, 1, FeatherOS::Testing::Root()) == 1)
+    while (FeatherOS::Files::ReadDirectoryEntries("/proc", &cursor, &entry, 1,
+                                                  FeatherOS::Testing::Root()) == 1)
     {
         seen.emplace_back(entry.name);
         if (seen.back() == "4")
@@ -2633,9 +2677,10 @@ TEST_CASE("a process that exits during a walk of /proc makes it skip no other",
             live_processes = {12, 20};
         }
     }
-    REQUIRE(seen == std::vector<std::string>{"meminfo", "stat", "mounts", "usb", "kmsg",
-                                             "partitions", "fsstat", "diskstats", "netstat", "accounts", "power", "acpi", "battery", "perf", "1",
-                                             "4", "12", "20"});
+    REQUIRE(seen == std::vector<std::string>{
+                        "meminfo",   "stat",    "mounts",   "usb",   "kmsg", "partitions", "fsstat",
+                        "diskstats", "netstat", "accounts", "power", "acpi", "battery",    "perf",
+                        "entropy",   "clock",   "1",        "4",     "12",   "20"});
     UseFakeProcesses();
 }
 

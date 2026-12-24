@@ -45,7 +45,7 @@ Security::Snapshot ParentWith(uint64_t rights, uint32_t user = 1000)
 TEST_CASE("spawn request: the number and the size are the ABI's", "[security][spawn_request]")
 {
     CHECK(static_cast<uint64_t>(User::SyscallNumber::SpawnWith) == 87);
-    CHECK(User::LastSyscallNumber == User::SyscallNumber::FileSetFileTimes);
+    CHECK(User::LastSyscallNumber == User::SyscallNumber::GetRandom);
     CHECK(sizeof(User::SpawnRequest) == 80);
     CHECK(User::DefaultPageLimit == 16384);
     CHECK(User::MaximumPageLimit == 262144);

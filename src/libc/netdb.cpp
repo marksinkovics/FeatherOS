@@ -12,6 +12,7 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <time.h>
+#include <sys/random.h>
 #include <unistd.h>
 
 namespace Dns = FeatherOS::LibC::Dns;
@@ -230,16 +231,11 @@ bool LooksNumeric(const char* name)
 uint16_t RandomId()
 {
     uint16_t value = 0;
-    const int descriptor = open("/dev/random", O_RDONLY | O_CLOEXEC);
-    if (descriptor < 0 || read(descriptor, &value, sizeof(value)) != sizeof(value))
+    if (getentropy(&value, sizeof(value)) != 0)
     {
         timespec now = {};
         clock_gettime(CLOCK_MONOTONIC, &now);
         value = static_cast<uint16_t>(now.tv_nsec ^ now.tv_sec);
-    }
-    if (descriptor >= 0)
-    {
-        close(descriptor);
     }
     return value;
 }

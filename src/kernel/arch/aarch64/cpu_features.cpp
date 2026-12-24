@@ -73,6 +73,23 @@ Protections Enabled()
     return protections;
 }
 
+bool ReadHardwareSeed(uint64_t* value)
+{
+    if (!protections.hardware_random)
+    {
+        return false;
+    }
+    uint64_t failed;
+    // RNDRRS reseeds the generator from its entropy source first; Z is set on failure.
+    asm volatile("mrs %0, s3_3_c2_c4_1\n\tcset %1, eq" : "=r"(*value), "=r"(failed) : : "cc");
+    return failed == 0;
+}
+
+const char* HardwareRandomName()
+{
+    return protections.hardware_random ? "rndr" : nullptr;
+}
+
 bool ReadHardwareRandom(uint64_t* value)
 {
     if (!protections.hardware_random)

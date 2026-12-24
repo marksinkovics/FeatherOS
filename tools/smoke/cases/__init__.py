@@ -20,6 +20,7 @@ from smoke.cases.cxx_corpus import CxxCorpus
 from smoke.cases.devux import DevUx
 from smoke.cases.dungeon import Dungeon
 from smoke.cases.elements import Elements
+from smoke.cases.entropy import Entropy
 from smoke.cases.exception import CpuException
 from smoke.cases.exfat import ExFat
 from smoke.cases.fat32 import Fat32
@@ -105,10 +106,14 @@ from smoke.cases.zlib import Zlib
 
 def NetworkCase(args):
     part = os.environ.get("NETWORK_PART", "")
-    if part not in ("", "speedtest", "probe"):
-        raise ValueError(f"NETWORK_PART={part} is not speedtest or probe")
+    if part not in ("", "speedtest", "probe", "entropy"):
+        raise ValueError(
+            f"NETWORK_PART={part} is not speedtest, probe or entropy"
+        )
     if part == "probe":
         return Probe(args)
+    if part == "entropy":
+        return Entropy(args)
     return Speedtest(args) if part else Network(args)
 
 
@@ -384,7 +389,7 @@ SWITCHES = {
         NetworkCase,
         "Expect the network device to resolve the gateway with ARP; with "
         "NETWORK_PART=speedtest, run speedtest against the harness's HTTP "
-        "server",
+        "server; NETWORK_PART=entropy checks the random sources",
     ),
     "user-preemption": (
         UserPreemption,

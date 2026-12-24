@@ -29,6 +29,7 @@
 #include "kernel/memory/device_memory.h"
 #include "kernel/memory/heap.h"
 #include "kernel/memory/page_allocator.h"
+#include "kernel/entropy/virtio_rng.h"
 #include "kernel/network/device.h"
 #include "kernel/network/interface.h"
 #include "kernel/network/neighbor_discovery.h"
@@ -38,6 +39,7 @@
 #include "kernel/audio/audio.h"
 #include "kernel/process.h"
 #include "kernel/process_arguments.h"
+#include "kernel/random.h"
 #include "kernel/scheduler.h"
 #if defined(FEATHEROS_KERNEL_TESTS)
 #include "kernel/kernel_test.h"
@@ -528,6 +530,7 @@ void MountAndVerifyDisk(KLogger& logger, const BootInfo& boot_info)
     }
     Time::WaitForNextTick();
     logger.Info("Timer started at 100 Hz");
+    Random::Initialize();
     if (!BlockDevice::InitializeCache(boot_info.hhdm_offset))
     {
         Panic("Page cache initialization failed");
@@ -835,6 +838,19 @@ void StartNetwork(KLogger& logger, const BootInfo& boot_info)
 #endif
     BootStep("Boot: USB");
     Usb::Initialize(boot_info.platform_data);
+    BootStep("Boot: entropy");
+    Random::Initialize();
+    if (!Entropy::InitializeVirtioRng(boot_info.platform_data))
+    {
+        logger.Info("Entropy: no virtio-rng device");
+    }
+    {
+        char summary[160];
+        if (Random::Summary(summary, sizeof(summary)) != 0)
+        {
+            logger.Info(summary);
+        }
+    }
     BootStep("Boot: audio");
     Audio::Initialize(boot_info.platform_data);
 #if defined(FEATHEROS_KERNEL_TESTS)

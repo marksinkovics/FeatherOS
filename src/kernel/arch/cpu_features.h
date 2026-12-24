@@ -28,6 +28,10 @@ bool WriteCombiningRefused();
 uint64_t PageAttributeTableOf(uint32_t cpu);
 #endif
 bool ReadHardwareRandom(uint64_t* value);
+// x86-64 RDSEED or AArch64 RNDRRS: a conditioned entropy source, not a DRBG output.
+bool ReadHardwareSeed(uint64_t* value);
+// "rdseed", "rdrand", "rndr" or nullptr: what ReadHardwareSeed or ReadHardwareRandom reaches.
+const char* HardwareRandomName();
 void AllowUserAccess();
 void ForbidUserAccess();
 

@@ -155,6 +155,10 @@ set(SRC
     ${SRCROOT}/sync/volume_violation.cpp
     ${SRCROOT}/smp.cpp
     ${SRCROOT}/random.cpp
+    ${SRCROOT}/entropy/blake2s.cpp
+    ${SRCROOT}/entropy/chacha20.cpp
+    ${SRCROOT}/entropy/csprng.cpp
+    ${SRCROOT}/entropy/virtio_rng.cpp
     ${SRCROOT}/cpu.cpp
     ${SRCROOT}/syscall.cpp
     ${SRCROOT}/string/copy_forward.cpp

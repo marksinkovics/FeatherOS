@@ -51,6 +51,7 @@ add_executable(featheros_unit_tests
     kernel/audio/audio_tests.cpp
     kernel/elf/elf_loader_tests.cpp
     kernel/virtio/virtqueue_tests.cpp
+    kernel/entropy/entropy_tests.cpp
     kernel/framebuffer/framebuffer_tests.cpp
     kernel/framebuffer/graphics_mode_tests.cpp
     kernel/input/input_tests.cpp
@@ -1067,6 +1068,9 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/kernel/audio/mixer.cpp"
     "${FEATHEROS_ROOT}/src/kernel/audio/streams.cpp"
     "${FEATHEROS_ROOT}/src/kernel/virtio/virtqueue.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/entropy/blake2s.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/entropy/chacha20.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/entropy/csprng.cpp"
     "${FEATHEROS_ROOT}/src/kernel/poll.cpp"
     "${FEATHEROS_ROOT}/src/kernel/signals.cpp"
     "${FEATHEROS_ROOT}/src/kernel/frame_walk.cpp"

@@ -26,6 +26,8 @@ enum class Kind : uint8_t
     FirmwareTables,
     Battery,
     Perf,
+    Entropy,
+    Clock,
     NicDebug,
     ProcessDirectory,
     ProcessStatusFile,
@@ -47,14 +49,17 @@ constexpr char PowerName[] = "power";
 constexpr char FirmwareTablesName[] = "acpi";
 constexpr char BatteryName[] = "battery";
 constexpr char PerfName[] = "perf";
+constexpr char EntropyName[] = "entropy";
+constexpr char ClockName[] = "clock";
 constexpr const char* FixedNames[] = {
-    MemoryInfoName, SystemStatName,     MountsName,    UsbName,     KernelLogName,
-    PartitionsName, FsstatName,         DiskStatsName, NetStatName, AccountsName,
-    PowerName,      FirmwareTablesName, BatteryName,   PerfName};
+    MemoryInfoName, SystemStatName, MountsName,  UsbName,      KernelLogName, PartitionsName,
+    FsstatName,     DiskStatsName,  NetStatName, AccountsName, PowerName,     FirmwareTablesName,
+    BatteryName,    PerfName,       EntropyName, ClockName};
 constexpr Kind FixedKinds[] = {
-    Kind::MemoryInfo,  Kind::SystemStat,     Kind::Mounts,    Kind::UsbDevices, Kind::KernelLog,
-    Kind::Partitions,  Kind::Fsstat,         Kind::DiskStats, Kind::NetStat,    Kind::Accounts,
-    Kind::PowerEvents, Kind::FirmwareTables, Kind::Battery,   Kind::Perf};
+    Kind::MemoryInfo, Kind::SystemStat, Kind::Mounts,      Kind::UsbDevices,
+    Kind::KernelLog,  Kind::Partitions, Kind::Fsstat,      Kind::DiskStats,
+    Kind::NetStat,    Kind::Accounts,   Kind::PowerEvents, Kind::FirmwareTables,
+    Kind::Battery,    Kind::Perf,       Kind::Entropy,     Kind::Clock};
 #ifdef FEATHEROS_PROBE
 constexpr char NicDebugName[] = "nicdbg";
 #endif
@@ -169,6 +174,14 @@ Kind Classify(const char* path, uint64_t* process_id)
     {
         return Kind::Perf;
     }
+    if (Equals(path, EntropyName))
+    {
+        return Kind::Entropy;
+    }
+    if (Equals(path, ClockName))
+    {
+        return Kind::Clock;
+    }
 #ifdef FEATHEROS_PROBE
     if (Equals(path, NicDebugName))
     {
@@ -262,6 +275,10 @@ uint64_t SerialNumber(Kind kind, uint64_t process_id)
         return RootSerialNumber + 14;
     case Kind::Perf:
         return RootSerialNumber + 15;
+    case Kind::Entropy:
+        return RootSerialNumber + 16;
+    case Kind::Clock:
+        return RootSerialNumber + 17;
     case Kind::NicDebug:
         return RootSerialNumber + 11;
     case Kind::ProcessDirectory:
@@ -694,6 +711,22 @@ bool Generate(const char* path, char* buffer, size_t* length)
         if (source.power_events != nullptr)
         {
             source.power_events(buffer, MaximumFileSize);
+        }
+        formatted = true;
+        break;
+    case Kind::Entropy:
+        buffer[0] = '\0';
+        if (source.entropy != nullptr)
+        {
+            source.entropy(buffer, MaximumFileSize);
+        }
+        formatted = true;
+        break;
+    case Kind::Clock:
+        buffer[0] = '\0';
+        if (source.clock != nullptr)
+        {
+            source.clock(buffer, MaximumFileSize);
         }
         formatted = true;
         break;

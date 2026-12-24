@@ -9,9 +9,10 @@
 #include <stdint.h>
 
 // The generated files mounted at /proc: "meminfo", "stat", "mounts", "usb", "kmsg", "partitions",
-// "fsstat", "diskstats", "netstat", "accounts", "power", "acpi", "battery", "perf", and a directory
-// per process holding "status", "maps" and "view". Paths are relative to the mount ("" is the
-// root). A file's text is made when it is opened, so a reader sees one consistent snapshot.
+// "fsstat", "diskstats", "netstat", "accounts", "power", "acpi", "battery", "perf", "entropy",
+// "clock", and a directory per process holding "status", "maps" and "view". Paths are relative to
+// the mount ("" is the root). A file's text is made when it is opened, so a reader sees one
+// consistent snapshot.
 namespace FeatherOS::Procfs
 {
 
@@ -209,6 +210,9 @@ struct Source
     size_t (*battery)(char* buffer, size_t capacity) = nullptr;
     // Writes /proc/perf's lines (src/kernel/perf.h); returns the length.
     size_t (*perf)(char* buffer, size_t capacity) = nullptr;
+    // Write /proc/entropy's and /proc/clock's text; return the length.
+    size_t (*entropy)(char* buffer, size_t capacity) = nullptr;
+    size_t (*clock)(char* buffer, size_t capacity) = nullptr;
 };
 
 // Runs a request written to /proc/nicdbg and writes the NUL-terminated reply; returns its length.

@@ -8,6 +8,7 @@
 #include <netinet/in.h>
 #include <stdlib.h>
 #include <string.h>
+#include <netinet/tcp.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 
@@ -288,6 +289,33 @@ ssize_t recvfrom(int socket, void* buffer, size_t length, int flags, struct sock
         errno = EINVAL;
         return -1;
     }
+    if ((flags & MSG_PEEK) != 0)
+    {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+    // Looping is only safe for a stream: a datagram socket would wait for a second datagram.
+    const bool wait_all = (flags & MSG_WAITALL) != 0 && address == nullptr;
+    flags &= ~MSG_WAITALL;
+    if (wait_all)
+    {
+        size_t done = 0;
+        while (done < length)
+        {
+            const ssize_t part = recvfrom(socket, static_cast<char*>(buffer) + done, length - done,
+                                          flags, nullptr, nullptr);
+            if (part < 0)
+            {
+                return done > 0 && errno != EBADF ? static_cast<ssize_t>(done) : -1;
+            }
+            if (part == 0)
+            {
+                break;
+            }
+            done += static_cast<size_t>(part);
+        }
+        return static_cast<ssize_t>(done);
+    }
     FeatherOS::User::SocketAddress kernel_address = {};
     const FeatherOS::User::SocketMessage message = {
         .buffer = reinterpret_cast<uint64_t>(buffer),
@@ -535,12 +563,16 @@ struct cmsghdr* __cmsg_nxthdr(struct msghdr* message, struct cmsghdr* cmsg)
 
 int setsockopt(int socket, int level, int option, const void* value, socklen_t length)
 {
-    if (level != SOL_SOCKET || (option != SO_RCVTIMEO && option != SO_REUSEADDR))
+    const bool accepted_only =
+        (level == SOL_SOCKET &&
+         (option == SO_REUSEADDR || option == SO_KEEPALIVE || option == SO_SNDTIMEO)) ||
+        (level == IPPROTO_TCP && option == TCP_NODELAY);
+    if (!accepted_only && (level != SOL_SOCKET || option != SO_RCVTIMEO))
     {
         errno = ENOPROTOOPT;
         return -1;
     }
-    if (option == SO_REUSEADDR)
+    if (accepted_only)
     {
         if (value == nullptr || length < sizeof(int))
         {

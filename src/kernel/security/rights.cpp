@@ -130,6 +130,7 @@ constexpr Declaration Table[] = {
     Handler(SyscallNumber::FileChangeOwner),
     Handler(SyscallNumber::SetFileTimes),
     Handler(SyscallNumber::FileSetFileTimes),
+    Free(SyscallNumber::GetRandom),
 };
 
 constexpr uint64_t TableSize = static_cast<uint64_t>(User::LastSyscallNumber) + 1;

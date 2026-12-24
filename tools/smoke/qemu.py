@@ -100,6 +100,8 @@ def Command(qemu, args, case):
             f"user,id={NETDEV}{case.NetdevOptions()}",
             "-device",
             NicDevice(args),
+            "-device",
+            "virtio-rng-pci,disable-legacy=on",
         ]
     )
     command.extend(case.QemuArguments())

@@ -186,6 +186,11 @@ inline uint64_t SetFileTimes(const char* path, const FileTimeChange* times, uint
                    reinterpret_cast<uint64_t>(times), flags);
 }
 
+inline uint64_t GetRandom(void* buffer, uint64_t length, uint64_t flags)
+{
+    return Syscall(SyscallNumber::GetRandom, reinterpret_cast<uint64_t>(buffer), length, flags);
+}
+
 inline uint64_t FileSetFileTimes(uint64_t descriptor, const FileTimeChange* times)
 {
     return Syscall(SyscallNumber::FileSetFileTimes, descriptor, reinterpret_cast<uint64_t>(times));

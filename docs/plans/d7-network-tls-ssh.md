@@ -131,3 +131,11 @@ All tests use host servers over QEMU user networking; nothing needs the internet
 6. Clock: sync at boot with `ntp` after DHCP (recommended), and refuse certificates when the clock is before the build date; restrict `clock_settime` to the Identity right? (recommended once a server exists, not before).
 7. CA bundle: ship the pinned Mozilla bundle in the image, updated by a release build script (recommended), no pinning of single hosts.
 8. Matrix numbers: use 580-589 for D7 instead of the 850-869 range, which is mostly taken (free there: 851, 853, 855-859).
+
+## Stage 1 result
+
+Matrix 580 (x86-64) and 581 (aarch64), `NETWORK_TEST=ON NETWORK_PART=entropy`: `entropytest` (getrandom, `/dev/urandom`, `/dev/random`, `arc4random`, monobit and byte-distribution checks, `/proc/entropy` sources, two boots differ) and `socktest` (`select`, `MSG_PEEK`, `TCP_NODELAY`, `SO_SNDTIMEO`, `SO_ERROR`, `getsockname`, `shutdown`, `getpeername`). Numbers 582-589 are free.
+
+- Entropy: ChaCha20 CSPRNG, BLAKE2s pool, virtio-rng, never blocking; see `docs/development/kernel.md`.
+- Clock: `clock_settime` was already gated by `RightTime` (the "any process" note above is outdated); the existing `ntp` program and the harness NTP server cover SNTP, so no `sntp` program was added. `/proc/clock` added; the x86-64 RTC is read as UTC.
+- Sockets: `select`, `pselect`, `MSG_WAITALL`, `SO_SNDTIMEO` (accepted), `<netinet/tcp.h>` added; `MSG_PEEK` is still missing in the kernel (stage 2).

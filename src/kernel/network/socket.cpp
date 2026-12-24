@@ -189,6 +189,12 @@ uint16_t PickPortLocked(Kind kind, IpVersion version) REQUIRES(socket_lock)
 {
     const uint16_t first = kind == Kind::Icmp ? 1 : FirstDynamicPort;
     uint16_t& next = kind == Kind::Icmp ? next_identifier : next_dynamic_port;
+    // Dynamic ports start at a random offset each time, so a port does not predict the next
+    // (RFC 6056); echo identifiers stay sequential.
+    if (kind != Kind::Icmp)
+    {
+        next = static_cast<uint16_t>(first + Random::Next() % (0x10000U - first));
+    }
     for (uint32_t attempt = 0; attempt <= 0xFFFFU - first; ++attempt)
     {
         const uint16_t candidate = next;

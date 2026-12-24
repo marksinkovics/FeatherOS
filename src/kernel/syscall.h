@@ -57,6 +57,8 @@ struct Handlers
     uint64_t (*extend_heap)(void* context, uint64_t increment) = nullptr;
     uint64_t (*sleep)(void* context, uint64_t milliseconds) = nullptr;
     uint64_t (*read_uptime)(void* context) = nullptr;
+    uint64_t (*get_random)(void* context, uint64_t buffer, uint64_t length,
+                           uint64_t flags) = nullptr;
     uint64_t (*current_cpu)(void* context) = nullptr;
     uint64_t (*open)(void* context, uint64_t path, uint64_t flags, uint64_t mode) = nullptr;
     uint64_t (*read)(void* context, uint64_t descriptor, uint64_t buffer,
