@@ -1,0 +1,193 @@
+#include "model.h"
+
+#include "user/text/utf8.h"
+
+#include <string.h>
+
+#include <algorithm>
+#include <charconv>
+
+namespace FeatherOS::CodeApp
+{
+
+namespace
+{
+
+constexpr char SessionMagic[] = "code-session 1";
+
+size_t Number(std::string_view text)
+{
+    size_t value = 0;
+    std::from_chars(text.data(), text.data() + text.size(), value);
+    return value;
+}
+
+} // namespace
+
+std::string BaseName(std::string_view path)
+{
+    const size_t slash = path.rfind('/');
+    return std::string(slash == std::string_view::npos ? path : path.substr(slash + 1));
+}
+
+std::unique_ptr<Tab> OpenTab(std::unique_ptr<UI::Document> file, std::string* error)
+{
+    if (file == nullptr)
+    {
+        *error = "There is no file.";
+        return nullptr;
+    }
+    std::string bytes;
+    const UI::Document::Error failure = file->Read(&bytes);
+    if (failure != UI::Document::Error::None)
+    {
+        *error = UI::DescribeDocumentError(failure);
+        return nullptr;
+    }
+    if (std::find(bytes.begin(), bytes.end(), '\0') != bytes.end() ||
+        !Text::IsValidUtf8(bytes.data(), bytes.size()))
+    {
+        *error = "The file is not UTF-8 text.";
+        return nullptr;
+    }
+    auto tab = std::make_unique<Tab>();
+    tab->text.Load(bytes);
+    UI::RawPath::Of(*file, &tab->path);
+    tab->name = tab->path.empty() ? std::string(file->Name().Bytes()) : BaseName(tab->path);
+    tab->language = Editor::LanguageForPath(tab->name);
+    tab->file = std::move(file);
+    return tab;
+}
+
+std::unique_ptr<Tab> NewTab()
+{
+    return std::make_unique<Tab>();
+}
+
+bool SaveTab(Tab& tab, std::string* error)
+{
+    if (tab.file == nullptr)
+    {
+        return false;
+    }
+    const UI::Document::Error failure = tab.file->Save(tab.text.Serialize());
+    if (failure != UI::Document::Error::None)
+    {
+        *error = UI::DescribeDocumentError(failure);
+        return false;
+    }
+    tab.text.MarkSaved();
+    return true;
+}
+
+bool SaveTabAs(Tab& tab, std::unique_ptr<UI::Document> file, std::string* error)
+{
+    if (file == nullptr)
+    {
+        return false;
+    }
+    const UI::Document::Error failure = file->Save(tab.text.Serialize());
+    if (failure != UI::Document::Error::None)
+    {
+        *error = UI::DescribeDocumentError(failure);
+        return false;
+    }
+    tab.path.clear();
+    UI::RawPath::Of(*file, &tab.path);
+    tab.name = tab.path.empty() ? std::string(file->Name().Bytes()) : BaseName(tab.path);
+    tab.language = Editor::LanguageForPath(tab.name);
+    tab.file = std::move(file);
+    tab.text.MarkSaved();
+    return true;
+}
+
+std::string TabTitle(const Tab& tab)
+{
+    return tab.text.Dirty() ? tab.name + " \xE2\x80\xA2" : tab.name;
+}
+
+std::string WindowTitle(const Tab* tab)
+{
+    return tab == nullptr ? "Code" : TabTitle(*tab) + " - Code";
+}
+
+std::string StatusText(const Tab& tab, size_t line, size_t column, int tab_width, bool use_spaces)
+{
+    std::string text = "Ln " + std::to_string(line + 1) + ", Col " + std::to_string(column + 1);
+    text += "    ";
+    text += Editor::LanguageName(tab.language);
+    text += "    UTF-8    ";
+    text += tab.text.LineEnding() == Editor::Document::Eol::Crlf ? "CRLF" : "LF";
+    text += use_spaces ? "    Spaces: " : "    Tab Size: ";
+    text += std::to_string(tab_width);
+    return text;
+}
+
+std::string SerializeSession(const Session& session)
+{
+    std::string text = std::string(SessionMagic) + "\n";
+    text += "active\t" + std::to_string(session.active) + "\n";
+    if (!session.folder.empty())
+    {
+        text += "folder\t" + session.folder + "\n";
+    }
+    for (const SessionTab& tab : session.tabs)
+    {
+        text += "tab\t" + std::to_string(tab.caret) + "\t" + std::to_string(tab.scroll_y) + "\t" +
+                tab.path + "\n";
+    }
+    return text;
+}
+
+Session ParseSession(std::string_view text)
+{
+    Session session;
+    bool first = true;
+    while (!text.empty())
+    {
+        const size_t end = std::min(text.find('\n'), text.size());
+        const std::string_view line = text.substr(0, end);
+        text.remove_prefix(std::min(end + 1, text.size()));
+        if (first)
+        {
+            first = false;
+            if (line != SessionMagic)
+            {
+                return {};
+            }
+            continue;
+        }
+        if (line.starts_with("active\t"))
+        {
+            session.active = Number(line.substr(7));
+        }
+        else if (line.starts_with("folder\t"))
+        {
+            session.folder = std::string(line.substr(7));
+        }
+        else if (line.starts_with("tab\t"))
+        {
+            std::string_view rest = line.substr(4);
+            const size_t first_tab = rest.find('\t');
+            const size_t second_tab =
+                first_tab == std::string_view::npos ? first_tab : rest.find('\t', first_tab + 1);
+            if (second_tab == std::string_view::npos)
+            {
+                continue;
+            }
+            SessionTab tab;
+            tab.caret = Number(rest.substr(0, first_tab));
+            tab.scroll_y = static_cast<int32_t>(
+                Number(rest.substr(first_tab + 1, second_tab - first_tab - 1)));
+            tab.path = std::string(rest.substr(second_tab + 1));
+            if (!tab.path.empty())
+            {
+                session.tabs.push_back(std::move(tab));
+            }
+        }
+    }
+    session.active = session.tabs.empty() ? 0 : std::min(session.active, session.tabs.size() - 1);
+    return session;
+}
+
+} // namespace FeatherOS::CodeApp

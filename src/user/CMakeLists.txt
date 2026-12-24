@@ -15,7 +15,7 @@ set(FEATHEROS_PROGRAMS
     uicard:uicard hwreport:hwreport lsusb:lsusb mousetest:mousetest dmesg:dmesg eject:eject shutdownrace:shutdownrace
     compositor:desktop/compositor/compositor wintest:wintest sleeptest:sleeptest elements:elements dragtest:dragtest
     chmod:chmod chown:chown id:id whoami:whoami passwd:passwd login:login useradd:useradd sectest:sectest mounttest:mounttest limittest:limittest viewtest:viewtest settest:settest sudo:sudo su:su service:service sysconf:sysconf withpages:withpages toolrun:toolrun swiftc:swiftc ldshim:ldshim
-    trash:trash desktop:desktop_main launch:launch deskshell:shell_main greeter:greeter_main sessiontest:sessiontest notes:notes calculator:calculator_app viewer:viewer taskmanager:tasks_app settings:settings_app files:files_app terminal:terminal_app uitest:uitest screenshot:screenshot portal:desktop/portal/portal_main portaltest:portaltest grantprobe:grantprobe
+    trash:trash desktop:desktop_main launch:launch deskshell:shell_main greeter:greeter_main sessiontest:sessiontest notes:notes code:code calculator:calculator_app viewer:viewer taskmanager:tasks_app settings:settings_app files:files_app terminal:terminal_app uitest:uitest screenshot:screenshot portal:desktop/portal/portal_main portaltest:portaltest grantprobe:grantprobe
     timezone:timezone sh:sh/main
 )
 if (FEATHEROS_PROBE)
@@ -83,6 +83,9 @@ add_library(featheros_user_support STATIC
     apps/files/copy.cpp
     editor/document.cpp
     editor/lexer.cpp
+    editor/search.cpp
+    editor/commands.cpp
+    editor/highlight.cpp
     apps/files/delete_now.cpp
     apps/files/folder_watch.cpp
     apps/files/format.cpp
@@ -99,6 +102,8 @@ add_library(featheros_user_support STATIC
     apps/calc/keypad.cpp
     apps/calc/view.cpp
     apps/notes/markdown.cpp
+    apps/code/model.cpp
+    apps/code/view.cpp
     apps/notes/model.cpp
     apps/notes/view.cpp
     apps/viewer/app.cpp
@@ -387,6 +392,7 @@ add_library(featheros_user_support STATIC
     ui/controls/table_view.cpp
     ui/controls/tab_view.cpp
     ui/controls/tabs.cpp
+    ui/controls/code_view.cpp
     ui/controls/text_area.cpp
     ui/controls/text_field.cpp
     ui/controls/toggle.cpp

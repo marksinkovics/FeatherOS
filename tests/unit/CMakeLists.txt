@@ -230,6 +230,7 @@ add_executable(featheros_unit_tests
     user/apps/notes_model_tests.cpp
     user/apps/viewer_load_tests.cpp
     user/apps/viewer_model_tests.cpp
+    user/apps/code_tests.cpp
     user/apps/notes_view_tests.cpp
     user/apps/ntp_tests.cpp
     user/apps/settings_facts_tests.cpp
@@ -437,7 +438,11 @@ add_executable(featheros_unit_tests
     user/text/shape_tests.cpp
     user/text/text_support.cpp
     user/editor/document_tests.cpp
+    user/editor/code_view_tests.cpp
     user/editor/lexer_tests.cpp
+    user/editor/search_tests.cpp
+    user/editor/commands_tests.cpp
+    user/editor/highlight_tests.cpp
     user/utf8_tests.cpp
     user/wickdeep_art_tests.cpp
     libc/address_text_tests.cpp
@@ -635,6 +640,8 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/apps/calc/keypad.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/calc/view.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/notes/markdown.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/code/model.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/code/view.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/notes/model.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/notes/view.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/viewer/app.cpp"
@@ -863,6 +870,9 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/init_config.cpp"
     "${FEATHEROS_ROOT}/src/user/editor/document.cpp"
     "${FEATHEROS_ROOT}/src/user/editor/lexer.cpp"
+    "${FEATHEROS_ROOT}/src/user/editor/search.cpp"
+    "${FEATHEROS_ROOT}/src/user/editor/commands.cpp"
+    "${FEATHEROS_ROOT}/src/user/editor/highlight.cpp"
     "${FEATHEROS_ROOT}/src/user/init_control.cpp"
     "${FEATHEROS_ROOT}/src/user/init_query.cpp"
     "${FEATHEROS_ROOT}/src/user/sysconf_files.cpp"
@@ -916,6 +926,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/ui/controls/table_view.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/tab_view.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/tabs.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/code_view.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/text_area.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/text_field.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/toggle.cpp"

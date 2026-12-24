@@ -98,6 +98,7 @@ _usage() {
     printf 'ZLIB_TEST=ON puts ztest (built by the zlib action, tools/zlib/) on the FEATHERTOOLS disk and runs it: checksum vectors, compress and uncompress, a gzip header round trip, gzopen files and a 1 MiB deflate.\n'
     printf 'SH_TEST=ON runs the sh subset (src/user/sh/) in QEMU: quoting, substitution, control flow, pipes, redirects, functions, a shebang script and /bin/sh.\n'
     printf 'ONDEVICE_REAL_TEST=ON builds wc and calc from src/user on the device with ninja at ONDEVICE_REAL_OPT (default -O1) and compares them with the host-built programs.\n'
+    printf 'CODE_EDITOR_TEST=ON opens a C file in the code app under the compositor, edits it with uitest (typing, undo, find), saves it and opens it again.\n'
     printf 'DEV_UX_TEST=ON boots a FEATHERTOOLS disk laid out for daily use (create_toolchain_disk.py --dev-ux) and runs cc, c++, ar and ld.lld by name: C and C++ (with exceptions) compile, link and run with no page-limit prefix and no flags; swiftc reports a missing frontend.\n'
     printf 'ONDEVICE_TOOLKIT_TEST=ON builds the GUI template (tools/sdk/templates/gui) on the device with ninja against the SDK toolkit library, starts it under the compositor and presses its button with uitest.\n'
     printf 'ONDEVICE_BUILD_TEST=ON builds a six-file C++ project (tests/ondevice, tools/smoke/ondevice_project.py) on the device: ninja -j1 drives clang++, llvm-ar and ld.lld, the two programs run, and a header edit rebuilds only its dependents.\n'
@@ -1486,6 +1487,9 @@ smoke_test() {
     fi
     if _is_on "${ONDEVICE_TOOLKIT_TEST:-OFF}"; then
         smoke_args+=(--expect-ondevice-toolkit)
+    fi
+    if _is_on "${CODE_EDITOR_TEST:-OFF}"; then
+        smoke_args+=(--expect-code-editor)
     fi
     if _is_on "${DEV_UX_TEST:-OFF}"; then
         smoke_args+=(--expect-devux)

@@ -10,6 +10,7 @@ from smoke.cases.clang_link import ClangBig, ClangLink
 from smoke.cases.clangxx import Clangxx
 from smoke.cases.clangxx_eh import ClangxxEh
 from smoke.cases.clangxx_opt import ClangxxOpt, ClangxxReal
+from smoke.cases.code_editor import CodeEditor
 from smoke.cases.compositor import Compositor
 from smoke.cases.compositor_hostile import CompositorHostile
 from smoke.cases.compositor_stats import CompositorStats
@@ -346,6 +347,11 @@ SWITCHES = {
         OndeviceToolkit,
         "Build the GUI template on the device against the SDK toolkit with "
         "ninja, start it under the compositor and press its button",
+    ),
+    "code-editor": (
+        CodeEditor,
+        "Edit, find, save and reopen a C file in the code editor "
+        "under the compositor",
     ),
     "devux": (
         DevUx,

@@ -1,0 +1,12 @@
+name=Code
+short=Code
+description=Edit source code
+icon=note
+color=#5a5fb0
+command=/system/code
+category=Accessories
+keywords=editor code source c cpp swift programming
+flags=deliver
+role=
+rights=all
+view=

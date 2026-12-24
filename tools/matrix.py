@@ -64,6 +64,7 @@ TOGGLES = (
     "ONDEVICE_REAL_TEST",
     "ONDEVICE_TOOLKIT_TEST",
     "DEV_UX_TEST",
+    "CODE_EDITOR_TEST",
     "MIGRATION_TEST",
     "TIMER_TEST",
     "SCHEDULER_TEST",
@@ -935,6 +936,7 @@ CASES = [
     *Both(722, "ondevice_real", ONDEVICE_REAL_TEST=ON),
     *Both(724, "ondevice_toolkit", ONDEVICE_TOOLKIT_TEST=ON),
     *Both(760, "devux", DEV_UX_TEST=ON),
+    *Both(800, "code_editor", CODE_EDITOR_TEST=ON),
     # clang from that disk (L2).
     *Both(612, "clang", CLANG_TEST=ON),
     # clang compiles C against the disk's headers, ld.lld links, it runs.

@@ -101,6 +101,8 @@ Risks: hit testing and IME caret placement are new code (TextArea's are tied to 
 
 As built (E1 start): `src/user/editor/document.{h,cpp}` (piece table over loaded and added buffers, flattened past 1024 pieces; undo history stored as text edits so flattening never touches it; line index patched per edit) and `src/user/editor/lexer.{h,cpp}` (C, C++, Swift, CMake, Make, shell, Markdown, JSON; Python, Ninja, TOML, Diff are plain stubs), tests in `tests/unit/user/editor/`. Line lookup is O(log lines); an edit shifts the later line starts, O(lines after the edit).
 
+E1 result: `CodeView` (`ui/controls/code_view.{h,cpp}`, role TextArea so `uitest` can set its text), `editor/{search,commands,highlight}`, the `code` app (`src/user/code.cpp`, `apps/code/{model,view}`, `initramfs/apps/code.app`, `rights=all`, `flags=deliver`) and smoke case `code_editor` (800/801, `CODE_EDITOR_TEST=ON`). Tests: `featheros_unit_tests "[editor]"` and `"[code]"`. Kept simple: the tab bar is rebuilt on a change (no remove in `TabBar`); the session file `~/.config/code/session` is tab-separated text; a regex find is reserved in `SearchOptions` and finds nothing; no soft wrap; no host scene test (the unit tests drive the control and the app through `UITest::Driver`).
+
 ## Decisions for the owner
 
 1. Name and form: `code` as a new app next to `notes`, the console `vi` stays. Recommended: yes.
