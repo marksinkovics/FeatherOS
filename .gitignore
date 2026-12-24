@@ -30,3 +30,7 @@ deps/git.patch.applied
 deps/make
 deps/make-*.tar.gz
 deps/make.patch.applied
+deps/bearssl
+deps/mbedtls
+deps/dropbear
+deps/cacert.pem
