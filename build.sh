@@ -12,6 +12,9 @@ LIMINE_TAG="v8.7.0-binary"
 # from (src/user/swift_concurrency, src/user/swift_runtime).
 NINJA_TAG="v1.12.1"
 ZLIB_TAG="v1.3.1"
+MBEDTLS_TAG="v3.6.8"
+MBEDTLS_COMMIT="82e69999f91126589a28b70dd75b69fbcabe2711"
+CACERT_SHA256="e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12"
 GIT_TAG="v2.56.1"
 MAKE_VERSION="4.4.1"
 MAKE_SHA256="dd16fb1d67bfab79a72f5e8390735c49e3e8e70b4945a15ab1f81ddb78658fb3"
@@ -128,6 +131,7 @@ _usage() {
     printf 'It runs what a remote Mac sends as administrator: never ship such an image. PROBE_ADDRESS=<ipv4>:<port> puts that server and a new secret\n'
     printf '(build/probe/secret) into its ISO; tools/make_usb_stick.sh PROBE=<ipv4>:<port> does the same for a stick.\n'
     printf 'NETWORK_TEST=ON NETWORK_PART=entropy runs entropytest: getrandom, /dev/urandom, arc4random and /proc/entropy.\n'
+    printf 'NETWORK_TEST=ON NETWORK_PART=tls runs fetch over https against a host TLS server with a throwaway CA: TLS 1.3 and 1.2, refused certificates.\n'
     printf 'NETWORK_TEST=ON NETWORK_PART=probe NIC=e1000e PROBE_BUILD=ON: the started probe runs a command for the harness'\''s probe server.\n'
     printf 'POLISH_TEST=ON runs desktop with the shell and checks its notices; POLISH_PART=states (default): the almost-full disk and an app that quit; scale (with SCALE=200 SCREEN=1920x1080): the desktop, the gallery, a Terminal and the login screen against guirender.\n'
     printf 'SESSION_TEST=ON boots the session=desktop image headless with a password on the account (the disk'"'"'s feather) and checks the login and lock screens against guirender session (build it with ./build.sh unit-test first); SESSION_PART=lock (a wrong and a right password, Super+L, keys and a click that must not reach the window under the lock, the greeter, the compositor and desktop killed while locked; the default) session (no password and the desktop shell: log out, a hung window, log in again, restart, shut down) refuse (the same disk: an unsaved Notes cancels a log out, Log Out Anyway ends it) idle (the same disk with lock.idle=1: a key postpones the lock, then it locks and Enter opens) power (the same disk: the ACPI power button, pressed through QMP, opens the shell'"'"'s Shut Down dialog once, x86-64 only) zone (a password and /etc/timezone: the login and lock screens show local time) autologin (the password account with autologin=feather: the start-up login, lock, log out, a desktop restart and a second boot) restart (the compositor killed under the Calculator, also while locked: the window comes back with its digits) or mount (no password: T26, a hostile ext4 stick mounted, unmounted and ejected through desktop, and T30'"'"'s refused callers).\n'
@@ -732,6 +736,41 @@ swift_syntax() {
     build
 }
 
+# mbedTLS (unpatched, pinned tag and commit) and curl's CA bundle (pinned sha256) in deps/, for fetch's
+# https. A failed download leaves the build without TLS, with a note; a hash mismatch is an error.
+_fetch_tls_sources() {
+    local src="$SCRIPT_DIR/deps/mbedtls"
+    if [ ! -d "$src/.git" ]; then
+        _print "Fetching mbedTLS ($MBEDTLS_TAG)"
+        if ! git clone --quiet --branch="$MBEDTLS_TAG" --depth=1 \
+            https://github.com/Mbed-TLS/mbedtls.git "$src"; then
+            _print "mbedTLS could not be fetched, so https is left out"
+            rm -rf "$src"
+            return 0
+        fi
+    fi
+    if [ "$(git -C "$src" rev-parse HEAD)" != "$MBEDTLS_COMMIT" ]; then
+        _err "deps/mbedtls is not at $MBEDTLS_COMMIT ($MBEDTLS_TAG)"
+        exit 1
+    fi
+    local bundle="$SCRIPT_DIR/deps/cacert.pem"
+    if [ ! -f "$bundle" ]; then
+        _print "Fetching the CA bundle"
+        curl -sSfL -o "$bundle.part" https://curl.se/ca/cacert.pem || {
+            _print "The CA bundle could not be fetched, so the image has none"
+            rm -f "$bundle.part"
+            return 0
+        }
+        mv "$bundle.part" "$bundle"
+    fi
+    local hash
+    hash=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$bundle")
+    if [ "$hash" != "$CACERT_SHA256" ]; then
+        _err "deps/cacert.pem has sha256 $hash, not the pinned $CACERT_SHA256 (tools/tls/update_ca.sh)"
+        exit 1
+    fi
+}
+
 # Ninja, from the pinned release tag in deps/ninja; tools/ninja/ninja.patch is applied again from a
 # clean tree whenever it changes.
 _fetch_ninja_sources() {
@@ -885,6 +924,8 @@ build() {
         make -C deps/limine
     fi
 
+    _fetch_tls_sources
+
     local swiftc
     if ! swiftc=$(_swift_compiler); then
         swiftc=""
@@ -953,6 +994,10 @@ _image_inputs() {
         rm "$system_dir/init.conf"
     fi
     cp -R "$SCRIPT_DIR/initramfs/etc" "$root_dir/"
+    if [ -f "$SCRIPT_DIR/deps/cacert.pem" ]; then
+        mkdir -p "$system_dir/etc/ssl"
+        cp "$SCRIPT_DIR/deps/cacert.pem" "$system_dir/etc/ssl/cert.pem"
+    fi
     cp -R "$SCRIPT_DIR/initramfs/srv" "$root_dir/"
     cp -R "$SCRIPT_DIR/initramfs/fonts" "$SCRIPT_DIR/initramfs/gui" "$SCRIPT_DIR/initramfs/apps" \
         "$SCRIPT_DIR/initramfs/zoneinfo" "$system_dir/"

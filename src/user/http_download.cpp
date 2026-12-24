@@ -2,6 +2,7 @@
 
 #include "http_message.h"
 #include "tcp_client.h"
+#include "user/tls/tls_client.h"
 
 #include <errno.h>
 #include <poll.h>
@@ -48,7 +49,7 @@ const char* UrlStatusText(Http::UrlStatus status)
     case Http::UrlStatus::Ok:
         return "no error";
     case Http::UrlStatus::UnsupportedScheme:
-        return "only http URLs are supported";
+        return "only http and https URLs are supported";
     case Http::UrlStatus::Malformed:
         return "malformed URL";
     case Http::UrlStatus::TooLong:
@@ -58,7 +59,8 @@ const char* UrlStatusText(Http::UrlStatus status)
 }
 
 // One request and its response. A redirect leaves its target in next.
-Outcome Get(const char* program, const Url& url, int family, DownloadSink* sink, Url* next)
+Outcome Get(const char* program, const Url& url, int family, DownloadSink* sink, Url* next,
+            const Tls::Settings& tls)
 {
     char buffer[4096];
     const size_t request_length = BuildRequest(url, buffer, sizeof(buffer));
@@ -75,9 +77,26 @@ Outcome Get(const char* program, const Url& url, int family, DownloadSink* sink,
     }
     const timeval timeout = {.tv_sec = ReceiveTimeoutSeconds, .tv_usec = 0};
     setsockopt(connection, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-    if (!FeatherOS::User::SendAll(connection, buffer, request_length))
+    Tls::Session* secure = nullptr;
+    if (url.secure)
     {
-        fprintf(stderr, "%s: %s\n", program, strerror(errno));
+        char error[200];
+        secure = Tls::Session::Open(connection, url.host, tls, error, sizeof(error));
+        if (secure == nullptr)
+        {
+            fprintf(stderr, "%s: %s\n", program, error);
+            close(connection);
+            return Outcome::Failed;
+        }
+    }
+    if (secure != nullptr ? !secure->Write(buffer, request_length)
+                          : !FeatherOS::User::SendAll(connection, buffer, request_length))
+    {
+        fprintf(stderr, "%s: %s\n", program, secure != nullptr ? secure->Error() : strerror(errno));
+        if (secure != nullptr)
+        {
+            secure->Close();
+        }
         close(connection);
         return Outcome::Failed;
     }
@@ -94,7 +113,7 @@ Outcome Get(const char* program, const Url& url, int family, DownloadSink* sink,
             outcome = Outcome::Stopped;
             break;
         }
-        if (wait > 0)
+        if (wait > 0 && (secure == nullptr || !secure->HasPending()))
         {
             pollfd descriptor = {.fd = connection, .events = POLLIN, .revents = 0};
             if (poll(&descriptor, 1, wait) == 0)
@@ -107,10 +126,13 @@ Outcome Get(const char* program, const Url& url, int family, DownloadSink* sink,
                 break;
             }
         }
-        const ssize_t received = recv(connection, buffer, sizeof(buffer), 0);
+        const ssize_t received = secure != nullptr ? secure->Read(buffer, sizeof(buffer))
+                                                   : recv(connection, buffer, sizeof(buffer), 0);
         if (received < 0)
         {
-            fprintf(stderr, "%s: %s\n", program, errno == EAGAIN ? "timed out" : strerror(errno));
+            fprintf(stderr, "%s: %s\n", program,
+                    secure != nullptr ? secure->Error()
+                                      : (errno == EAGAIN ? "timed out" : strerror(errno)));
             break;
         }
         last_received = Milliseconds();
@@ -158,13 +180,18 @@ Outcome Get(const char* program, const Url& url, int family, DownloadSink* sink,
             break;
         }
     }
+    if (secure != nullptr)
+    {
+        secure->Close();
+    }
     close(connection);
     return outcome;
 }
 
 } // namespace
 
-DownloadResult Download(const char* program, const char* argument, int family, DownloadSink* sink)
+DownloadResult Download(const char* program, const char* argument, int family, DownloadSink* sink,
+                        const Tls::Settings& tls)
 {
     char text[MaximumHostLength + MaximumPathLength + 32];
     const bool has_scheme = strstr(argument, "://") != nullptr;
@@ -185,7 +212,7 @@ DownloadResult Download(const char* program, const char* argument, int family, D
     for (int redirects = 0; redirects <= MaximumRedirects; ++redirects)
     {
         Url next;
-        switch (Get(program, url, family, sink, &next))
+        switch (Get(program, url, family, sink, &next, tls))
         {
         case Outcome::Done:
             return DownloadResult::Done;
@@ -194,6 +221,12 @@ DownloadResult Download(const char* program, const char* argument, int family, D
         case Outcome::Failed:
             return DownloadResult::Failed;
         case Outcome::Redirected:
+            if (url.secure && !next.secure)
+            {
+                fprintf(stderr, "%s: refusing a redirect from https to http (%s)\n", program,
+                        next.host);
+                return DownloadResult::Failed;
+            }
             url = next;
             break;
         }

@@ -89,6 +89,7 @@ from smoke.cases.swiftinterop import SwiftGuiDevice, SwiftInteropRun
 from smoke.cases.swiftplugin import SwiftPlugin
 from smoke.cases.timer import Timer
 from smoke.cases.timezone import Timezone
+from smoke.cases.tls import Tls
 from smoke.cases.toolchain import Toolchain
 from smoke.cases.usb import Usb
 from smoke.cases.usb_hub import UsbHub
@@ -106,14 +107,16 @@ from smoke.cases.zlib import Zlib
 
 def NetworkCase(args):
     part = os.environ.get("NETWORK_PART", "")
-    if part not in ("", "speedtest", "probe", "entropy"):
+    if part not in ("", "speedtest", "probe", "entropy", "tls"):
         raise ValueError(
-            f"NETWORK_PART={part} is not speedtest, probe or entropy"
+            f"NETWORK_PART={part} is not speedtest, probe, entropy or tls"
         )
     if part == "probe":
         return Probe(args)
     if part == "entropy":
         return Entropy(args)
+    if part == "tls":
+        return Tls(args)
     return Speedtest(args) if part else Network(args)
 
 
@@ -389,7 +392,8 @@ SWITCHES = {
         NetworkCase,
         "Expect the network device to resolve the gateway with ARP; with "
         "NETWORK_PART=speedtest, run speedtest against the harness's HTTP "
-        "server; NETWORK_PART=entropy checks the random sources",
+        "server; NETWORK_PART=entropy checks the random sources; "
+        "NETWORK_PART=tls runs fetch over https",
     ),
     "user-preemption": (
         UserPreemption,

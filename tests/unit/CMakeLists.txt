@@ -183,6 +183,7 @@ add_executable(featheros_unit_tests
     kernel/process/dhcp_lease_tests.cpp
     kernel/process/dhcp_message_tests.cpp
     kernel/process/http_message_tests.cpp
+    user/tls/clock_gate_tests.cpp
     kernel/process/transfer_rate_tests.cpp
     kernel/process/line_editor_tests.cpp
     kernel/process/ntp_message_tests.cpp
@@ -867,6 +868,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/graphics/surface.cpp"
     "${FEATHEROS_ROOT}/src/user/graphics/tile_sheet.cpp"
     "${FEATHEROS_ROOT}/src/user/http_message.cpp"
+    "${FEATHEROS_ROOT}/src/user/tls/clock_gate.cpp"
     "${FEATHEROS_ROOT}/src/user/transfer_rate.cpp"
     "${FEATHEROS_ROOT}/src/user/image/bmp_decode.cpp"
     "${FEATHEROS_ROOT}/src/user/image/image.cpp"

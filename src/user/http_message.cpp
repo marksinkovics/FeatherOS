@@ -10,6 +10,7 @@ namespace
 {
 
 constexpr char DefaultPort[] = "80";
+constexpr char DefaultSecurePort[] = "443";
 
 bool IsDigit(char character)
 {
@@ -206,7 +207,7 @@ UrlStatus SetPath(Url* url, const char* text)
     return UrlStatus::Ok;
 }
 
-UrlStatus ParseAuthority(const char* text, size_t length, Url* url)
+UrlStatus ParseAuthority(const char* text, size_t length, Url* url, const char* default_port)
 {
     if (memchr(text, '@', length) != nullptr)
     {
@@ -246,7 +247,7 @@ UrlStatus ParseAuthority(const char* text, size_t length, Url* url)
         {
             return UrlStatus::Malformed;
         }
-        memcpy(url->port, DefaultPort, sizeof(DefaultPort));
+        snprintf(url->port, sizeof(url->port), "%s", default_port);
         return UrlStatus::Ok;
     }
     if (text[after_host] != ':')
@@ -282,7 +283,8 @@ UrlStatus ParseUrl(const char* text, Url* url)
         return UrlStatus::Malformed;
     }
     const auto scheme_length = static_cast<size_t>(separator - text);
-    if (scheme_length != 4 || strncasecmp(text, "http", 4) != 0)
+    const bool secure = scheme_length == 5 && strncasecmp(text, "https", 5) == 0;
+    if (!secure && (scheme_length != 4 || strncasecmp(text, "http", 4) != 0))
     {
         for (const char* character = text; character < separator; ++character)
         {
@@ -295,7 +297,9 @@ UrlStatus ParseUrl(const char* text, Url* url)
     }
     const char* authority = separator + 3;
     const size_t authority_length = strcspn(authority, "/?#");
-    const UrlStatus status = ParseAuthority(authority, authority_length, url);
+    const UrlStatus status =
+        ParseAuthority(authority, authority_length, url, secure ? DefaultSecurePort : DefaultPort);
+    url->secure = secure;
     if (status != UrlStatus::Ok)
     {
         return status;
@@ -312,9 +316,9 @@ UrlStatus ResolveUrl(const Url& base, const char* reference, Url* url)
     }
     if (strncmp(reference, "//", 2) == 0)
     {
-        char absolute[sizeof("http:") + MaximumHostLength + MaximumPathLength + 8];
-        if (snprintf(absolute, sizeof(absolute), "http:%s", reference) >=
-            static_cast<int>(sizeof(absolute)))
+        char absolute[sizeof("https:") + MaximumHostLength + MaximumPathLength + 8];
+        if (snprintf(absolute, sizeof(absolute), "%s:%s", base.secure ? "https" : "http",
+                     reference) >= static_cast<int>(sizeof(absolute)))
         {
             return UrlStatus::TooLong;
         }
@@ -350,7 +354,7 @@ UrlStatus ResolveUrl(const Url& base, const char* reference, Url* url)
 size_t BuildRequest(const Url& url, char* buffer, size_t size)
 {
     const bool literal_ipv6 = strchr(url.host, ':') != nullptr;
-    const bool default_port = strcmp(url.port, DefaultPort) == 0;
+    const bool default_port = strcmp(url.port, url.secure ? DefaultSecurePort : DefaultPort) == 0;
     const int length =
         snprintf(buffer, size,
                  "GET %s HTTP/1.1\r\n"

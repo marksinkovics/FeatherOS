@@ -753,6 +753,10 @@ CASES = [
     *Both(570, "speedtest", NETWORK_TEST=ON, NETWORK_PART="speedtest"),
     # getrandom, /dev/urandom, arc4random and /proc/entropy (D7 stage 1).
     *Both(580, "entropy", NETWORK_TEST=ON, NETWORK_PART="entropy"),
+    # fetch over https against a host TLS server with a throwaway CA: TLS 1.3
+    # and 1.2, a big body, an unknown root, a wrong host name and a downgrade
+    # redirect refused (D7 stage 2).
+    *Both(590, "tls", NETWORK_TEST=ON, NETWORK_PART="tls"),
     # The remote probe (a PROBE_BUILD=ON image) on an e1000e: init starts it,
     # it reaches the harness's probe server through slirp and runs nicdbg,
     # signed both ways.

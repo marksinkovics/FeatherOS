@@ -4,7 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// HTTP/1.1 messages (RFC 9110, RFC 9112) for clients and servers, and http URLs (RFC 3986).
+// HTTP/1.1 messages (RFC 9110, RFC 9112) for clients and servers, and http and https URLs (RFC
+// 3986).
 namespace FeatherOS::User::Http
 {
 
@@ -21,12 +22,14 @@ struct Url
     char port[6];
     // The path and query, starting with '/'; the fragment is left out.
     char path[MaximumPathLength + 1];
+    // https, whose default port is 443.
+    bool secure;
 };
 
 enum class UrlStatus
 {
     Ok,
-    // A scheme other than http, such as https.
+    // A scheme other than http and https.
     UnsupportedScheme,
     Malformed,
     TooLong,

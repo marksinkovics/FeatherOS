@@ -65,10 +65,33 @@ TEST_CASE("http URLs give a host, a port and a request target")
     REQUIRE(std::string(url.path) == "/a/c");
 }
 
+TEST_CASE("https URLs default to port 443 and keep their scheme through redirects")
+{
+    Http::Url url = Parse("HTTPS://example.com/a");
+    REQUIRE(url.secure);
+    REQUIRE(std::string(url.port) == "443");
+    REQUIRE(Parse("https://example.com:8443/").secure);
+    REQUIRE(std::string(Parse("https://example.com:8443/").port) == "8443");
+    REQUIRE_FALSE(Parse("http://example.com/").secure);
+
+    Http::Url next{};
+    REQUIRE(Http::ResolveUrl(url, "/b", &next) == Http::UrlStatus::Ok);
+    REQUIRE(next.secure);
+    REQUIRE(Http::ResolveUrl(url, "//other/c", &next) == Http::UrlStatus::Ok);
+    REQUIRE(next.secure);
+    REQUIRE(std::string(next.port) == "443");
+    REQUIRE(Http::ResolveUrl(url, "http://plain/", &next) == Http::UrlStatus::Ok);
+    REQUIRE_FALSE(next.secure);
+
+    char buffer[512];
+    const size_t length = Http::BuildRequest(url, buffer, sizeof(buffer));
+    REQUIRE(std::string(buffer, length).find("Host: example.com\r\n") != std::string::npos);
+}
+
 TEST_CASE("unsupported and malformed URLs are refused")
 {
     Http::Url url{};
-    REQUIRE(Http::ParseUrl("https://example.com/", &url) == Http::UrlStatus::UnsupportedScheme);
+    REQUIRE(Http::ParseUrl("ftp://example.com/", &url) == Http::UrlStatus::UnsupportedScheme);
     REQUIRE(Http::ParseUrl("example.com/", &url) == Http::UrlStatus::Malformed);
     REQUIRE(Http::ParseUrl("http:///path", &url) == Http::UrlStatus::Malformed);
     REQUIRE(Http::ParseUrl("http://host:0/", &url) == Http::UrlStatus::Malformed);
@@ -98,7 +121,7 @@ TEST_CASE("Location targets resolve against the request's URL")
     REQUIRE(Resolve(base, "..") == "host 8000 /docs/");
 
     Http::Url url{};
-    REQUIRE(Http::ResolveUrl(Parse(base), "https://secure/", &url) ==
+    REQUIRE(Http::ResolveUrl(Parse(base), "gopher://secure/", &url) ==
             Http::UrlStatus::UnsupportedScheme);
 }
 

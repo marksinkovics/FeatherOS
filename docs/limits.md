@@ -49,3 +49,10 @@ Update this when a limit changes.
 - `fd_set` holds 64 descriptors; `select` and `pselect` never report the exception set and do not update the timeout.
 - `MSG_PEEK` is not supported (`EOPNOTSUPP`); `MSG_WAITALL` works in the library for connected streams.
 - `SO_SNDTIMEO`, `SO_KEEPALIVE` and `TCP_NODELAY` are accepted and ignored.
+
+## TLS (D7 stage 2)
+
+- `fetch` and `speedtest` speak TLS 1.2 and 1.3 as clients only (mbedTLS 3.6 LTS, supported to about March 2027): ECDHE key exchange with ECDSA or RSA certificates, AES-GCM, AES-CCM and ChaCha20-Poly1305; no DTLS, no session tickets or resumption, no client certificates, no revocation checks (OCSP, CRL), no renegotiation, no SSLv3 or TLS 1.0 and 1.1.
+- Roots are the pinned Mozilla bundle in `/system/etc/ssl/cert.pem` (113 certificates, dated 2026-12-03); an image older than a year may reject renewed roots, and Mozilla's distrust-after dates are not applied. The bundle is parsed in full at each connection.
+- Certificate dates follow the wall clock; a clock before 2026-01-01 is refused without `-k`.
+- The TLS code adds about 480 KB to each program that downloads (`fetch`, `speedtest`).

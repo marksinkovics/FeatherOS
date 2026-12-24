@@ -1,6 +1,8 @@
 #ifndef FEATHEROS_USER_HTTP_DOWNLOAD_H
 #define FEATHEROS_USER_HTTP_DOWNLOAD_H
 
+#include "user/tls/tls_client.h"
+
 #include <stddef.h>
 
 // What fetch and speedtest share: an HTTP GET that follows redirects.
@@ -34,9 +36,10 @@ enum class DownloadResult
     Failed,
 };
 
-// Gets argument, a URL whose scheme defaults to http, over family (AF_UNSPEC for any). Errors
-// go to standard error after "program: ".
-DownloadResult Download(const char* program, const char* argument, int family, DownloadSink* sink);
+// Gets argument, an http or https URL whose scheme defaults to http, over family (AF_UNSPEC for
+// any). Errors go to standard error after "program: ".
+DownloadResult Download(const char* program, const char* argument, int family, DownloadSink* sink,
+                        const Tls::Settings& tls = {});
 
 } // namespace FeatherOS::User::Http
 

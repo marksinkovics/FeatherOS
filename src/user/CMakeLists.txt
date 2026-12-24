@@ -77,6 +77,27 @@ endif ()
 set(USER_LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/linker_${ARCH}.ld)
 
 # Helpers the programs share; each program links only the parts it uses.
+set(FEATHEROS_USER_C_FLAGS_NO_WERROR ${FEATHEROS_USER_FLAGS})
+list(REMOVE_ITEM FEATHEROS_USER_C_FLAGS_NO_WERROR -fno-rtti -Werror -Wall -Wextra)
+# mbedTLS (deps/mbedtls, tools/tls/): built here at -O2 from its own sources with the trimmed
+# configuration; build.sh fetches it. Without it, https URLs fail with a message.
+set(FEATHEROS_MBEDTLS_DIR ${PROJECT_SOURCE_DIR}/deps/mbedtls)
+if (EXISTS ${FEATHEROS_MBEDTLS_DIR}/library/ssl_tls.c)
+    file(GLOB FEATHEROS_MBEDTLS_SOURCES ${FEATHEROS_MBEDTLS_DIR}/library/*.c)
+    add_library(featheros_mbedtls STATIC ${FEATHEROS_MBEDTLS_SOURCES})
+    target_compile_options(featheros_mbedtls PRIVATE ${FEATHEROS_USER_C_FLAGS_NO_WERROR}
+        -std=gnu11 -O2 -g0 -ffunction-sections -fdata-sections -w)
+    target_compile_definitions(featheros_mbedtls PUBLIC
+        MBEDTLS_CONFIG_FILE="mbedtls_featheros_config.h")
+    target_include_directories(featheros_mbedtls SYSTEM PUBLIC
+        ${FEATHEROS_MBEDTLS_DIR}/include ${PROJECT_SOURCE_DIR}/tools/tls)
+    target_include_directories(featheros_mbedtls PRIVATE ${FEATHEROS_MBEDTLS_DIR}/library)
+    target_link_libraries(featheros_mbedtls PRIVATE featheros_c)
+    set(FEATHEROS_TLS_SOURCES tls/tls_client.cpp tls/clock_gate.cpp)
+else ()
+    set(FEATHEROS_TLS_SOURCES tls/tls_unavailable.cpp tls/clock_gate.cpp)
+endif ()
+
 add_library(featheros_user_support STATIC
     account_names.cpp
     power_button.cpp
@@ -461,7 +482,11 @@ add_library(featheros_user_support STATIC
     window_size.cpp
     ${SRCROOT}/kernel/framebuffer/console_font.c
     zone_list.cpp
+    ${FEATHEROS_TLS_SOURCES}
 )
+if (TARGET featheros_mbedtls)
+    target_link_libraries(featheros_user_support PUBLIC featheros_mbedtls)
+endif ()
 if (FEATHEROS_PROBE)
     target_sources(featheros_user_support PRIVATE probe_protocol.cpp)
 endif ()

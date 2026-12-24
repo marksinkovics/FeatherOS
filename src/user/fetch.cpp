@@ -11,11 +11,13 @@
 
 namespace Http = FeatherOS::User::Http;
 
-constexpr char Usage[] = "usage: fetch [-4 | -6] [-o file] url";
+constexpr char Usage[] = "usage: fetch [-4 | -6] [-k] [--cacert file] [-o file] url";
 constexpr char Help[] =
-    "Gets an http URL with HTTP/1.1 and writes the body to standard output, or with -o to a\n"
-    "file. A URL without a scheme means http. Follows up to 5 redirects, and fails on a status\n"
-    "outside 2xx.";
+    "Gets an http or https URL with HTTP/1.1 and writes the body to standard output, or with -o\n"
+    "to a file. A URL without a scheme means http. Follows up to 5 redirects (not from https to\n"
+    "http), and fails on a status outside 2xx. An https server's certificate must chain to a root\n"
+    "in /system/etc/ssl/cert.pem, or in the file --cacert names, and must match the host name\n"
+    "and be valid on the clock's date; -k accepts any certificate and any clock.";
 
 namespace
 {
@@ -92,6 +94,7 @@ int main(int argc, char** argv)
     }
     int family = AF_UNSPEC;
     const char* output_path = nullptr;
+    FeatherOS::User::Tls::Settings tls;
     int first = 1;
     for (; first < argc && argv[first][0] == '-'; ++first)
     {
@@ -102,6 +105,14 @@ int main(int argc, char** argv)
         else if (strcmp(argv[first], "-6") == 0)
         {
             family = AF_INET6;
+        }
+        else if (strcmp(argv[first], "-k") == 0 || strcmp(argv[first], "--insecure") == 0)
+        {
+            tls.insecure = true;
+        }
+        else if (strcmp(argv[first], "--cacert") == 0 && first + 1 < argc)
+        {
+            tls.bundle_path = argv[++first];
         }
         else if (strcmp(argv[first], "-o") == 0 && first + 1 < argc)
         {
@@ -120,7 +131,7 @@ int main(int argc, char** argv)
     }
 
     Output output(output_path);
-    if (Http::Download("fetch", argv[first], family, &output) != Http::DownloadResult::Done)
+    if (Http::Download("fetch", argv[first], family, &output, tls) != Http::DownloadResult::Done)
     {
         return 1;
     }
