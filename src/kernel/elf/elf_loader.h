@@ -71,6 +71,12 @@ struct LoadOperations
     bool (*copy)(void* context, uint64_t virtual_address, const uint8_t* source, uint64_t size);
     bool (*zero)(void* context, uint64_t virtual_address, uint64_t size);
     bool (*protect)(void* context, uint64_t virtual_address, uint64_t memory_size, uint32_t flags);
+    // Takes a segment whose pages the loader leaves unmapped and unread: read-only, with file
+    // bytes, and sharing no page with another segment or the TLS template. Null loads every
+    // segment now.
+    bool (*defer)(void* context, const LoadSegment& segment, uint64_t load_bias) = nullptr;
+    // Segments smaller than this many bytes are loaded now even when defer is set.
+    uint64_t defer_minimum_size = 0;
 };
 
 // The smallest buffer LoadSegments accepts; a larger one means fewer reads.

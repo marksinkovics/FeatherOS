@@ -79,6 +79,8 @@ struct UserLayout
 UserLayout DefaultUserLayout();
 UserLayout RandomUserLayout();
 
+struct LazyImage;
+
 // An ELF image loaded into its own address space, ready to run as a scheduler task. Its threads
 // share it; execution_context is the main thread's.
 struct UserProgram
@@ -119,6 +121,9 @@ struct UserProgram
     // Holds of memory_lock that cleared window entries whose shootdown and frame release are not
     // finished (see user_mappings.h).
     uint32_t unflushed_unmaps GUARDED_BY(memory_lock);
+    // The read-only segments left unmapped at load, filled by page faults; null when every
+    // segment was loaded. Set before the load and freed with the program.
+    LazyImage* lazy;
     UserLayout layout;
     UserExecutionContext execution_context;
 };

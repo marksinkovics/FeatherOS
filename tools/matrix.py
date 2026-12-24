@@ -40,6 +40,7 @@ TOGGLES = (
     "CLANGXX_OPT_TEST",
     "CLANGXX_REAL_TEST",
     "PERF_TEST",
+    "LAZY_ELF_TEST",
     "LLVMTOOLS_TEST",
     "SWIFT_PLUGIN_TEST",
     "SWIFT_FRONTEND_TEST",
@@ -968,6 +969,8 @@ CASES = [
     *Both(680, "clangxx_real", CLANGXX_REAL_TEST=ON),
     # A profiled clang++ run, from /proc/perf (docs/plans/ondevice-perf.md).
     *Both(790, "perf", PERF_TEST=ON),
+    # Big programs fill read-only segments from page faults.
+    *Both(810, "lazy_elf", LAZY_ELF_TEST=ON),
     # The swift-syntax macro plugin answers the plugin protocol (L4).
     *Both(690, "swift_plugin", SWIFT_PLUGIN_TEST=ON),
     # swift-frontend starts from the toolchain disk (L4 0c).
@@ -1252,6 +1255,9 @@ LLVM_TOOL_ACTIONS = (
     ("PERF_TEST", "sdk"),
     ("PERF_TEST", "clang"),
     ("PERF_TEST", "lld"),
+    ("LAZY_ELF_TEST", "sdk"),
+    ("LAZY_ELF_TEST", "clang"),
+    ("LAZY_ELF_TEST", "lld"),
     ("LLVMTOOLS_TEST", "lld"),
     ("LLVMTOOLS_TEST", "llvm-tools"),
     ("SWIFT_PLUGIN_TEST", "swift-syntax"),

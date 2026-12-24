@@ -63,6 +63,31 @@
 
 namespace FeatherOS::Process
 {
+
+constexpr uint64_t LazyWindowPages = 16;
+
+struct LazySegment
+{
+    uint64_t start;
+    uint64_t end;
+    uint64_t address;
+    uint64_t file_offset;
+    uint64_t file_size;
+    uint32_t flags;
+};
+
+// Read-only file-backed segments of a big program, mapped page by page on first touch. The
+// executable stays open for the process's life, which keeps writers out of it (SyscallErrorBusy).
+struct LazyImage
+{
+    Files::ProgramFile file;
+    // One read at a time: the file has a seek position, and buffer holds the window being filled.
+    Sync::Mutex read_lock;
+    uint8_t* buffer = nullptr;
+    uint32_t count = 0;
+    LazySegment segments[ELF::MaximumLoadSegments] = {};
+};
+
 namespace
 {
 
@@ -71,6 +96,8 @@ namespace
 static_assert(User::MaximumPageLimit <= UINT32_MAX);
 // File bytes pass through a kernel buffer of this size on their way to a program's pages.
 constexpr uint64_t ProgramLoadBufferSize = 64 * 1024;
+// Read-only segments of at least this size are filled on demand; smaller programs load whole.
+constexpr uint64_t LazyMinimumSegmentSize = 1024 * 1024;
 constexpr size_t MaximumCommandNameLength = 32;
 // Room for the shell's prompt, which shows its working directory.
 constexpr size_t MaximumPromptLength = User::MaximumPathLength + 8;
@@ -224,6 +251,57 @@ bool AllocateLoaderPage(UserProgram* program, uint64_t* physical_address)
     return AllocateProgramPage(program, physical_address);
 }
 
+void NoteImagePages(UserProgram* program, uint64_t virtual_address, uint64_t page_end,
+                    uint32_t segment_flags)
+{
+    const uint64_t page_size = Memory::PageSize;
+    if (page_end > program->heap_start)
+    {
+        program->heap_start = page_end;
+    }
+    if (program->image_end == 0 || (virtual_address & ~(page_size - 1)) < program->image_start)
+    {
+        program->image_start = virtual_address & ~(page_size - 1);
+    }
+    if (page_end > program->image_end)
+    {
+        program->image_end = page_end;
+    }
+    program->image_writable =
+        program->image_writable || (segment_flags & ELF::SegmentFlagWrite) != 0;
+    program->image_executable =
+        program->image_executable || (segment_flags & ELF::SegmentFlagExecute) != 0;
+}
+
+bool DeferUserSegment(void* context, const ELF::LoadSegment& segment, uint64_t load_bias)
+{
+    auto* program = static_cast<UserProgram*>(context);
+    LazyImage* lazy = program->lazy;
+    if (lazy == nullptr || lazy->count == ELF::MaximumLoadSegments)
+    {
+        return false;
+    }
+    const uint64_t mask = Memory::PageSize - 1;
+    const uint64_t address = segment.virtual_address + load_bias;
+    const uint64_t page_end = (address + segment.memory_size + mask) & ~mask;
+    uint64_t reserved = (page_end - (address & ~mask)) / Memory::PageSize;
+    for (size_t index = 0; index < lazy->count; ++index)
+    {
+        reserved += (lazy->segments[index].end - lazy->segments[index].start) / Memory::PageSize;
+    }
+    {
+        Sync::SpinLockGuard guard(program->memory_lock);
+        if (reserved > program->page_limit - program->mapped_page_count)
+        {
+            return false;
+        }
+    }
+    lazy->segments[lazy->count++] = {address & ~mask,     page_end,          address,
+                                     segment.file_offset, segment.file_size, segment.flags};
+    NoteImagePages(program, address, page_end, segment.flags);
+    return true;
+}
+
 bool MapUserSegmentPages(void* context, uint64_t virtual_address, uint64_t memory_size,
                          uint32_t segment_flags);
 
@@ -272,22 +350,7 @@ bool MapUserSegmentPages(void* context, uint64_t virtual_address, uint64_t memor
         }
         page_address += page_size;
     }
-    if (page_end > program->heap_start)
-    {
-        program->heap_start = page_end;
-    }
-    if (program->image_end == 0 || (virtual_address & ~(page_size - 1)) < program->image_start)
-    {
-        program->image_start = virtual_address & ~(page_size - 1);
-    }
-    if (page_end > program->image_end)
-    {
-        program->image_end = page_end;
-    }
-    program->image_writable =
-        program->image_writable || (segment_flags & ELF::SegmentFlagWrite) != 0;
-    program->image_executable =
-        program->image_executable || (segment_flags & ELF::SegmentFlagExecute) != 0;
+    NoteImagePages(program, virtual_address, page_end, segment_flags);
     return true;
 }
 
@@ -520,9 +583,14 @@ bool MapProgramPages(const ELF::Image& image, const ELF::Source& source,
     program->execution_context.address_space_root_physical_address =
         program->address_space.root_physical_address;
 
-    const ELF::LoadOperations operations = {
+    ELF::LoadOperations operations = {
         program, MapUserSegment, CopyUserSegment, ZeroUserSegment, ProtectUserSegment,
     };
+    if (program->lazy != nullptr)
+    {
+        operations.defer = DeferUserSegment;
+        operations.defer_minimum_size = LazyMinimumSegmentSize;
+    }
     const uint64_t load_bias = image.position_independent ? program->layout.image_base : 0;
     auto* buffer = static_cast<uint8_t*>(Memory::Allocate(ProgramLoadBufferSize));
     const uint64_t load_start = Perf::Now();
@@ -628,6 +696,14 @@ void ReleaseUserProgram(UserProgram* program)
         Panic("Could not release a user program address space");
     }
     program->address_space.root_physical_address = 0;
+    if (program->lazy != nullptr)
+    {
+        LazyImage* lazy = program->lazy;
+        program->lazy = nullptr;
+        Memory::Deallocate(lazy->buffer);
+        lazy->~LazyImage();
+        Memory::Deallocate(lazy);
+    }
 }
 
 // The process's own charges, which Spawn took before it linked the record: one process, the
@@ -1133,6 +1209,114 @@ void SetProcessName(ProcessRecord* process, const char* program)
     process->name[length] = '\0';
 }
 
+const LazySegment* FindLazySegment(const LazyImage* lazy, uint64_t page)
+{
+    for (uint32_t index = 0; index < lazy->count; ++index)
+    {
+        if (page >= lazy->segments[index].start && page < lazy->segments[index].end)
+        {
+            return &lazy->segments[index];
+        }
+    }
+    return nullptr;
+}
+
+bool PageMapped(UserProgram* program, uint64_t page)
+{
+    uint64_t physical_address;
+    bool writable;
+    Sync::SpinLockGuard guard(program->memory_lock);
+    return Memory::TranslateUserPage(program->address_space, page, &physical_address, &writable);
+}
+
+// Maps the page holding address, and the pages around it that share one file read. False when
+// the address is not in a lazy segment, or the file cannot be read, or the page limit or memory
+// is out. No spinlock is held on entry: the file read may block.
+bool PopulateLazyPage(UserProgram* program, uint64_t address)
+{
+    LazyImage* lazy = program->lazy;
+    const uint64_t mask = Memory::PageSize - 1;
+    const uint64_t page = address & ~mask;
+    const LazySegment* segment = lazy != nullptr ? FindLazySegment(lazy, page) : nullptr;
+    if (segment == nullptr)
+    {
+        return false;
+    }
+    if (PageMapped(program, page))
+    {
+        return true;
+    }
+    const uint64_t start = Perf::Now();
+    Sync::MutexGuard guard(lazy->read_lock);
+    constexpr uint64_t WindowBytes = LazyWindowPages * Memory::PageSize;
+    if (lazy->buffer == nullptr)
+    {
+        lazy->buffer = static_cast<uint8_t*>(Memory::Allocate(WindowBytes));
+        if (lazy->buffer == nullptr)
+        {
+            return false;
+        }
+    }
+    const uint64_t first =
+        (page & ~(WindowBytes - 1)) > segment->start ? (page & ~(WindowBytes - 1)) : segment->start;
+    const uint64_t last = first + WindowBytes < segment->end ? first + WindowBytes : segment->end;
+    const uint64_t file_end = segment->address + segment->file_size;
+    const uint64_t from = first > segment->address ? first : segment->address;
+    const uint64_t to = last < file_end ? last : file_end;
+    if (from < to && !lazy->file.ReadAt(segment->file_offset + (from - segment->address),
+                                        lazy->buffer + (from - first), to - from))
+    {
+        return false;
+    }
+    Memory::PageFlags flags = Memory::PageFlags::Read | Memory::PageFlags::User;
+    if ((segment->flags & ELF::SegmentFlagExecute) != 0)
+    {
+        flags = flags | Memory::PageFlags::Execute;
+    }
+    uint64_t filled = 0;
+    bool target_mapped = false;
+    for (uint64_t current = first; current < last; current += Memory::PageSize)
+    {
+        Sync::SpinLockGuard lock(program->memory_lock);
+        uint64_t physical_address;
+        bool writable;
+        if (Memory::TranslateUserPage(program->address_space, current, &physical_address,
+                                      &writable))
+        {
+            target_mapped = target_mapped || current == page;
+            continue;
+        }
+        if (!AllocateProgramPage(program, &physical_address))
+        {
+            break;
+        }
+        volatile uint8_t* frame = PhysicalBytes(physical_address);
+        const uint64_t copy_from = current > from ? current : from;
+        const uint64_t copy_to = current + Memory::PageSize < to ? current + Memory::PageSize : to;
+        if (frame != nullptr && copy_from < copy_to)
+        {
+            memcpy(const_cast<uint8_t*>(frame) + (copy_from - current),
+                   lazy->buffer + (copy_from - first), copy_to - copy_from);
+        }
+        if (frame == nullptr ||
+            !Memory::MapPage(program->address_space, current, physical_address, flags))
+        {
+            Memory::FreePageFrame(physical_address);
+            Memory::UnchargePagesLocked(*program, 1);
+            break;
+        }
+        ++filled;
+        target_mapped = target_mapped || current == page;
+    }
+    Perf::Add(Perf::Event::LazyFill, start, filled);
+    return target_mapped;
+}
+
+void PopulateUserPage(void* context, uint64_t page_address)
+{
+    PopulateLazyPage(static_cast<UserProgram*>(context), page_address);
+}
+
 // User pointers are resolved through the process page tables and accessed through the direct
 // map one page at a time, with the memory lock held, so a concurrent unmap cannot free a frame
 // that a copy still uses and invalid or kernel addresses fail cleanly. An untouched page of a
@@ -1158,7 +1342,7 @@ volatile uint8_t* ResolveUserPage(void* context, uint64_t page_address,
 Memory::UserCopy::Target CopyTarget(const ProcessRecord& process)
 {
     return {&process.program.memory_lock, const_cast<UserProgram*>(&process.program),
-            ResolveUserPage};
+            ResolveUserPage, PopulateUserPage};
 }
 
 bool UserRangeWritable(const ProcessRecord& process, uint64_t address, uint64_t size)
@@ -5188,6 +5372,7 @@ void InitializeUserProgram(UserProgram* program) NO_THREAD_SAFETY_ANALYSIS
     program->image_writable = false;
     program->image_executable = false;
     program->regions = {};
+    program->lazy = nullptr;
     program->unflushed_unmaps = 0;
     program->layout = DefaultUserLayout();
     program->execution_context.address_space_root_physical_address = 0;
@@ -5230,8 +5415,12 @@ bool HandleUserPageFault(UserExecutionContext* context, uint64_t fault_address)
     }
     const uint64_t start = Perf::Now();
     auto* program = static_cast<UserProgram*>(context->program);
-    Sync::SpinLockGuard guard(program->memory_lock);
-    const bool grown = GrowStackLocked(program, fault_address);
+    bool grown;
+    {
+        Sync::SpinLockGuard guard(program->memory_lock);
+        grown = GrowStackLocked(program, fault_address);
+    }
+    grown = grown || PopulateLazyPage(program, fault_address);
     Perf::Add(Perf::Event::PageFault, start);
     return grown;
 }
@@ -5756,7 +5945,24 @@ SpawnStatus Spawn(const char* command_line, const char* environment, ProcessId p
                              inherited_from->program.execution_context.signals);
         }
     }
+    if (void* storage = Memory::AllocateZeroed(1, sizeof(LazyImage)))
+    {
+        process->program.lazy = new (storage) LazyImage();
+    }
     const bool loaded = LoadUserProgram(image, source, arguments, &process->program);
+    if (LazyImage* lazy = process->program.lazy)
+    {
+        if (lazy->count == 0)
+        {
+            process->program.lazy = nullptr;
+            lazy->~LazyImage();
+            Memory::Deallocate(lazy);
+        }
+        else
+        {
+            file.MoveTo(&lazy->file);
+        }
+    }
     // Spawned programs are time-sliced: user mode runs with interrupts unmasked, and each timer
     // tick may switch to another ready task.
     process->program.execution_context.preemption_enabled = true;

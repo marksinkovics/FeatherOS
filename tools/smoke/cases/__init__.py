@@ -33,6 +33,7 @@ from smoke.cases.interrupt import Interrupt
 from smoke.cases.ipc import Ipc
 from smoke.cases.keyboard import Keyboard
 from smoke.cases.keymap import Keymap
+from smoke.cases.lazy_elf import LazyElf
 from smoke.cases.lld import Lld
 from smoke.cases.llvm_ar_mc import LlvmArMc
 from smoke.cases.llvm_libcxx import LlvmLibcxx
@@ -208,6 +209,11 @@ SWITCHES = {
         Perf,
         "Profile clang++ starting and compiling a C++ file on the "
         "FEATHERTOOLS disk from /proc/perf, inside page bounds",
+    ),
+    "lazy-elf": (
+        LazyElf,
+        "Start clang++ from page faults on its read-only segments and "
+        "compile a C++ file, with the pages and bytes read bounded",
     ),
     "llvm-ar-mc": (
         LlvmArMc,

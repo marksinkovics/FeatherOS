@@ -10,8 +10,8 @@ namespace
 {
 
 constexpr const char* EventNames[] = {
-    "page_fault",   "program_read", "program_copy", "program_map",
-    "program_load", "heap_grow",    "disk_read",    "disk_write",
+    "page_fault", "program_read", "program_copy", "program_map", "program_load",
+    "heap_grow",  "disk_read",    "disk_write",   "lazy_fill",
 };
 constexpr uint32_t MaximumSampleLines = 300;
 static_assert(sizeof(EventNames) / sizeof(EventNames[0]) == static_cast<uint32_t>(Event::Count));

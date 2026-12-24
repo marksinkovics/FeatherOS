@@ -22,6 +22,9 @@ struct Target
     Sync::SpinLock* lock;
     void* context;
     ResolvePage resolve;
+    // Called, with no lock held, for each page before it is resolved; may block to bring in a
+    // page that is not there yet. Null when no page is filled on demand.
+    void (*populate)(void* context, uint64_t page_address) = nullptr;
 };
 
 // One lookup per page, for a check before data is consumed; a later unmap still fails the copy.

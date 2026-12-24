@@ -24,6 +24,7 @@ enum class Event : uint32_t
     HeapGrow,
     DiskRead,
     DiskWrite,
+    LazyFill,
     Count,
 };
 

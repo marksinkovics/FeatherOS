@@ -4494,9 +4494,29 @@ uint64_t ProgramFile::Size() const
     return open ? handle.size : 0;
 }
 
+void ProgramFile::MoveTo(ProgramFile* destination)
+{
+    if (destination == nullptr || destination->open || !open)
+    {
+        return;
+    }
+    destination->handle = handle;
+    destination->program = program;
+    destination->tracked = tracked;
+    destination->open = true;
+    open = false;
+    tracked = false;
+}
+
 bool ProgramFile::ReadAt(uint64_t offset, void* buffer, uint64_t size)
 {
     if (!open || offset > handle.size || size > handle.size - offset)
+    {
+        return false;
+    }
+    Sync::VolumeMutex* volume = LockOf(handle.driver);
+    const void* held = Scheduler::CurrentLocal().held_volume;
+    if (held != nullptr && held != volume)
     {
         return false;
     }

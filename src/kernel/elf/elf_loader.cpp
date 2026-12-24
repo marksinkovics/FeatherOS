@@ -108,6 +108,48 @@ bool FileOffsetAt(const Image& image, uint64_t address, uint64_t size, uint64_t*
     return false;
 }
 
+constexpr uint64_t LoaderPageSize = 4096;
+
+bool PagesOverlap(uint64_t first_address, uint64_t first_size, uint64_t second_address,
+                  uint64_t second_size)
+{
+    const uint64_t first_start = first_address & ~(LoaderPageSize - 1);
+    const uint64_t second_start = second_address & ~(LoaderPageSize - 1);
+    const uint64_t first_end =
+        (first_address + first_size + LoaderPageSize - 1) & ~(LoaderPageSize - 1);
+    const uint64_t second_end =
+        (second_address + second_size + LoaderPageSize - 1) & ~(LoaderPageSize - 1);
+    return first_start < second_end && second_start < first_end;
+}
+
+bool CanDefer(const Image& image, uint16_t index, const LoadOperations& operations)
+{
+    const LoadSegment& segment = image.segments[index];
+    if (operations.defer == nullptr || segment.memory_size < operations.defer_minimum_size ||
+        (segment.flags & (SegmentFlagWrite | SegmentFlagRead)) != SegmentFlagRead ||
+        segment.file_size == 0 || segment.memory_size < segment.file_size ||
+        segment.virtual_address > UINT64_MAX - segment.memory_size - LoaderPageSize)
+    {
+        return false;
+    }
+    if (image.has_tls && PagesOverlap(segment.virtual_address, segment.memory_size,
+                                      image.tls_virtual_address, image.tls_memory_size))
+    {
+        return false;
+    }
+    for (uint16_t other = 0; other < image.load_segment_count; ++other)
+    {
+        const LoadSegment& next = image.segments[other];
+        if (other != index && next.memory_size != 0 &&
+            PagesOverlap(segment.virtual_address, segment.memory_size, next.virtual_address,
+                         next.memory_size))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool InWritableSegment(const Image& image, uint64_t address, uint64_t size)
 {
     for (uint16_t index = 0; index < image.load_segment_count; ++index)
@@ -424,6 +466,14 @@ bool LoadSegments(const Image& image, const Source& source, uint64_t load_bias,
             return false;
         }
         const uint64_t address = segment.virtual_address + load_bias;
+        if (CanDefer(image, index, operations))
+        {
+            if (!operations.defer(operations.context, segment, load_bias))
+            {
+                return false;
+            }
+            continue;
+        }
         if (!operations.map(operations.context, address, segment.memory_size,
                             segment.flags | SegmentFlagWrite) ||
             !CopyFileBytes(source, segment.file_offset, address, segment.file_size, operations,
@@ -447,7 +497,7 @@ bool LoadSegments(const Image& image, const Source& source, uint64_t load_bias,
     for (uint16_t index = 0; index < image.load_segment_count; ++index)
     {
         const LoadSegment& segment = image.segments[index];
-        if (segment.memory_size > 0 &&
+        if (segment.memory_size > 0 && !(CanDefer(image, index, operations)) &&
             !operations.protect(operations.context, segment.virtual_address + load_bias,
                                 segment.memory_size, segment.flags))
         {

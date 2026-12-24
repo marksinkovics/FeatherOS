@@ -118,6 +118,7 @@ _usage() {
     printf 'CLANGXX_TEST=ON is the same with a C++ file that uses our libcxx (std::string, std::vector, a lambda): clang compiles it with -nostdinc++ against the disk'"'"'s include/c++, ld.lld links it with libfeatheros_cxx.a and it runs.\n'
     printf 'CLANGXX_OPT_TEST=ON compiles one C++ file with clang++ at -O1, -O2, -O3, -Os and -g, links and runs each (CLANGXX_OPT_PAGES, CLANGXX_OPT_LINK_PAGES, CLANGXX_OPT_LEVELS: comma lists for measuring); CLANGXX_REAL_TEST=ON does it for calc from src/user with -O2.\n'
     printf 'PERF_TEST=ON runs clang++ --version and a C++ compile on the toolchain disk and prints /proc/perf (kernel counters: syscalls, program loading, heap growth, disk reads) after each step; the case checks page bounds (docs/plans/ondevice-perf.md).\n'
+    printf 'LAZY_ELF_TEST=ON is the PERF_TEST session with bounds on the pages and bytes a big program loads on demand (docs/plans/lazy-elf.md).\n'
     printf 'CLANG_TEST=ON runs clang (built by the clang action, tools/llvm/build_clang.sh) from a FEATHERTOOLS disk under a 1 GiB page limit: --version.\n'
     printf 'LLVM_LIBCXX_TEST=ON runs l1test, a program built against LLVM'"'"'s libc++ and libc++abi (tools/llvm/) instead of src/libcxx: containers, threads, futures, atomics and random engines.\n'
     printf 'LOGIN_TEST=ON boots the ext4 root of the test disk with login on tty1 (init.d/login on the disk): wrong passwords refused, the right one gives a user shell, exit gives a new prompt.\n'
@@ -1516,6 +1517,9 @@ smoke_test() {
     if _is_on "${PERF_TEST:-OFF}"; then
         smoke_args+=(--expect-perf)
     fi
+    if _is_on "${LAZY_ELF_TEST:-OFF}"; then
+        smoke_args+=(--expect-lazy-elf)
+    fi
     if _is_on "${LLVMTOOLS_TEST:-OFF}"; then
         smoke_args+=(--expect-llvmtools)
     fi
@@ -2018,7 +2022,8 @@ for action in "${ACTIONS[@]}"; do
                 || _is_on "${ONDEVICE_BUILD_TEST:-OFF}" || _is_on "${ONDEVICE_REAL_TEST:-OFF}" \
                 || _is_on "${ONDEVICE_TOOLKIT_TEST:-OFF}" || _is_on "${DEV_UX_TEST:-OFF}" \
                 || _is_on "${CODE_BUILD_TEST:-OFF}" \
-                || _is_on "${BINTOOLS_TEST:-OFF}" || _is_on "${PERF_TEST:-OFF}"; then
+                || _is_on "${BINTOOLS_TEST:-OFF}" || _is_on "${PERF_TEST:-OFF}" \
+                || _is_on "${LAZY_ELF_TEST:-OFF}"; then
                 clang
             fi
             if _is_on "${BINTOOLS_TEST:-OFF}"; then
@@ -2035,7 +2040,8 @@ for action in "${ACTIONS[@]}"; do
                 || _is_on "${CXX_CORPUS_TEST:-OFF}" || _is_on "${ONDEVICE_BUILD_TEST:-OFF}" \
                 || _is_on "${ONDEVICE_REAL_TEST:-OFF}" || _is_on "${ONDEVICE_TOOLKIT_TEST:-OFF}" \
                 || _is_on "${DEV_UX_TEST:-OFF}" || _is_on "${BINTOOLS_TEST:-OFF}" \
-                || _is_on "${CODE_BUILD_TEST:-OFF}" || _is_on "${PERF_TEST:-OFF}"; then
+                || _is_on "${CODE_BUILD_TEST:-OFF}" || _is_on "${PERF_TEST:-OFF}" \
+                || _is_on "${LAZY_ELF_TEST:-OFF}"; then
                 sdk
                 lld
             fi

@@ -363,7 +363,7 @@ extern "C" void FeatherOS_AArch64_ExceptionDispatch(ExceptionContext* context)
         // A synchronous exception in EL0 terminates the program instead of the kernel.
         const uint64_t fault_status = context->esr & 0x3F;
         const bool translation_fault = fault_status >= 0x04 && fault_status <= 0x07;
-        if (exception_class == 0x24 && translation_fault &&
+        if ((exception_class == 0x24 || exception_class == 0x20) && translation_fault &&
             FeatherOS::Process::HandleUserPageFault(user_context, context->far))
         {
             return;

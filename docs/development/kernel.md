@@ -99,7 +99,11 @@ Reading a trace:
 
 ### /proc/perf (PERF_TEST)
 
-`/proc/perf` (`src/kernel/perf.h`) lists `freq` and `now` (fine-counter ticks), `syscall <n> <calls> <ticks>`, `event <name> <calls> <ticks> <units>` (`page_fault`, `program_read`, `program_copy`, `program_map`, `program_load`, `heap_grow`, `disk_read`, `disk_write`; units are bytes, pages or sectors) and `samples user <n> kernel <n>` with `sample <tag> <offset> <count>` bins (tag: the image's page count, or 65535 for kernel code) taken at every timer tick. The counters are atomics bumped on each syscall, event or tick; nothing allocates. `tools/smoke/cases/perf.py` reads them.
+`/proc/perf` (`src/kernel/perf.h`) lists `freq` and `now` (fine-counter ticks), `syscall <n> <calls> <ticks>`, `event <name> <calls> <ticks> <units>` (`page_fault`, `program_read`, `program_copy`, `program_map`, `program_load`, `heap_grow`, `disk_read`, `disk_write`, `lazy_fill`; units are bytes, pages or sectors) and `samples user <n> kernel <n>` with `sample <tag> <offset> <count>` bins (tag: the image's page count, or 65535 for kernel code) taken at every timer tick. The counters are atomics bumped on each syscall, event or tick; nothing allocates. `tools/smoke/cases/perf.py` reads them.
+
+### Lazy ELF loading
+
+A read-only PT_LOAD segment of 1 MiB or more is not read at exec: `ELF::LoadSegments` hands it to `LoadOperations::defer` (`DeferUserSegment` in `process.cpp`), which records it in the process's `LazyImage` and leaves its pages unmapped. A not-present fault there (x86-64 page fault, AArch64 translation fault of a data or instruction abort) reaches `PopulateLazyPage`, which reads the 16-page window around the address through `Files::ProgramFile::ReadAt` and maps a private read-only frame for each page of it; the same hook (`UserCopy::Target::populate`) fills a page before a syscall copies from it. The executable stays open until the process is reaped. Writable segments, small segments and any segment sharing a page with another are loaded eagerly. The page limit counts resident pages. Design, numbers and what is not done: `docs/plans/lazy-elf.md`.
 
 ### Entropy and the wall clock
 

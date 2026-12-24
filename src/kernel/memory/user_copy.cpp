@@ -23,6 +23,14 @@ size_t ChunkAt(uint64_t address, uint64_t remaining)
     return static_cast<size_t>(remaining < room ? remaining : room);
 }
 
+void Populate(const Target& target, uint64_t address)
+{
+    if (target.populate != nullptr)
+    {
+        target.populate(target.context, address & ~PageMask);
+    }
+}
+
 } // namespace
 
 bool RangeMapped(const Target& target, uint64_t address, uint64_t size, bool write)
@@ -34,6 +42,7 @@ bool RangeMapped(const Target& target, uint64_t address, uint64_t size, bool wri
     while (size > 0)
     {
         const size_t chunk = ChunkAt(address, size);
+        Populate(target, address);
         {
             Sync::SpinLockGuard guard(*target.lock);
             if (target.resolve(target.context, address & ~PageMask, write) == nullptr)
@@ -57,6 +66,7 @@ bool CopyIn(const Target& target, uint64_t address, void* destination, size_t si
     while (size > 0)
     {
         const size_t chunk = ChunkAt(address, size);
+        Populate(target, address);
         {
             Sync::SpinLockGuard guard(*target.lock);
             volatile uint8_t* page = target.resolve(target.context, address & ~PageMask, false);
@@ -83,6 +93,7 @@ bool CopyOut(const Target& target, uint64_t address, const void* source, size_t 
     while (size > 0)
     {
         const size_t chunk = ChunkAt(address, size);
+        Populate(target, address);
         {
             Sync::SpinLockGuard guard(*target.lock);
             volatile uint8_t* page = target.resolve(target.context, address & ~PageMask, true);
@@ -111,6 +122,7 @@ size_t CopyInPrefix(const Target& target, uint64_t address, void* destination, s
     while (copied < capacity)
     {
         const size_t chunk = ChunkAt(address, capacity - copied);
+        Populate(target, address);
         {
             Sync::SpinLockGuard guard(*target.lock);
             volatile uint8_t* page = target.resolve(target.context, address & ~PageMask, false);
@@ -132,6 +144,7 @@ uint64_t CopyStringIn(const Target& target, uint64_t address, char* buffer, size
     while (index < capacity)
     {
         const size_t chunk = ChunkAt(address, capacity - index);
+        Populate(target, address);
         {
             Sync::SpinLockGuard guard(*target.lock);
             volatile uint8_t* page = target.resolve(target.context, address & ~PageMask, false);

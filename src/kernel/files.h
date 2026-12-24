@@ -453,8 +453,10 @@ public:
     // hold of its volume that opened it; valid after Open returned 0.
     const Security::ProgramNode& Program() const;
     uint64_t Size() const;
-    // Fills the whole buffer or fails.
+    // Fills the whole buffer or fails; also fails when the task holds another volume's lock.
     bool ReadAt(uint64_t offset, void* buffer, uint64_t size);
+    // Hands the open file, with its use count, to an empty ProgramFile; this one is then closed.
+    void MoveTo(ProgramFile* destination);
 
 private:
     VFS::FileHandle handle = {};

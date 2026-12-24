@@ -603,3 +603,123 @@ TEST_CASE("ELF64 loader fails when its source cannot be read")
     REQUIRE_FALSE(FeatherOS::ELF::Parse(failing, bytes.size(), FeatherOS::ELF::MachineX86_64,
                                         &image));
 }
+
+namespace
+{
+
+struct DeferTarget
+{
+    std::vector<uint64_t> deferred;
+    std::vector<uint64_t> mapped;
+    std::vector<uint64_t> protected_segments;
+    bool fail_defer = false;
+};
+
+bool DeferMap(void* context, uint64_t address, uint64_t, uint32_t)
+{
+    static_cast<DeferTarget*>(context)->mapped.push_back(address);
+    return true;
+}
+
+bool DeferCopy(void*, uint64_t, const uint8_t*, uint64_t)
+{
+    return true;
+}
+
+bool DeferZero(void*, uint64_t, uint64_t)
+{
+    return true;
+}
+
+bool DeferProtect(void* context, uint64_t address, uint64_t, uint32_t)
+{
+    static_cast<DeferTarget*>(context)->protected_segments.push_back(address);
+    return true;
+}
+
+bool DeferSegment(void* context, const FeatherOS::ELF::LoadSegment& segment, uint64_t bias)
+{
+    auto* target = static_cast<DeferTarget*>(context);
+    target->deferred.push_back(segment.virtual_address + bias);
+    return !target->fail_defer;
+}
+
+bool ReadZeros(void*, uint64_t, void* buffer, uint64_t size)
+{
+    std::memset(buffer, 0, size);
+    return true;
+}
+
+FeatherOS::ELF::LoadSegment Segment(uint64_t address, uint64_t file_size, uint64_t memory_size,
+                                    uint32_t flags)
+{
+    return {0x1000, address, file_size, memory_size, 4096, flags};
+}
+
+bool LoadDeferred(FeatherOS::ELF::Image image, DeferTarget* target, uint64_t minimum)
+{
+    image.position_independent = true;
+    FeatherOS::ELF::LoadOperations operations = {target, DeferMap, DeferCopy, DeferZero,
+                                                 DeferProtect};
+    operations.defer = DeferSegment;
+    operations.defer_minimum_size = minimum;
+    std::vector<uint8_t> buffer(256);
+    return FeatherOS::ELF::LoadSegments(image, {nullptr, ReadZeros}, 0x10000, operations,
+                                        buffer.data(), buffer.size());
+}
+
+constexpr uint32_t ReadExecute =
+    FeatherOS::ELF::SegmentFlagRead | FeatherOS::ELF::SegmentFlagExecute;
+constexpr uint32_t ReadWrite = FeatherOS::ELF::SegmentFlagRead | FeatherOS::ELF::SegmentFlagWrite;
+
+} // namespace
+
+TEST_CASE("ELF64 loader defers big read-only segments and loads the rest at once")
+{
+    FeatherOS::ELF::Image image{};
+    image.load_segment_count = 3;
+    image.segments[0] = Segment(0x400000, 0x20000, 0x20000, ReadExecute);
+    image.segments[1] = Segment(0x420000, 0x100, 0x100, FeatherOS::ELF::SegmentFlagRead);
+    image.segments[2] = Segment(0x500000, 0x2000, 0x4000, ReadWrite);
+    DeferTarget target;
+    REQUIRE(LoadDeferred(image, &target, 0x10000));
+    REQUIRE(target.deferred == std::vector<uint64_t>{0x410000});
+    REQUIRE(target.mapped == std::vector<uint64_t>{0x420000 + 0x10000, 0x500000 + 0x10000});
+    REQUIRE(target.protected_segments == target.mapped);
+}
+
+TEST_CASE("ELF64 loader never defers a segment that shares a page or holds the TLS template")
+{
+    FeatherOS::ELF::Image image{};
+    image.load_segment_count = 2;
+    image.segments[0] = Segment(0x400000, 0x20000, 0x20000, ReadExecute);
+    image.segments[1] = Segment(0x420000 - 0x800, 0x100, 0x100, ReadWrite);
+    DeferTarget shared;
+    REQUIRE(LoadDeferred(image, &shared, 0));
+    REQUIRE(shared.deferred.empty());
+
+    image.segments[1] = Segment(0x430000, 0x100, 0x100, ReadWrite);
+    image.has_tls = true;
+    image.tls_virtual_address = 0x400100;
+    image.tls_file_size = 8;
+    image.tls_memory_size = 16;
+    DeferTarget tls;
+    REQUIRE(LoadDeferred(image, &tls, 0));
+    REQUIRE(tls.deferred.empty());
+    REQUIRE(tls.mapped.size() == 2);
+
+    image.has_tls = false;
+    DeferTarget plain;
+    REQUIRE(LoadDeferred(image, &plain, 0));
+    REQUIRE(plain.deferred.size() == 1);
+}
+
+TEST_CASE("ELF64 loader fails when the deferral is refused")
+{
+    FeatherOS::ELF::Image image{};
+    image.load_segment_count = 1;
+    image.segments[0] = Segment(0x400000, 0x20000, 0x20000, ReadExecute);
+    DeferTarget target;
+    target.fail_defer = true;
+    REQUIRE_FALSE(LoadDeferred(image, &target, 0));
+}
