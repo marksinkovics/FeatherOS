@@ -1,0 +1,4 @@
+#ifndef FEATHEROS_CMAKE_NET_IF_H
+#define FEATHEROS_CMAKE_NET_IF_H
+#define IF_NAMESIZE 16
+#endif

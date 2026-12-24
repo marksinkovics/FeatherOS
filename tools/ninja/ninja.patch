@@ -114,7 +114,7 @@ index 8e78540..27fe025 100644
 -  const char* spawned_args[] = { "/bin/sh", "-c", command.c_str(), NULL };
 -  err = posix_spawn(&pid_, "/bin/sh", &action, &attr,
 +#ifdef NINJA_FEATHEROS
-+#define NINJA_SHELL "/system/shell"
++#define NINJA_SHELL "/bin/sh"
 +#else
 +#define NINJA_SHELL "/bin/sh"
 +#endif

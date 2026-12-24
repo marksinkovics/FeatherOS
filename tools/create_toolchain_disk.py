@@ -93,6 +93,7 @@ DEV_UX_TOOLS = (
     ("c++filt", 65536, "/opt/bin/llvm-cxxfilt"),
     ("cxxfilt", 65536, "/opt/bin/llvm-cxxfilt"),
     ("ninja", 65536, "/opt/bin/ninja"),
+    ("cmake", 32768, "/opt/bin/cmake"),
     ("swift-frontend", 131072, "/opt/bin/swift-frontend"),
 )
 DEV_UX_TARGET = {

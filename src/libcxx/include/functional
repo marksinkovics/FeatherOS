@@ -554,8 +554,7 @@ template <class Result, class... Args> class function<Result(Args...)>
 {
     template <class F>
     static constexpr bool Accepts =
-        !is_same_v<remove_cvref_t<F>, function> && is_copy_constructible_v<decay_t<F>> &&
-        is_invocable_r_v<Result, decay_t<F>&, Args...>;
+        !is_same_v<remove_cvref_t<F>, function> && is_invocable_r_v<Result, decay_t<F>&, Args...>;
 
 public:
     using result_type = Result;
@@ -582,6 +581,8 @@ public:
     function(F&& callable)
     {
         using T = decay_t<F>;
+        // Not in Accepts: a callable that holds a function of this type would recurse.
+        static_assert(is_copy_constructible_v<T>);
         if (__detail::IsNullCallable<T>(callable))
         {
             return;

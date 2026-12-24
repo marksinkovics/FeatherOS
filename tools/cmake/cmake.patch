@@ -1,0 +1,582 @@
+diff --git a/Source/cmGeneratedFileStream.cxx b/Source/cmGeneratedFileStream.cxx
+index 37a2be4a..6d6b3a22 100644
+--- a/Source/cmGeneratedFileStream.cxx
++++ b/Source/cmGeneratedFileStream.cxx
+@@ -8,7 +8,7 @@
+ #include "cmStringAlgorithms.h"
+ #include "cmSystemTools.h"
+ 
+-#if !defined(CMAKE_BOOTSTRAP)
++#if !defined(CMAKE_BOOTSTRAP) && !defined(FEATHEROS)
+ #  include <cm3p/zlib.h>
+ 
+ #  include "cm_codecvt.hxx"
+@@ -16,7 +16,7 @@
+ 
+ cmGeneratedFileStream::cmGeneratedFileStream(Encoding encoding)
+ {
+-#ifndef CMAKE_BOOTSTRAP
++#if !defined(CMAKE_BOOTSTRAP) && !defined(FEATHEROS) && !defined(FEATHEROS)
+   if (encoding != codecvt_Encoding::None) {
+     this->imbue(std::locale(this->getloc(), new codecvt(encoding)));
+   }
+@@ -35,7 +35,7 @@ cmGeneratedFileStream::cmGeneratedFileStream(std::string const& name,
+     cmSystemTools::Error("Cannot open file for write: " + this->TempName);
+     cmSystemTools::ReportLastSystemError("");
+   }
+-#ifndef CMAKE_BOOTSTRAP
++#if !defined(CMAKE_BOOTSTRAP) && !defined(FEATHEROS) && !defined(FEATHEROS)
+   if (encoding != codecvt_Encoding::None) {
+     this->imbue(std::locale(this->getloc(), new codecvt(encoding)));
+   }
+@@ -189,7 +189,7 @@ bool cmGeneratedFileStreamBase::Close()
+   return replaced;
+ }
+ 
+-#ifndef CMAKE_BOOTSTRAP
++#if !defined(CMAKE_BOOTSTRAP) && !defined(FEATHEROS) && !defined(FEATHEROS)
+ int cmGeneratedFileStreamBase::CompressFile(std::string const& oldname,
+                                             std::string const& newname)
+ {
+@@ -243,7 +243,7 @@ void cmGeneratedFileStream::SetTempExt(std::string const& ext)
+ void cmGeneratedFileStream::WriteAltEncoding(std::string const& data,
+                                              Encoding encoding)
+ {
+-#ifndef CMAKE_BOOTSTRAP
++#if !defined(CMAKE_BOOTSTRAP) && !defined(FEATHEROS) && !defined(FEATHEROS)
+   std::locale prevLocale =
+     this->imbue(std::locale(this->getloc(), new codecvt(encoding)));
+   this->write(data.data(), data.size());
+diff --git a/Source/cmMakefileProfilingData.cxx b/Source/cmMakefileProfilingData.cxx
+index 93875824..761344dd 100644
+--- a/Source/cmMakefileProfilingData.cxx
++++ b/Source/cmMakefileProfilingData.cxx
+@@ -71,7 +71,7 @@ void cmMakefileProfilingData::StartEntry(const std::string& category,
+     }
+ 
+     this->JsonWriter->write(v, &this->ProfileStream);
+-  } catch (std::ios_base::failure& fail) {
++  } catch (std::exception& fail) {
+     cmSystemTools::Error(
+       cmStrCat("Failed to write to profiling output: ", fail.what()));
+   } catch (...) {
+@@ -98,7 +98,7 @@ void cmMakefileProfilingData::StopEntry()
+     v["pid"] = static_cast<int>(info.GetProcessId());
+     v["tid"] = 0;
+     this->JsonWriter->write(v, &this->ProfileStream);
+-  } catch (std::ios_base::failure& fail) {
++  } catch (std::exception& fail) {
+     cmSystemTools::Error(
+       cmStrCat("Failed to write to profiling output:", fail.what()));
+   } catch (...) {
+diff --git a/Source/cmSystemTools.cxx b/Source/cmSystemTools.cxx
+index 907c24d0..f835bb84 100644
+--- a/Source/cmSystemTools.cxx
++++ b/Source/cmSystemTools.cxx
+@@ -2570,6 +2570,9 @@ void cmSystemTools::FindCMakeResources(const char* argv0)
+       exe_dir = cmSystemTools::GetFilenamePath(exe_dir);
+     }
+   }
++#elif defined(FEATHEROS)
++  (void)argv0; // toolrun does not pass the program path
++  exe_dir = "/opt/bin";
+ #else
+   std::string errorMsg;
+   std::string exe;
+diff --git a/Source/cmUVStream.h b/Source/cmUVStream.h
+index db051b84..f2bebcd8 100644
+--- a/Source/cmUVStream.h
++++ b/Source/cmUVStream.h
+@@ -14,7 +14,7 @@
+ #include "cmUVStreambuf.h"
+ 
+ template <typename CharT, typename Traits = std::char_traits<CharT>>
+-class cmBasicUVIStream : public std::basic_istream<CharT>
++class cmBasicUVIStream : public std::istream
+ {
+ public:
+   cmBasicUVIStream();
+@@ -32,7 +32,7 @@ private:
+ 
+ template <typename CharT, typename Traits>
+ cmBasicUVIStream<CharT, Traits>::cmBasicUVIStream()
+-  : std::basic_istream<CharT, Traits>(&this->Buffer)
++  : std::istream(&this->Buffer)
+ {
+ }
+ 
+diff --git a/Source/cmUVStreambuf.h b/Source/cmUVStreambuf.h
+index 4f7b2092..d226ec33 100644
+--- a/Source/cmUVStreambuf.h
++++ b/Source/cmUVStreambuf.h
+@@ -48,7 +48,7 @@
+  */
+ 
+ template <typename CharT, typename Traits = std::char_traits<CharT>>
+-class cmBasicUVStreambuf : public std::basic_streambuf<CharT, Traits>
++class cmBasicUVStreambuf : public std::streambuf
+ {
+ public:
+   cmBasicUVStreambuf(std::size_t bufSize = 256, std::size_t putBack = 8);
+diff --git a/Source/cm_codecvt.cxx b/Source/cm_codecvt.cxx
+index 60faced2..482ed21b 100644
+--- a/Source/cm_codecvt.cxx
++++ b/Source/cm_codecvt.cxx
+@@ -2,6 +2,8 @@
+    file Copyright.txt or https://cmake.org/licensing for details.  */
+ #include "cm_codecvt.hxx"
+ 
++#if !defined(FEATHEROS)
++
+ #if defined(_WIN32)
+ #  include <cassert>
+ #  include <cstring>
+@@ -248,3 +250,5 @@ int codecvt::do_encoding() const noexcept
+ {
+   return 0;
+ }
++
++#endif
+diff --git a/Source/cm_codecvt.hxx b/Source/cm_codecvt.hxx
+index c25f9ef3..391d60ca 100644
+--- a/Source/cm_codecvt.hxx
++++ b/Source/cm_codecvt.hxx
+@@ -9,10 +9,13 @@
+ 
+ enum class codecvt_Encoding;
+ 
+-class codecvt : public std::codecvt<char, char, mbstate_t>
++class codecvt
++#if !defined(FEATHEROS)
++  : public std::codecvt<char, char, mbstate_t>
++#endif
+ {
+ public:
+-#ifndef CMAKE_BOOTSTRAP
++#if !defined(CMAKE_BOOTSTRAP) && !defined(FEATHEROS)
+ 
+   codecvt(codecvt_Encoding e);
+ 
+diff --git a/Source/cmake.cxx b/Source/cmake.cxx
+index ed37ae41..12de21b9 100644
+--- a/Source/cmake.cxx
++++ b/Source/cmake.cxx
+@@ -2467,6 +2467,17 @@ int cmake::ActualConfigure()
+                             "The CMake toolchain file",
+                             cmStateEnums::FILEPATH);
+       }
++#if defined(FEATHEROS)
++      else {
++        std::string device =
++          cmStrCat(cmSystemTools::GetCMakeRoot(), "/featheros-device.cmake");
++        if (cmSystemTools::FileExists(device)) {
++          this->AddCacheEntry("CMAKE_TOOLCHAIN_FILE", device,
++                              "The CMake toolchain file",
++                              cmStateEnums::FILEPATH);
++        }
++      }
++#endif
+     }
+   }
+ 
+diff --git a/Source/kwsys/ProcessUNIX.c b/Source/kwsys/ProcessUNIX.c
+index efe22334..459394c5 100644
+--- a/Source/kwsys/ProcessUNIX.c
++++ b/Source/kwsys/ProcessUNIX.c
+@@ -67,6 +67,10 @@ do.
+ #include <sys/time.h>  /* struct timeval */
+ #include <sys/types.h> /* pid_t, fd_set */
+ #include <sys/wait.h>  /* waitpid */
++#if defined(FEATHEROS)
++#  include <spawn.h>
++extern char** environ;
++#endif
+ #include <time.h>      /* gettimeofday */
+ #include <unistd.h>    /* pipe, close, fork, execvp, select, _exit */
+ 
+@@ -1752,6 +1756,54 @@ static int kwsysProcessCreate(kwsysProcess* cp, int prIndex,
+     return 0;
+   }
+ 
++#if defined(FEATHEROS)
++  /* No fork on FeatherOS: posix_spawn reports a failed start itself, so the
++     error pipe stays empty and the process group pipe is only closed.  */
++  {
++    posix_spawn_file_actions_t actions;
++    posix_spawnattr_t attrs;
++    pid_t pid = 0;
++    int err = posix_spawn_file_actions_init(&actions);
++    if (err == 0) {
++      err = posix_spawnattr_init(&attrs);
++      if (err != 0) {
++        posix_spawn_file_actions_destroy(&actions);
++      }
++    }
++    if (err == 0) {
++      if (si->StdIn > 0) {
++        err = posix_spawn_file_actions_adddup2(&actions, si->StdIn, 0);
++      } else if (si->StdIn < 0) {
++        err = posix_spawn_file_actions_addclose(&actions, 0);
++      }
++      if (err == 0 && si->StdOut != 1) {
++        err = posix_spawn_file_actions_adddup2(&actions, si->StdOut, 1);
++      }
++      if (err == 0 && si->StdErr != 2) {
++        err = posix_spawn_file_actions_adddup2(&actions, si->StdErr, 2);
++      }
++      if (err == 0 && cp->CreateProcessGroup) {
++        err = posix_spawnattr_setflags(&attrs, POSIX_SPAWN_SETSID);
++      }
++      if (err == 0) {
++        err = posix_spawnp(&pid, cp->Commands[prIndex][0], &actions, &attrs,
++                           cp->Commands[prIndex], environ);
++      }
++      posix_spawn_file_actions_destroy(&actions);
++      posix_spawnattr_destroy(&attrs);
++    }
++    if (err != 0) {
++      strncpy(cp->ErrorMessage, strerror(err), KWSYSPE_PIPE_BUFFER_SIZE);
++      sigprocmask(SIG_SETMASK, &old_mask, 0);
++      kwsysProcessCleanupDescriptor(&si->ErrorPipe[0]);
++      kwsysProcessCleanupDescriptor(&si->ErrorPipe[1]);
++      kwsysProcessCleanupDescriptor(&pgidPipe[0]);
++      kwsysProcessCleanupDescriptor(&pgidPipe[1]);
++      return 0;
++    }
++    cp->ForkPIDs[prIndex] = pid;
++  }
++#else
+ /* Fork off a child process.  */
+ #if defined(__VMS)
+   /* VMS needs vfork and execvp to be in the same function because
+@@ -1825,6 +1877,8 @@ static int kwsysProcessCreate(kwsysProcess* cp, int prIndex,
+     kwsysProcessChildErrorExit(si->ErrorPipe[1]);
+   }
+ 
++#endif
++
+ #if defined(__VMS)
+   /* Restore the standard pipes of this process.  */
+   decc$set_child_standard_streams(0, 1, 2);
+diff --git a/Utilities/cmjsoncpp/include/json/config.h b/Utilities/cmjsoncpp/include/json/config.h
+index f03b7469..7e2e4946 100644
+--- a/Utilities/cmjsoncpp/include/json/config.h
++++ b/Utilities/cmjsoncpp/include/json/config.h
+@@ -136,12 +136,8 @@ using Allocator =
+     typename std::conditional<JSONCPP_USING_SECURE_MEMORY, SecureAllocator<T>,
+                               std::allocator<T>>::type;
+ using String = std::basic_string<char, std::char_traits<char>, Allocator<char>>;
+-using IStringStream =
+-    std::basic_istringstream<String::value_type, String::traits_type,
+-                             String::allocator_type>;
+-using OStringStream =
+-    std::basic_ostringstream<String::value_type, String::traits_type,
+-                             String::allocator_type>;
++using IStringStream = std::istringstream;
++using OStringStream = std::ostringstream;
+ using IStream = std::istream;
+ using OStream = std::ostream;
+ } // namespace Json
+diff --git a/Utilities/cmlibuv/CMakeLists.txt b/Utilities/cmlibuv/CMakeLists.txt
+index a0b161b5..2589433b 100644
+--- a/Utilities/cmlibuv/CMakeLists.txt
++++ b/Utilities/cmlibuv/CMakeLists.txt
+@@ -179,6 +179,19 @@ if(CMAKE_SYSTEM_NAME MATCHES "CYGWIN" OR CMAKE_SYSTEM_NAME MATCHES "MSYS")
+     )
+ endif()
+ 
++if(CMAKE_SYSTEM_NAME STREQUAL "FeatherOS")
++  list(APPEND uv_headers
++    include/uv/posix.h
++    )
++  list(APPEND uv_sources
++    src/unix/featheros.c
++    src/unix/no-fsevents.c
++    src/unix/no-proctitle.c
++    src/unix/posix-hrtime.c
++    src/unix/posix-poll.c
++    )
++endif()
++
+ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+   list(APPEND uv_headers
+     include/uv/darwin.h
+diff --git a/Utilities/cmlibuv/include/uv/unix.h b/Utilities/cmlibuv/include/uv/unix.h
+index 7a5a3cb5..dfa4b775 100644
+--- a/Utilities/cmlibuv/include/uv/unix.h
++++ b/Utilities/cmlibuv/include/uv/unix.h
+@@ -74,7 +74,8 @@
+       defined(__MSYS__)   || \
+       defined(__HAIKU__)  || \
+       defined(__QNX__)    || \
+-      defined(__GNU__)
++      defined(__GNU__)    || \
++      defined(FEATHEROS)
+ # include "posix.h"
+ #endif
+ 
+diff --git a/Utilities/cmlibuv/src/unix/featheros.c b/Utilities/cmlibuv/src/unix/featheros.c
+new file mode 100644
+index 00000000..3f944f83
+--- /dev/null
++++ b/Utilities/cmlibuv/src/unix/featheros.c
+@@ -0,0 +1,90 @@
++/* Copyright libuv project contributors. All rights reserved.
++ *
++ * Permission is hereby granted, free of charge, to any person obtaining a copy
++ * of this software and associated documentation files (the "Software"), to
++ * deal in the Software without restriction, including without limitation the
++ * rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
++ * sell copies of the Software, and to permit persons to whom the Software is
++ * furnished to do so, subject to the following conditions:
++ *
++ * The above copyright notice and this permission notice shall be included in
++ * all copies or substantial portions of the Software.
++ *
++ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
++ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
++ * IN THE SOFTWARE.
++ */
++
++#include "uv.h"
++#include "internal.h"
++
++#include <time.h>
++#include <unistd.h>
++
++int uv_uptime(double* uptime) {
++  struct timespec now;
++
++  if (clock_gettime(CLOCK_MONOTONIC, &now))
++    return UV__ERR(errno);
++  *uptime = (double) now.tv_sec;
++  return 0;
++}
++
++int uv_resident_set_memory(size_t* rss) {
++  *rss = 0;
++  return 0;
++}
++
++int uv_cpu_info(uv_cpu_info_t** cpu_infos, int* count) {
++  *cpu_infos = NULL;
++  *count = 0;
++  return UV_ENOSYS;
++}
++
++uint64_t uv_get_constrained_memory(void) {
++  return 0;
++}
++
++uint64_t uv_get_available_memory(void) {
++  return 0;
++}
++
++uint64_t uv_get_free_memory(void) {
++  return 0;
++}
++
++uint64_t uv_get_total_memory(void) {
++  return 0;
++}
++
++void uv_loadavg(double avg[3]) {
++  avg[0] = avg[1] = avg[2] = 0;
++}
++
++int uv_exepath(char* buffer, size_t* size) {
++  ssize_t n;
++
++  if (buffer == NULL || size == NULL || *size == 0)
++    return UV_EINVAL;
++  n = readlink("/proc/self/exe", buffer, *size - 1);
++  if (n < 0)
++    return UV__ERR(errno);
++  buffer[n] = '\0';
++  *size = (size_t) n;
++  return 0;
++}
++
++int uv_interface_addresses(uv_interface_address_t** addresses, int* count) {
++  *addresses = NULL;
++  *count = 0;
++  return UV_ENOSYS;
++}
++
++void uv_free_interface_addresses(uv_interface_address_t* addresses, int count) {
++  (void) addresses;
++  (void) count;
++}
+diff --git a/Utilities/cmlibuv/src/unix/fs.c b/Utilities/cmlibuv/src/unix/fs.c
+index e2db3ad6..335ea527 100644
+--- a/Utilities/cmlibuv/src/unix/fs.c
++++ b/Utilities/cmlibuv/src/unix/fs.c
+@@ -688,6 +688,7 @@ static int uv__fs_statfs(uv_fs_t* req) {
+     defined(__OpenBSD__)  || \
+     defined(__NetBSD__)   || \
+     defined(__HAIKU__)    || \
++    defined(FEATHEROS)    || \
+     defined(__QNX__)
+   stat_fs->f_type = 0;  /* f_type is not supported. */
+ #else
+diff --git a/Utilities/cmlibuv/src/unix/process.c b/Utilities/cmlibuv/src/unix/process.c
+index ebe185d6..bbfd80e0 100644
+--- a/Utilities/cmlibuv/src/unix/process.c
++++ b/Utilities/cmlibuv/src/unix/process.c
+@@ -850,6 +850,102 @@ error:
+ }
+ #endif
+ 
++#if defined(FEATHEROS)
++/* FeatherOS has no fork: the child is started with posix_spawn. */
++#include <spawn.h>
++
++static int uv__spawn_and_init_child(
++    uv_loop_t* loop,
++    const uv_process_options_t* options,
++    int stdio_count,
++    int (*pipes)[2],
++    pid_t* pid) {
++  posix_spawn_file_actions_t actions;
++  posix_spawnattr_t attrs;
++  short flags;
++  int fd;
++  int fd2;
++  int use_fd;
++  int err;
++
++  (void) loop;
++  if (options->flags & (UV_PROCESS_SETUID | UV_PROCESS_SETGID))
++    return UV_ENOTSUP;
++
++  for (fd = 0; fd < stdio_count; fd++)
++    if (pipes[fd][0] >= 0)
++      uv__cloexec(pipes[fd][0], 1);
++
++  err = posix_spawn_file_actions_init(&actions);
++  if (err != 0)
++    return UV__ERR(err);
++  err = posix_spawnattr_init(&attrs);
++  if (err != 0) {
++    posix_spawn_file_actions_destroy(&actions);
++    return UV__ERR(err);
++  }
++
++  flags = 0;
++  if (options->flags & UV_PROCESS_DETACHED)
++    flags |= POSIX_SPAWN_SETSID;
++  err = posix_spawnattr_setflags(&attrs, flags);
++  if (err == 0 && options->cwd != NULL)
++    err = posix_spawnattr_setdirectory_np(&attrs, options->cwd);
++
++  for (fd = 0; err == 0 && fd < stdio_count; fd++) {
++    use_fd = pipes[fd][1];
++    if (use_fd < 0 || use_fd >= fd)
++      continue;
++    use_fd = stdio_count;
++    for (fd2 = 0; fd2 < stdio_count; fd2++) {
++      if (pipes[fd2][1] == use_fd) {
++        use_fd++;
++        fd2 = 0;
++      }
++    }
++    err = posix_spawn_file_actions_adddup2(&actions, pipes[fd][1], use_fd);
++    pipes[fd][1] = use_fd;
++  }
++
++  for (fd = 0; err == 0 && fd < stdio_count; fd++) {
++    use_fd = pipes[fd][1];
++    if (use_fd < 0) {
++      if (fd < 3)
++        err = posix_spawn_file_actions_addopen(&actions, fd, "/dev/null",
++                                               fd == 0 ? O_RDONLY : O_RDWR, 0);
++      continue;
++    }
++    if (fd != use_fd)
++      err = posix_spawn_file_actions_adddup2(&actions, use_fd, fd);
++    uv__nonblock_fcntl(use_fd, 0);
++  }
++
++  for (fd = 0; err == 0 && fd < stdio_count; fd++) {
++    use_fd = pipes[fd][1];
++    if (use_fd < stdio_count)
++      continue;
++    for (fd2 = 0; fd2 < fd; fd2++)
++      if (pipes[fd2][1] == use_fd)
++        break;
++    if (fd2 < fd)
++      continue;
++    err = posix_spawn_file_actions_addclose(&actions, use_fd);
++  }
++
++  if (err == 0) {
++    char** env = options->env != NULL ? options->env : environ;
++
++    if (strchr(options->file, '/') != NULL)
++      err = posix_spawn(pid, options->file, &actions, &attrs, options->args, env);
++    else
++      err = posix_spawnp(pid, options->file, &actions, &attrs, options->args, env);
++  }
++
++  posix_spawn_file_actions_destroy(&actions);
++  posix_spawnattr_destroy(&attrs);
++  return UV__ERR(err);
++}
++#else
+ static int uv__spawn_and_init_child_fork(const uv_process_options_t* options,
+                                          int stdio_count,
+                                          int (*pipes)[2],
+@@ -996,6 +1092,8 @@ static int uv__spawn_and_init_child(
+   return err;
+ }
+ 
++#endif
++
+ int uv_spawn(uv_loop_t* loop,
+              uv_process_t* process,
+              const uv_process_options_t* options) {
+diff --git a/Utilities/std/cm/filesystem b/Utilities/std/cm/filesystem
+index b1cb3668..25627040 100644
+--- a/Utilities/std/cm/filesystem
++++ b/Utilities/std/cm/filesystem
+@@ -1044,31 +1044,15 @@ public:
+     return result;
+   }
+ 
+-  template <typename Char, typename Traits>
+-  friend inline cm::enable_if_t<
+-    (std::is_same<Char, path::value_type>::value &&
+-     std::is_same<Traits, std::char_traits<path::value_type>>::value) ||
+-      (std::is_same<Char, path::path_type::value_type>::value &&
+-       std::is_same<Traits,
+-                    std::char_traits<path::path_type::value_type>>::value),
+-    std::basic_ostream<Char, Traits>&>
+-  operator<<(std::basic_ostream<Char, Traits>& os, const path& p)
+-  {
+-    os << cm::quoted(p.string<Char, Traits>());
++  friend inline std::ostream& operator<<(std::ostream& os, const path& p)
++  {
++    os << cm::quoted(p.string());
+     return os;
+   }
+ 
+-  template <typename Char, typename Traits>
+-  friend inline cm::enable_if_t<
+-    (std::is_same<Char, path::value_type>::value &&
+-     std::is_same<Traits, std::char_traits<path::value_type>>::value) ||
+-      (std::is_same<Char, path::path_type::value_type>::value &&
+-       std::is_same<Traits,
+-                    std::char_traits<path::path_type::value_type>>::value),
+-    std::basic_istream<Char, Traits>&>
+-  operator>>(std::basic_istream<Char, Traits>& is, path& p)
++  friend inline std::istream& operator>>(std::istream& is, path& p)
+   {
+-    std::basic_string<Char, Traits> tmp;
++    std::string tmp;
+     is >> cm::quoted(tmp);
+     p = tmp;
+     return is;

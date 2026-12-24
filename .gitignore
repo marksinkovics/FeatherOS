@@ -34,3 +34,5 @@ deps/bearssl
 deps/mbedtls
 deps/dropbear
 deps/cacert.pem
+deps/cmake-src
+deps/cmake-src.patch.applied

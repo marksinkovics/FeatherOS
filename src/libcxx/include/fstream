@@ -58,7 +58,12 @@ private:
 class ifstream : public istream
 {
 public:
-    ifstream() : ios(&buffer_), istream(&buffer_) {}
+    ifstream() : ios(&buffer_), istream(&buffer_)
+    {
+        // A derived class initializes ios itself, so these initializers are skipped.
+        if (ios::rdbuf() == nullptr)
+            init(&buffer_);
+    }
     explicit ifstream(const char* name, ios_base::openmode mode = ios_base::in) : ifstream()
     {
         open(name, mode);
@@ -105,7 +110,12 @@ private:
 class ofstream : public ostream
 {
 public:
-    ofstream() : ios(&buffer_), ostream(&buffer_) {}
+    ofstream() : ios(&buffer_), ostream(&buffer_)
+    {
+        // A derived class initializes ios itself, so these initializers are skipped.
+        if (ios::rdbuf() == nullptr)
+            init(&buffer_);
+    }
     explicit ofstream(const char* name, ios_base::openmode mode = ios_base::out) : ofstream()
     {
         open(name, mode);
@@ -152,7 +162,12 @@ private:
 class fstream : public iostream
 {
 public:
-    fstream() : ios(&buffer_), iostream(&buffer_) {}
+    fstream() : ios(&buffer_), iostream(&buffer_)
+    {
+        // A derived class initializes ios itself, so these initializers are skipped.
+        if (ios::rdbuf() == nullptr)
+            init(&buffer_);
+    }
     explicit fstream(const char* name, ios_base::openmode mode = ios_base::in | ios_base::out)
         : fstream()
     {

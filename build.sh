@@ -18,6 +18,8 @@ CACERT_SHA256="e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12"
 GIT_TAG="v2.56.1"
 MAKE_VERSION="4.4.1"
 MAKE_SHA256="dd16fb1d67bfab79a72f5e8390735c49e3e8e70b4945a15ab1f81ddb78658fb3"
+CMAKE_VERSION="3.31.12"
+CMAKE_SHA256="5f3fd5a54dfa65602bdbed64f981a72673cc19f2d304cc2955cf0dfa0cfd8272"
 SWIFT_SOURCE_TAG="swift-$(cat "$SCRIPT_DIR/.swift-version")-RELEASE"
 PATH="$HOME/.local/bin:$PATH"
 export PATH
@@ -108,6 +110,7 @@ _usage() {
     printf 'ONDEVICE_TOOLKIT_TEST=ON builds the GUI template (tools/sdk/templates/gui) on the device with ninja against the SDK toolkit library, starts it under the compositor and presses its button with uitest.\n'
     printf 'ONDEVICE_BUILD_TEST=ON builds a six-file C++ project (tests/ondevice, tools/smoke/ondevice_project.py) on the device: ninja -j1 drives clang++, llvm-ar and ld.lld, the two programs run, and a header edit rebuilds only its dependents.\n'
     printf 'USERLAND_TEST=ON extracts a zlib source tarball on the toolchain disk with the on-device tar and gzip, runs its configure, builds it with make and cc, and runs its tests (needs the make and zlib actions).\n'
+    printf 'CMAKE_TEST=ON puts cmake (built by the cmake action, tools/cmake/), ninja and the dev-ux toolchain on the FEATHERTOOLS disk and configures and builds a C++ project (a library, an executable and a custom command) with cmake -G Ninja; CMAKE_C_TEST=ON does the same for a C project.\n'
     printf 'MAKE_TEST=ON puts make (built by the make action, tools/make/) and the dev-ux toolchain on the FEATHERTOOLS disk and builds a three-file C program from a Makefile with make, then checks an incremental rebuild and make -j2.\n'
     printf 'NINJA_TEST=ON puts ninja (built by the ninja action, tools/ninja/) on the FEATHERTOOLS disk and runs it: --version, an exported build.ninja whose rules run cp and cat, a second run with nothing to do, and -t clean.\n'
     printf 'CLANG_BIG_TEST=ON is CLANG_LINK_TEST with a generated 2000-function C file.\n'
@@ -136,7 +139,7 @@ _usage() {
     printf 'POLISH_TEST=ON runs desktop with the shell and checks its notices; POLISH_PART=states (default): the almost-full disk and an app that quit; scale (with SCALE=200 SCREEN=1920x1080): the desktop, the gallery, a Terminal and the login screen against guirender.\n'
     printf 'SESSION_TEST=ON boots the session=desktop image headless with a password on the account (the disk'"'"'s feather) and checks the login and lock screens against guirender session (build it with ./build.sh unit-test first); SESSION_PART=lock (a wrong and a right password, Super+L, keys and a click that must not reach the window under the lock, the greeter, the compositor and desktop killed while locked; the default) session (no password and the desktop shell: log out, a hung window, log in again, restart, shut down) refuse (the same disk: an unsaved Notes cancels a log out, Log Out Anyway ends it) idle (the same disk with lock.idle=1: a key postpones the lock, then it locks and Enter opens) power (the same disk: the ACPI power button, pressed through QMP, opens the shell'"'"'s Shut Down dialog once, x86-64 only) zone (a password and /etc/timezone: the login and lock screens show local time) autologin (the password account with autologin=feather: the start-up login, lock, log out, a desktop restart and a second boot) restart (the compositor killed under the Calculator, also while locked: the window comes back with its digits) or mount (no password: T26, a hostile ext4 stick mounted, unmounted and ejected through desktop, and T30'"'"'s refused callers).\n'
     printf 'LIMINE_TIMEOUT=N makes the ISO'"'"'s Limine wait N seconds at its menu (default 0, which hides it).\n'
-    printf 'Actions: build, llvm-runtime (libc++, libc++abi, builtins), lld (ld.lld in build/<arch>/), llvm-tools (llvm-ar, llvm-mc, nm, objdump, objcopy, size, readobj, symbolizer, cxxfilt), swift-syntax (the macro-plugin stack and the macroplugin program, SWIFT_SYNTAX_OPT=Onone|O), swift-in-swift (SwiftCompilerSources objects in build/<arch>/swift-compiler/), swift-frontend (the Swift compiler in build/<arch>/swift-frontend), swift-compiler-fetch (Swift compiler sources into deps/swift-compiler), ninja (build/<arch>/ninja), zlib (libz.a into build/<arch>/zlib and the SDK, build/<arch>/ztest), git (build/<arch>/git), make (build/<arch>/make), clang (C-only clang in build/<arch>/), sdk (build/<arch>/sdk), iso, run, test, smoke (iso and test without building), test-all, unit-test, unit-test-tsan,\n'
+    printf 'Actions: build, llvm-runtime (libc++, libc++abi, builtins), lld (ld.lld in build/<arch>/), llvm-tools (llvm-ar, llvm-mc, nm, objdump, objcopy, size, readobj, symbolizer, cxxfilt), swift-syntax (the macro-plugin stack and the macroplugin program, SWIFT_SYNTAX_OPT=Onone|O), swift-in-swift (SwiftCompilerSources objects in build/<arch>/swift-compiler/), swift-frontend (the Swift compiler in build/<arch>/swift-frontend), swift-compiler-fetch (Swift compiler sources into deps/swift-compiler), ninja (build/<arch>/ninja), zlib (libz.a into build/<arch>/zlib and the SDK, build/<arch>/ztest), git (build/<arch>/git), make (build/<arch>/make), cmake (build/<arch>/cmake and cmake-share), clang (C-only clang in build/<arch>/), sdk (build/<arch>/sdk), iso, run, test, smoke (iso and test without building), test-all, unit-test, unit-test-tsan,\n'
     printf '         benchmark, debug, desktop, all, clean, fullclean, command-line (prints what iso, or with\n'
     printf '         command-line-smoke what smoke, would put on the kernel command line and in limine.conf)\n'
 }
@@ -882,6 +885,48 @@ make_port() {
     "$SCRIPT_DIR/tools/make/build_make.sh" "$ARCH" "$(_build_dir)"
 }
 
+# CMake (BSD-3, a separate program), from the pinned release tarball unpacked into deps/cmake-src
+# (deps/cmake holds Catch2.cmake) with its own git repository; tools/cmake/cmake.patch is applied
+# again from a clean tree whenever it changes. Needs a host cmake and ninja. Writes
+# build/<arch>/cmake (stripped) and build/<arch>/cmake-share/ (on no image by default).
+cmake_port() {
+    _require_arch
+    _require_tools git curl tar cmake ninja
+    local src="$SCRIPT_DIR/deps/cmake-src"
+    local tarball="$SCRIPT_DIR/deps/cmake-$CMAKE_VERSION.tar.gz"
+    local patch="$SCRIPT_DIR/tools/cmake/cmake.patch"
+    local applied="$SCRIPT_DIR/deps/cmake-src.patch.applied"
+    if [ ! -d "$src/.git" ]; then
+        _print "Fetching cmake ($CMAKE_VERSION)"
+        rm -f "$applied"
+        if [ ! -f "$tarball" ]; then
+            curl -fsSL -o "$tarball" "https://github.com/Kitware/CMake/releases/download/v$CMAKE_VERSION/cmake-$CMAKE_VERSION.tar.gz"
+        fi
+        local sum
+        sum="$(openssl dgst -sha256 "$tarball" | sed 's/^.*= //')"
+        if [ "$sum" != "$CMAKE_SHA256" ]; then
+            rm -f "$tarball"
+            _err "cmake tarball: sha256 mismatch ($sum)"
+            exit 1
+        fi
+        rm -rf "$src"
+        mkdir -p "$src"
+        tar -xzf "$tarball" -C "$src" --strip-components=1
+        git -C "$src" init --quiet
+        git -C "$src" add -A
+        git -C "$src" -c user.name=deps -c user.email=deps@localhost commit --quiet -m "cmake $CMAKE_VERSION"
+    fi
+    if ! cmp -s "$patch" "$applied"; then
+        _print "Patching cmake"
+        git -C "$src" checkout --quiet -- .
+        git -C "$src" clean -fdxq
+        if [ -s "$patch" ]; then git -C "$src" apply "$patch"; fi
+        cp "$patch" "$applied"
+    fi
+    sdk
+    "$SCRIPT_DIR/tools/cmake/build_cmake.sh" "$ARCH" "$(_build_dir)"
+}
+
 # A C-only clang for ARCH in build/<arch>/clang (stripped; on no image by default).
 clang() {
     _require_arch
@@ -1525,6 +1570,12 @@ smoke_test() {
     if _is_on "${MAKE_TEST:-OFF}"; then
         smoke_args+=(--expect-make)
     fi
+    if _is_on "${CMAKE_TEST:-OFF}"; then
+        smoke_args+=(--expect-cmake)
+    fi
+    if _is_on "${CMAKE_C_TEST:-OFF}"; then
+        smoke_args+=(--expect-cmakec)
+    fi
     if _is_on "${USERLAND_TEST:-OFF}"; then
         smoke_args+=(--expect-userland)
     fi
@@ -1893,6 +1944,9 @@ for action in "${ACTIONS[@]}"; do
         make)
             make_port
             ;;
+        cmake)
+            cmake_port
+            ;;
         clang)
             clang
             ;;
@@ -1920,6 +1974,9 @@ for action in "${ACTIONS[@]}"; do
             fi
             if _is_on "${MAKE_TEST:-OFF}" || _is_on "${USERLAND_TEST:-OFF}"; then
                 make_port
+            fi
+            if _is_on "${CMAKE_TEST:-OFF}" || _is_on "${CMAKE_C_TEST:-OFF}"; then
+                cmake_port
             fi
             if _is_on "${LLD_TEST:-OFF}" || _is_on "${SWIFT_EMBEDDED_TEST:-OFF}" \
                 || _is_on "${SWIFT_EMBEDDED_BIG_TEST:-OFF}" \

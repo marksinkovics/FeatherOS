@@ -11,6 +11,7 @@ from smoke.cases.clang_link import ClangBig, ClangLink
 from smoke.cases.clangxx import Clangxx
 from smoke.cases.clangxx_eh import ClangxxEh
 from smoke.cases.clangxx_opt import ClangxxOpt, ClangxxReal
+from smoke.cases.cmake import Cmake, CmakeC
 from smoke.cases.code_build import CodeBuild
 from smoke.cases.code_editor import CodeEditor
 from smoke.cases.compositor import Compositor
@@ -344,6 +345,13 @@ SWITCHES = {
         "builds a three-file C program with cc, an incremental rebuild "
         "touches one file, recipes run through sh, and make -j2",
     ),
+    "cmake": (
+        Cmake,
+        "Run cmake -G Ninja (./build.sh cmake, ninja) on the toolchain disk: "
+        "configure and build a C++ project with a library, an executable and "
+        "a custom command, then run it",
+    ),
+    "cmakec": (CmakeC, "The same with a C project (./build.sh cmake, ninja)"),
     "zlib": (
         Zlib,
         "Run ztest (./build.sh zlib) from the toolchain disk: checksum "
