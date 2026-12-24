@@ -73,6 +73,32 @@ GNU make 4.4 is about 1 MB of C, builds with the SDK C compiler, and already has
 
 Order: E0 and B1 in parallel now; E1; E2 and B2 in parallel; E4 last. The numbers 800-809 are reserved here.
 
+## E0 result
+
+Decision: a new `CodeView` control (`src/user/ui/controls/code_view.{h,cpp}`) over the new `Editor::Document`; `TextArea` stays as it is. `CodeView` reuses the pieces around it: `ScrollView`, `TextCache`, `TypeRole::Mono`, `TextInputInfo`/`OnCommit`/`OnPreedit` for IME, `Clipboard`, the caret blink, drag auto-scroll and the semantic `Describe`/`Perform` shape of `TextArea`.
+
+Audit of `TextArea` (1410 lines):
+
+- Has: a Mono type role (16-32 px sizes), line numbers with a gutter, a `Styler` callback run for visible lines only, wrapping off, word and line selection, IME preedit, clipboard, drag auto-scroll, semantic actions.
+- Missing: undo/redo (none in `TextArea` or `TextBuffer`); Tab (it moves the focus and is not insertable); auto-indent; bracket matching.
+- Does not scale: the text is one `std::string` inside `TextBuffer` with `AreaLimit` 256 KiB, so every edit is a memmove of the tail and a 4 MiB file does not fit; the visual line index is a `Text::Flow` built over the whole text (glyph measuring for every line, also with wrapping off), so a 100k-line file costs a full measure pass at `-O0`.
+- Colour: `StyleSpan` carries a `Tone` (8 values, theme-mapped). Enough for keyword, type, string, number, comment, preprocessor and error; no bold or italic. `CodeView` maps `Token` to `Tone` in one table and can take theme colours later.
+- A monospace code view does not need shaping: one advance per code point (tab to the next stop), so columns, hit testing and the caret are arithmetic and cost O(visible lines), not O(text).
+
+`CodeView` interface sketch:
+
+- `SetDocument(Editor::Document*)`, `SetLanguage(Language)`, `SetTabWidth(int)`, `SetShowLineNumbers(bool)`, `SetReadOnly(bool)`.
+- Cursor and selection are byte offsets in the document (`Caret()`, `Anchor()`, `SetCaret(offset, extend)`), a goal column for Up/Down; later a vector of them for multi-cursor.
+- Lexing: per-line `LexState` kept in a vector by line, valid up to a high-water line; an edit on line N re-lexes from N until a line's new state equals the stored one; painting lexes only down to the last visible line.
+- Paint: the visible lines from `Document::Lines`, spans from the lexer coloured through `Tone`, gutter, current-line highlight, selection, caret, bracket-match highlight through a hook `SetBracketMatch(offset, offset)`.
+- Keys: the `TextArea` set plus Tab/Shift+Tab (indent, outdent), Enter with auto-indent, Super+Z/Shift+Z for undo/redo, Super+/ comment toggle; commands call `Document::BeginGroup/EndGroup`, typing uses `Kind::Typing`.
+- Soft wrap is off in v1 (scroll sideways); it can come later as a per-line wrap count over the same line index.
+- Tests: the host scene harness (`tests/unit/scene`) drives keys and pointer events and compares frames; the model, lexer and key commands are tested without it.
+
+Risks: hit testing and IME caret placement are new code (TextArea's are tied to `Text::Flow`); focus order with Tab inserted needs a documented escape (Escape then Tab, as in other editors); the per-line state vector costs 28 bytes a line (3 MB at 100k lines), acceptable.
+
+As built (E1 start): `src/user/editor/document.{h,cpp}` (piece table over loaded and added buffers, flattened past 1024 pieces; undo history stored as text edits so flattening never touches it; line index patched per edit) and `src/user/editor/lexer.{h,cpp}` (C, C++, Swift, CMake, Make, shell, Markdown, JSON; Python, Ninja, TOML, Diff are plain stubs), tests in `tests/unit/user/editor/`. Line lookup is O(log lines); an edit shifts the later line starts, O(lines after the edit).
+
 ## Decisions for the owner
 
 1. Name and form: `code` as a new app next to `notes`, the console `vi` stays. Recommended: yes.

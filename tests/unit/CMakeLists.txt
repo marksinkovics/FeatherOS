@@ -436,6 +436,8 @@ add_executable(featheros_unit_tests
     user/text/segment_tests.cpp
     user/text/shape_tests.cpp
     user/text/text_support.cpp
+    user/editor/document_tests.cpp
+    user/editor/lexer_tests.cpp
     user/utf8_tests.cpp
     user/wickdeep_art_tests.cpp
     libc/address_text_tests.cpp
@@ -859,6 +861,8 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/image/png_decode.cpp"
     "${FEATHEROS_ROOT}/src/user/image/reader.cpp"
     "${FEATHEROS_ROOT}/src/user/init_config.cpp"
+    "${FEATHEROS_ROOT}/src/user/editor/document.cpp"
+    "${FEATHEROS_ROOT}/src/user/editor/lexer.cpp"
     "${FEATHEROS_ROOT}/src/user/init_control.cpp"
     "${FEATHEROS_ROOT}/src/user/init_query.cpp"
     "${FEATHEROS_ROOT}/src/user/sysconf_files.cpp"

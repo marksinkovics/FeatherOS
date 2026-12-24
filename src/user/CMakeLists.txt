@@ -81,6 +81,8 @@ add_library(featheros_user_support STATIC
     power_button.cpp
     admin_actions.cpp
     apps/files/copy.cpp
+    editor/document.cpp
+    editor/lexer.cpp
     apps/files/delete_now.cpp
     apps/files/folder_watch.cpp
     apps/files/format.cpp
