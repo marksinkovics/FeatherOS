@@ -19,7 +19,7 @@ SWIFT_FULL_INPUT = (
     b'echo [[1,2.5],null] | fulljson -c -t "[[double]?]"\n'
     b"fulllife -p glider -s 7x5 -n 3\n"
     b"fullhttp url http://[::1]:81/x/y ./z ?q\n"
-    b"fullhttp url https://example.com\n"
+    b"fullhttp url ftp://example.com\n"
     b"fullswiftbench -n 1\n"
 )
 # life animates until q; Embedded Swift's check animates a glider instead.
@@ -147,7 +147,7 @@ EXPECTED_SWIFT_FULL_OUTPUT = (
     "host ::1\r\nport 81\r\npath /x/y\r\n"
     "./z resolves to http://[::1]:81/x/z\r\n"
     "?q resolves to http://[::1]:81/x/y?q",
-    "fullhttp: https://example.com: only http URLs are supported",
+    "fullhttp: ftp://example.com: only http URLs are supported",
     "life: check 691, 1 run in ",
     "sieve: check 78498, 1 run in ",
     "quicksort: check 2963021034, 1 run in ",

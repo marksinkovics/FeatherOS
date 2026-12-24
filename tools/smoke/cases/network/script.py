@@ -75,7 +75,7 @@ NETWORK_SHELL_INPUT = (
     "fetch http://10.0.2.2:{http_port}/missing\n"
     "fetch -o /tmp/lines http://10.0.2.2:{http_port}/lines\n"
     "wc -l /tmp/lines\ntail -n 1 /tmp/lines\n"
-    "fetch https://featheros.test/\n"
+    "fetch ftp://featheros.test/\n"
     "{fetch_json}"
     # httpd serves a directory in /tmp to fetch over both versions and,
     # through port forwarding, to the harness's HttpdClient. The files hold

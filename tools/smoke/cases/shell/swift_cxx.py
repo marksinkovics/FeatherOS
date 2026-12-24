@@ -9,7 +9,7 @@ SWIFT_CXX_INPUT = (
     b"cxxinterop\n"
     b"gfxcheck\n"
     b"http url http://example.com:8080/a/b/c?q ../d //[::1]/x ?r\n"
-    b"http url https://example.com\n"
+    b"http url ftp://example.com\n"
     b"http request /system/http-request.txt\n"
     b"http response /system/http-response.txt\n"
     b'echo "HTTP/1.1 200 OK" | http response\n'
@@ -44,7 +44,7 @@ EXPECTED_SWIFT_CXX_OUTPUT = (
     "../d resolves to http://example.com:8080/a/d\r\n"
     "//[::1]/x resolves to http://[::1]/x\r\n"
     "?r resolves to http://example.com:8080/a/b/c?r",
-    "http: https://example.com: only http URLs are supported",
+    "http: ftp://example.com: only http URLs are supported",
     "GET /docs/a%20b/../index.html names /docs/index.html "
     "(text/html; charset=utf-8), HTTP/1.1, keep-alive\r\n"
     "HEAD /notes.txt?raw names /notes.txt (text/plain; charset=utf-8), "

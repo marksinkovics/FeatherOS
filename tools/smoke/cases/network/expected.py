@@ -94,7 +94,7 @@ EXPECTED_NETWORK_SHELL_OUTPUT = [
     f"fetch: saved {len(HTTP_LINES)} bytes to /tmp/lines",
     f"{HTTP_LINE_COUNT} /tmp/lines",
     f"line {HTTP_LINE_COUNT - 1}",
-    "fetch: https://featheros.test/: only http URLs are supported",
+    "fetch: ftp://featheros.test/: only http and https URLs are supported",
     HTTPD_HELLO.decode().strip(),
     HTTPD_DOCS_INDEX.decode().strip(),
     "SPACED OUT",
