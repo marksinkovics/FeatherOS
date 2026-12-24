@@ -19,10 +19,10 @@ ERRORS = ("clang: error", "error:", "ld.lld: error", "LLVM ERROR")
 # Lowest passing limits measured in 500-page steps (docs/limits.md); the
 # matrix runs a little above them. The environment variables are comma lists
 # for sweeping, see docs/plans/l3-clangxx.md.
-OPT_PAGES = {"x86_64": 29400, "aarch64": 27900}
-OPT_LINK_PAGES = {"x86_64": 16800, "aarch64": 15750}
+OPT_PAGES = {"x86_64": 30900, "aarch64": 29400}
+OPT_LINK_PAGES = {"x86_64": 17650, "aarch64": 16600}
 REAL_PAGES = {"x86_64": 25800, "aarch64": 24200}
-REAL_LINK_PAGES = {"x86_64": 16800, "aarch64": 15750}
+REAL_LINK_PAGES = {"x86_64": 17650, "aarch64": 16600}
 LEVELS = ("O1", "O2", "O3", "Os", "g")
 FLAGS = {"O1": "-O1", "O2": "-O2", "O3": "-O3", "Os": "-Os", "g": "-g"}
 OPT_SOURCE = """#include <stdio.h>

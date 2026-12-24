@@ -21,9 +21,9 @@ TRIPLE = {
 # link: 16,000 and 14,500. When swift-frontend, ld.lld, the SDK or libc change,
 # sweep again with SWIFT_EMB_COMPILE_PAGES and SWIFT_EMB_LINK_PAGES (comma
 # separated lists, one boot).
-COMPILE_PAGES = {"x86_64": 41000, "aarch64": 38850}
-BIG_COMPILE_PAGES = {"x86_64": 46200, "aarch64": 44100}
-LINK_PAGES = {"x86_64": 16800, "aarch64": 15250}
+COMPILE_PAGES = {"x86_64": 45100, "aarch64": 42750}
+BIG_COMPILE_PAGES = {"x86_64": 50100, "aarch64": 47800}
+LINK_PAGES = {"x86_64": 17350, "aarch64": 15750}
 DONE = "swift-emb-done"
 SOURCE = """@main
 struct Hello {
@@ -243,7 +243,7 @@ class SwiftFull(SwiftEmbedded):
     compile_response = FULL_COMPILE_RESPONSE_FILE
     link_response = FULL_LINK_RESPONSE_FILE
     full = True
-    compile_pages = {"x86_64": 41000, "aarch64": 42000}
+    compile_pages = {"x86_64": 45550, "aarch64": 46650}
     link_pages = {"x86_64": 52500, "aarch64": 68300}
     image_name = "swift-full.img"
     passed = "swift-frontend compiled a full-Swift file, ld.lld linked it"

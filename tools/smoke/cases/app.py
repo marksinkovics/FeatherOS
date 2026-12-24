@@ -11,6 +11,17 @@ from smoke.cases.base import SHELL_TIMEOUT_SECONDS, Case, SkipCase
 from smoke.script import Lines
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def RunCaptured(command):
+    result = subprocess.run(command, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise SystemExit(
+            f"{' '.join(command)} failed ({result.returncode}):\n"
+            f"{result.stdout[-4000:]}\n{result.stderr[-4000:]}"
+        )
+
+
 DONE = "app-case-done"
 GUI_SCRIPT_PATH = "/tmp/feather-gui"
 # A window program (feather's gui template): `uitest` waits for its button,
@@ -172,7 +183,7 @@ class Sdk(App):
         source = getattr(self, "source", None) or (
             REPO_ROOT / "tests" / "sdk" / "hello"
         )
-        subprocess.run(
+        RunCaptured(
             [
                 "cmake",
                 "-S",
@@ -184,15 +195,9 @@ class Sdk(App):
                 f"-DCMAKE_TOOLCHAIN_FILE={toolchain}",
                 "-DCMAKE_BUILD_TYPE=Debug",
                 *self.cmake_options,
-            ],
-            check=True,
-            capture_output=True,
+            ]
         )
-        subprocess.run(
-            ["cmake", "--build", str(self.built)],
-            check=True,
-            capture_output=True,
-        )
+        RunCaptured(["cmake", "--build", str(self.built)])
         super().Start()
 
     def Stop(self):

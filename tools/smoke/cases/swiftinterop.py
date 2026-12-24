@@ -32,7 +32,7 @@ CXX_ARCHIVES = (
 COMPILE_PAGES = {"x86_64": 67200, "aarch64": 64050}
 LINK_PAGES = {"x86_64": 43050, "aarch64": 42000}
 GUI_COMPILE_PAGES = {"x86_64": 72450, "aarch64": 69300}
-GUI_LINK_PAGES = {"x86_64": 77700, "aarch64": 79800}
+GUI_LINK_PAGES = {"x86_64": 82000, "aarch64": 84200}
 
 
 class SwiftInterop(SwiftFull):

@@ -23,8 +23,8 @@ EXPECTED = (
 )
 # Sampled peaks plus 5 percent (docs/plans/d5-ondevice-build.md): the
 # toolkit's headers push the compile, and lld maps the 37 MB library.
-COMPILE_PAGES = {"x86_64": 31950, "aarch64": 31350}
-LINK_PAGES = {"x86_64": 29400, "aarch64": 29200}
+COMPILE_PAGES = {"x86_64": 33500, "aarch64": 32900}
+LINK_PAGES = {"x86_64": 31400, "aarch64": 31200}
 STRIP = {"x86_64": "x86_64-elf-strip", "aarch64": "aarch64-elf-strip"}
 
 

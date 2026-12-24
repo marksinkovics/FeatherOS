@@ -134,7 +134,7 @@ class SwiftPackage(SwiftFull):
 
 # Measured floor plus 5%: docs/plans/l4-swift-gaps.md.
 TOOLKIT_COMPILE_PAGES = {"x86_64": 84600, "aarch64": 81800}
-TOOLKIT_LINK_PAGES = {"x86_64": 77700, "aarch64": 79800}
+TOOLKIT_LINK_PAGES = {"x86_64": 82000, "aarch64": 84200}
 
 
 class SwiftToolkitDirect(SwiftGuiDevice):
