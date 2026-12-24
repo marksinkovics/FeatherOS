@@ -66,11 +66,20 @@ TEST_CASE("spawn requests pass other paths on for the kernel to resolve")
     REQUIRE(line == "\"/tmp/my tool\" x");
 }
 
+TEST_CASE("spawn requests quote and escape double quotes and backslashes")
+{
+    std::string line;
+    REQUIRE(Build("cc", {"cc", "-DNAME=\"x\"", "a\\b", "c d\\"}, &line) ==
+            SpawnRequestResult::Done);
+    REQUIRE(line == "cc \"-DNAME=\\\"x\\\"\" a\\b \"c d\\\\\"");
+    REQUIRE(Build("/tmp/\"x\"", {"x"}, &line) == SpawnRequestResult::Done);
+    REQUIRE(line == "\"/tmp/\\\"x\\\"\"");
+}
+
 TEST_CASE("spawn requests reject paths and arguments the kernel cannot run")
 {
     std::string line;
     REQUIRE(Build("", {"x"}, &line) == SpawnRequestResult::NotFound);
-    REQUIRE(Build("/tmp/\"x\"", {"x"}, &line) == SpawnRequestResult::Invalid);
     // The command line holds 16383 characters and 128 words, the command name included.
     const uint64_t most = FeatherOS::User::MaximumCommandLineLength - 1;
     REQUIRE(most == 16383);
@@ -82,7 +91,6 @@ TEST_CASE("spawn requests reject paths and arguments the kernel cannot run")
     const std::string long_path = "/" + std::string(most - 1, 'p');
     REQUIRE(Build(long_path.c_str(), {"x"}, &line) == SpawnRequestResult::Done);
     REQUIRE(Build((long_path + "q").c_str(), {"x"}, &line) == SpawnRequestResult::TooBig);
-    REQUIRE(Build("echo", {"echo", "say \"hi\""}, &line) == SpawnRequestResult::Invalid);
     std::vector<std::string> words(FeatherOS::User::MaximumArgumentCount, "w");
     std::vector<char*> argv;
     for (std::string& word : words)

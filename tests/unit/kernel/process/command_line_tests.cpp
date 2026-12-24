@@ -69,6 +69,28 @@ TEST_CASE("double quotes group words and are dropped")
     Split("cat \"open", SplitResult::UnclosedQuote);
 }
 
+TEST_CASE("the kernel unescapes quotes and backslashes inside double quotes")
+{
+    REQUIRE(KernelSplit("cc \"-DN=\\\"x\\\"\" a\\b \"c d\\\\\"") ==
+            std::vector<std::string>{"cc", "-DN=\"x\"", "a\\b", "c d\\"});
+}
+
+TEST_CASE("quotes and backslashes in arguments survive posix_spawn and the kernel")
+{
+    const std::vector<std::string> words = {"cc",       "-DNAME=\"x\"", "a\\b", "c d\\",
+                                            "say \"hi\" there", "\"", ""};
+    std::vector<char*> argv;
+    for (const std::string& word : words)
+    {
+        argv.push_back(const_cast<char*>(word.c_str()));
+    }
+    argv.push_back(nullptr);
+    char command_line[FeatherOS::User::MaximumCommandLineLength];
+    REQUIRE(FeatherOS::LibC::BuildCommandLine(argv[0], argv.data(), command_line) ==
+            FeatherOS::LibC::SpawnRequestResult::Done);
+    REQUIRE(KernelSplit(command_line) == words);
+}
+
 TEST_CASE("the shell refuses more words than the kernel accepts")
 {
     std::string line = "echo";

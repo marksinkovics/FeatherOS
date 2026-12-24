@@ -62,6 +62,7 @@ TOGGLES = (
     "MAKE_TEST",
     "CMAKE_TEST",
     "CMAKE_C_TEST",
+    "PARALLEL_BUILD_TEST",
     "USERLAND_TEST",
     "SH_TEST",
     "ONDEVICE_BUILD_TEST",
@@ -974,6 +975,8 @@ CASES = [
     *Both(790, "perf", PERF_TEST=ON),
     # Big programs fill read-only segments from page faults.
     *Both(810, "lazy_elf", LAZY_ELF_TEST=ON),
+    # make -j4 and ninja -j4 equal the serial build; quotes in arguments.
+    *Both(812, "parallel_build", PARALLEL_BUILD_TEST=ON),
     # The swift-syntax macro plugin answers the plugin protocol (L4).
     *Both(690, "swift_plugin", SWIFT_PLUGIN_TEST=ON),
     # swift-frontend starts from the toolchain disk (L4 0c).
@@ -1311,6 +1314,12 @@ LLVM_TOOL_ACTIONS = (
     ("CMAKE_C_TEST", "llvm-tools"),
     ("CMAKE_C_TEST", "ninja"),
     ("CMAKE_C_TEST", "cmake"),
+    ("PARALLEL_BUILD_TEST", "sdk"),
+    ("PARALLEL_BUILD_TEST", "clang"),
+    ("PARALLEL_BUILD_TEST", "lld"),
+    ("PARALLEL_BUILD_TEST", "llvm-tools"),
+    ("PARALLEL_BUILD_TEST", "ninja"),
+    ("PARALLEL_BUILD_TEST", "make"),
     ("USERLAND_TEST", "sdk"),
     ("USERLAND_TEST", "clang"),
     ("USERLAND_TEST", "lld"),

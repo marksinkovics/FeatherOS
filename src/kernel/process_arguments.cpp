@@ -47,9 +47,17 @@ bool BuildProgramArguments(const char* command_line, uint64_t user_address,
         arguments->argument_values[arguments->argument_count++] =
             reinterpret_cast<const char*>(storage_address + storage_length);
         // Double quotes group words, so "my notes.txt" is one argument; the quotes are dropped.
+        // Inside quotes, \" and \\ stand for a literal quote and backslash.
         bool quoted = false;
         while (index < length && (quoted || command_line[index] != ' '))
         {
+            if (quoted && command_line[index] == '\\' && index + 1 < length &&
+                (command_line[index + 1] == '"' || command_line[index + 1] == '\\'))
+            {
+                arguments->argument_storage[storage_length++] = command_line[index + 1];
+                index += 2;
+                continue;
+            }
             if (command_line[index] == '"')
             {
                 quoted = !quoted;

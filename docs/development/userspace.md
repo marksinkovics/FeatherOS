@@ -221,7 +221,7 @@ Supported so far:
   - `strftime` (the C locale, header-only in `src/libc/time_format.h`), `asctime`, `ctime`
   - `clock_gettime` (`CLOCK_REALTIME` to the second, `CLOCK_MONOTONIC` in nanoseconds, about 1 µs fine), `nanosleep`
 - `spawn.h` and `sys/wait.h`:
-  - `posix_spawn`/`posix_spawnp` build the kernel's one-line command from `path` and `argv`, so an argument cannot hold a double quote; `argv[0]` becomes the path, or the bare name for a program in `/system` (so a program found in `/bin` gets `/bin/<name>`). `posix_spawnp` searches `PATH` (`/bin:/sbin:/system` when unset).
+  - `posix_spawn`/`posix_spawnp` build the kernel's one-line command from `path` and `argv`, quoting an argument that holds a space, a double quote or nothing and escaping `"` and `\` inside the quotes (`src/libc/spawn_request.cpp`; the kernel parser in `src/kernel/process_arguments.cpp` reads `\"` and `\\` only inside quotes, so a backslash elsewhere stays literal); `argv[0]` becomes the path, or the bare name for a program in `/system` (so a program found in `/bin` gets `/bin/<name>`). `posix_spawnp` searches `PATH` (`/bin:/sbin:/system` when unset).
   - File actions and attributes can be initialized but hold nothing.
   - `waitpid`/`wait` use the Linux status encoding, with a CPU exception reported as signal 11 and Ctrl+C as signal 2.
   - `waitpid(-1, …)` polls the children `posix_spawn` started every 10 ms.

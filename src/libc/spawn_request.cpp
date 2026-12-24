@@ -30,11 +30,7 @@ SpawnRequestResult PutWord(LineWriter* writer, const char* word)
     bool quoted = *word == '\0';
     for (const char* character = word; *character != '\0'; ++character)
     {
-        if (*character == '"')
-        {
-            return SpawnRequestResult::Invalid;
-        }
-        quoted = quoted || *character == ' ';
+        quoted = quoted || *character == ' ' || *character == '"';
     }
     if (quoted && !writer->Put('"'))
     {
@@ -42,6 +38,10 @@ SpawnRequestResult PutWord(LineWriter* writer, const char* word)
     }
     for (const char* character = word; *character != '\0'; ++character)
     {
+        if (quoted && (*character == '"' || *character == '\\') && !writer->Put('\\'))
+        {
+            return SpawnRequestResult::TooBig;
+        }
         if (!writer->Put(*character))
         {
             return SpawnRequestResult::TooBig;

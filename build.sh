@@ -112,6 +112,7 @@ _usage() {
     printf 'ONDEVICE_BUILD_TEST=ON builds a six-file C++ project (tests/ondevice, tools/smoke/ondevice_project.py) on the device: ninja -j1 drives clang++, llvm-ar and ld.lld, the two programs run, and a header edit rebuilds only its dependents.\n'
     printf 'USERLAND_TEST=ON extracts a zlib source tarball on the toolchain disk with the on-device tar and gzip, runs its configure, builds it with make and cc, and runs its tests (needs the make and zlib actions).\n'
     printf 'CMAKE_TEST=ON puts cmake (built by the cmake action, tools/cmake/), ninja and the dev-ux toolchain on the FEATHERTOOLS disk and configures and builds a C++ project (a library, an executable and a custom command) with cmake -G Ninja; CMAKE_C_TEST=ON does the same for a C project.\n'
+    printf 'PARALLEL_BUILD_TEST=ON builds a nine-file C project on the FEATHERTOOLS disk with make and ninja at -j1 and -j4, compares the executables, prints the times and checks quotes through system, popen and posix_spawn.\n'
     printf 'MAKE_TEST=ON puts make (built by the make action, tools/make/) and the dev-ux toolchain on the FEATHERTOOLS disk and builds a three-file C program from a Makefile with make, then checks an incremental rebuild and make -j2.\n'
     printf 'NINJA_TEST=ON puts ninja (built by the ninja action, tools/ninja/) on the FEATHERTOOLS disk and runs it: --version, an exported build.ninja whose rules run cp and cat, a second run with nothing to do, and -t clean.\n'
     printf 'CLANG_BIG_TEST=ON is CLANG_LINK_TEST with a generated 2000-function C file.\n'
@@ -1581,6 +1582,9 @@ smoke_test() {
     if _is_on "${CMAKE_C_TEST:-OFF}"; then
         smoke_args+=(--expect-cmakec)
     fi
+    if _is_on "${PARALLEL_BUILD_TEST:-OFF}"; then
+        smoke_args+=(--expect-parallel-build)
+    fi
     if _is_on "${USERLAND_TEST:-OFF}"; then
         smoke_args+=(--expect-userland)
     fi
@@ -1980,7 +1984,8 @@ for action in "${ACTIONS[@]}"; do
             if _is_on "${GIT_TEST:-OFF}" || _is_on "${CODE_CHECK_TEST:-OFF}"; then
                 git_port
             fi
-            if _is_on "${MAKE_TEST:-OFF}" || _is_on "${USERLAND_TEST:-OFF}"; then
+            if _is_on "${MAKE_TEST:-OFF}" || _is_on "${USERLAND_TEST:-OFF}" \
+                || _is_on "${PARALLEL_BUILD_TEST:-OFF}"; then
                 make_port
             fi
             if _is_on "${CMAKE_TEST:-OFF}" || _is_on "${CMAKE_C_TEST:-OFF}"; then
@@ -2027,7 +2032,7 @@ for action in "${ACTIONS[@]}"; do
                 || _is_on "${ONDEVICE_TOOLKIT_TEST:-OFF}" || _is_on "${DEV_UX_TEST:-OFF}" \
                 || _is_on "${CODE_BUILD_TEST:-OFF}" || _is_on "${CODE_CHECK_TEST:-OFF}" \
                 || _is_on "${BINTOOLS_TEST:-OFF}" || _is_on "${PERF_TEST:-OFF}" \
-                || _is_on "${LAZY_ELF_TEST:-OFF}"; then
+                || _is_on "${LAZY_ELF_TEST:-OFF}" || _is_on "${PARALLEL_BUILD_TEST:-OFF}"; then
                 clang
             fi
             if _is_on "${BINTOOLS_TEST:-OFF}"; then
@@ -2035,7 +2040,7 @@ for action in "${ACTIONS[@]}"; do
             fi
             if _is_on "${ONDEVICE_BUILD_TEST:-OFF}" || _is_on "${ONDEVICE_REAL_TEST:-OFF}" || _is_on "${ONDEVICE_TOOLKIT_TEST:-OFF}" \
                 || _is_on "${DEV_UX_TEST:-OFF}" || _is_on "${CODE_BUILD_TEST:-OFF}" \
-                || _is_on "${CODE_CHECK_TEST:-OFF}"; then
+                || _is_on "${CODE_CHECK_TEST:-OFF}" || _is_on "${PARALLEL_BUILD_TEST:-OFF}"; then
                 llvm_tools
                 ninja_port
             fi
@@ -2046,7 +2051,7 @@ for action in "${ACTIONS[@]}"; do
                 || _is_on "${ONDEVICE_REAL_TEST:-OFF}" || _is_on "${ONDEVICE_TOOLKIT_TEST:-OFF}" \
                 || _is_on "${DEV_UX_TEST:-OFF}" || _is_on "${BINTOOLS_TEST:-OFF}" \
                 || _is_on "${CODE_BUILD_TEST:-OFF}" || _is_on "${CODE_CHECK_TEST:-OFF}" || _is_on "${PERF_TEST:-OFF}" \
-                || _is_on "${LAZY_ELF_TEST:-OFF}"; then
+                || _is_on "${LAZY_ELF_TEST:-OFF}" || _is_on "${PARALLEL_BUILD_TEST:-OFF}"; then
                 sdk
                 lld
             fi

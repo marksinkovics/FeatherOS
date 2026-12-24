@@ -53,6 +53,7 @@ from smoke.cases.ondevice_build import OndeviceBuild
 from smoke.cases.ondevice_real import OndeviceReal
 from smoke.cases.ondevice_toolkit import OndeviceToolkit
 from smoke.cases.panic import Panic
+from smoke.cases.parallel_build import ParallelBuild
 from smoke.cases.pci import Pci
 from smoke.cases.perf import Perf
 from smoke.cases.pixels import Pixels
@@ -359,6 +360,12 @@ SWITCHES = {
         "a custom command, then run it",
     ),
     "cmakec": (CmakeC, "The same with a C project (./build.sh cmake, ninja)"),
+    "parallel-build": (
+        ParallelBuild,
+        "Build a nine-file C project with make and ninja at -j1 and -j4 on "
+        "the toolchain disk: equal executables, timings, and quotes passed "
+        "through system, popen and posix_spawn",
+    ),
     "zlib": (
         Zlib,
         "Run ztest (./build.sh zlib) from the toolchain disk: checksum "
