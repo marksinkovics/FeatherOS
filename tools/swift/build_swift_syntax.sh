@@ -10,6 +10,8 @@ REPO_ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd)"
 ARCH="$1" SWIFTC="$2" BUILD="$(cd -- "$3" && pwd)" OPT="${4:-Onone}"
 SRC="${SWIFT_SYNTAX_SRC:-$REPO_ROOT/deps/swift-syntax}/Sources"
 BIN="$(dirname -- "$SWIFTC")"
+# The driver otherwise finds build/<arch>/swift-frontend (the on-device binary) for its dependency scanner.
+export SWIFT_DRIVER_SWIFT_FRONTEND_EXEC="$BIN/swift-frontend"
 RT="$BUILD/src/user/swift_runtime"
 OUT="$BUILD/swift-syntax/$OPT"
 case "$ARCH" in
