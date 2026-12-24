@@ -1505,7 +1505,7 @@ istream& operator>>(istream& stream, __quoted value)
     istream::sentry guard(stream);
     if (!guard)
         return stream;
-    char c;
+    char c = 0;
     stream.get(c);
     if (c != value.delimiter)
     {
