@@ -534,3 +534,8 @@ These need kernel features that do not exist yet. Each one is planned in [roadma
 | `getpwent`, enforcement of owners and modes, names in `chown` | The ids and rights are in the kernel (`getuid` and the `set*id` calls work); ext2, ext3 and ext4 store owners and modes and `chmod`, `chown`, `lchown` and `umask` change them, but nothing checks them yet | `docs/plans/rights.md` |
 | `select` | `poll` does the same job | Not scheduled |
 | Dynamic linking (`dlopen`, `dlsym` and `dlclose` declared in `dlfcn.h`, always fail) | Static PIEs only | Not scheduled |
+
+## Added by the userland audit
+
+- `getopt` (`unistd.h`, with `optarg`, `optind`, `opterr`, `optopt`; `optind = 0` restarts; no GNU argument permutation, no `getopt_long`).
+- `popen`, `pclose` (`stdio.h`; at most 32 open at once) and `system` (`stdlib.h`): all run `sh -c` through `posix_spawnp`.

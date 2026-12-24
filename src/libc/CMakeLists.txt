@@ -60,6 +60,8 @@ add_library(featheros_c STATIC
     poll.cpp
     pthread.cpp
     regex.cpp
+    getopt.cpp
+    process_stream.cpp
     regex_engine.cpp
     resource.cpp
     thread_keys.cpp

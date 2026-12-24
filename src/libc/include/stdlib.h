@@ -76,6 +76,8 @@ void* bsearch(const void* key, const void* base, size_t count, size_t size,
 
 // The absolute path of an existing file, with every symbolic link, ".", ".." and repeated '/'
 // resolved, in resolved (PATH_MAX bytes) or, when that is null, in a buffer from malloc.
+// Runs command through sh -c and returns the wait status; null asks whether a shell exists.
+int system(const char* command);
 char* realpath(const char* path, char* resolved);
 
 // Replace the six trailing 'X' of path with letters and digits so that the name is new, then

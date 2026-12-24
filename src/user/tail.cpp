@@ -18,7 +18,21 @@ int main(int argc, char** argv)
     }
     unsigned long long limit = 10;
     int first = 1;
-    if (argc > 2 && strcmp(argv[1], "-n") == 0)
+    const char* attached = argc > 1 && argv[1][0] == '-' ? argv[1] + 1 : nullptr;
+    if (attached != nullptr && attached[0] == 'n' && attached[1] != '\0')
+    {
+        ++attached;
+    }
+    if (attached != nullptr && attached[0] >= '0' && attached[0] <= '9')
+    {
+        if (!FeatherOS::User::ParseUnsigned(attached, &limit) || limit > 100000)
+        {
+            puts("usage: tail [-n lines] [file...]");
+            return 1;
+        }
+        first = 2;
+    }
+    else if (argc > 2 && strcmp(argv[1], "-n") == 0)
     {
         if (!FeatherOS::User::ParseUnsigned(argv[2], &limit) || limit > 100000)
         {

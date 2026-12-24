@@ -103,6 +103,7 @@ _usage() {
     printf 'BINTOOLS_TEST=ON boots a FEATHERTOOLS disk with the LLVM binary utilities (llvm-tools action) and runs nm, objdump, size, readelf, strip, ranlib and cxxfilt on an object compiled on the device, then symbolises a crash address with symbolizer and addr2line.\n'
     printf 'ONDEVICE_TOOLKIT_TEST=ON builds the GUI template (tools/sdk/templates/gui) on the device with ninja against the SDK toolkit library, starts it under the compositor and presses its button with uitest.\n'
     printf 'ONDEVICE_BUILD_TEST=ON builds a six-file C++ project (tests/ondevice, tools/smoke/ondevice_project.py) on the device: ninja -j1 drives clang++, llvm-ar and ld.lld, the two programs run, and a header edit rebuilds only its dependents.\n'
+    printf 'USERLAND_TEST=ON extracts a zlib source tarball on the toolchain disk with the on-device tar and gzip, runs its configure, builds it with make and cc, and runs its tests (needs the make and zlib actions).\n'
     printf 'MAKE_TEST=ON puts make (built by the make action, tools/make/) and the dev-ux toolchain on the FEATHERTOOLS disk and builds a three-file C program from a Makefile with make, then checks an incremental rebuild and make -j2.\n'
     printf 'NINJA_TEST=ON puts ninja (built by the ninja action, tools/ninja/) on the FEATHERTOOLS disk and runs it: --version, an exported build.ninja whose rules run cp and cat, a second run with nothing to do, and -t clean.\n'
     printf 'CLANG_BIG_TEST=ON is CLANG_LINK_TEST with a generated 2000-function C file.\n'
@@ -1477,6 +1478,9 @@ smoke_test() {
     if _is_on "${MAKE_TEST:-OFF}"; then
         smoke_args+=(--expect-make)
     fi
+    if _is_on "${USERLAND_TEST:-OFF}"; then
+        smoke_args+=(--expect-userland)
+    fi
     if _is_on "${SH_TEST:-OFF}"; then
         smoke_args+=(--expect-sh)
     fi
@@ -1864,7 +1868,7 @@ for action in "${ACTIONS[@]}"; do
             if _is_on "${GIT_TEST:-OFF}"; then
                 git_port
             fi
-            if _is_on "${MAKE_TEST:-OFF}"; then
+            if _is_on "${MAKE_TEST:-OFF}" || _is_on "${USERLAND_TEST:-OFF}"; then
                 make_port
             fi
             if _is_on "${LLD_TEST:-OFF}" || _is_on "${SWIFT_EMBEDDED_TEST:-OFF}" \

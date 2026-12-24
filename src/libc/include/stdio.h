@@ -53,6 +53,10 @@ int getc(FILE* stream);
 int getchar(void);
 int ungetc(int character, FILE* stream);
 char* fgets(char* buffer, int size, FILE* stream);
+// Runs command through sh -c with its standard output ("r") or input ("w") on the stream.
+FILE* popen(const char* command, const char* mode);
+// Closes a popen stream and returns the child's wait status.
+int pclose(FILE* stream);
 ssize_t getline(char** line, size_t* capacity, FILE* stream);
 int fputc(int character, FILE* stream);
 int putc(int character, FILE* stream);

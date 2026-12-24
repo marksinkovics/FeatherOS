@@ -97,6 +97,7 @@ from smoke.cases.usb_storage_hotplug import UsbStorageHotplug
 from smoke.cases.usb_storage_large import UsbStorageLarge
 from smoke.cases.usb_tablet import UsbTablet
 from smoke.cases.user_preemption import UserPreemption
+from smoke.cases.userland import Userland
 from smoke.cases.wm import Wm
 from smoke.cases.zlib import Zlib
 
@@ -321,6 +322,12 @@ SWITCHES = {
         Git,
         "Run git (./build.sh git) from the toolchain disk: init, config, add, "
         "commit, log, status, diff, branch and checkout in a repository",
+    ),
+    "userland": (
+        Userland,
+        "Extract a zlib source tarball with the on-device tar and gzip, run "
+        "its configure with sh, sed and grep, build it with make and cc, and "
+        "run its tests (./build.sh make, zlib)",
     ),
     "make": (
         Make,

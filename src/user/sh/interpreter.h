@@ -48,6 +48,7 @@ struct State
     std::string name = "sh";
     Options options;
     int last_status = 0;
+    size_t getopts_offset = 0;
 };
 
 class Shell : public ExpansionHost
@@ -130,6 +131,8 @@ private:
     int BuiltinEcho(const std::vector<std::string>& words, const Io& io);
     int BuiltinPrintf(const std::vector<std::string>& words, const Io& io);
     int BuiltinRead(const std::vector<std::string>& words, const Io& io);
+    int BuiltinGetopts(const std::vector<std::string>& words, const Io& io);
+    int BuiltinUmask(const std::vector<std::string>& words, const Io& io);
     int BuiltinCd(const std::vector<std::string>& words, const Io& io);
     int BuiltinSet(const std::vector<std::string>& words, const Io& io);
     int BuiltinExport(const std::vector<std::string>& words, const Io& io, bool export_it);

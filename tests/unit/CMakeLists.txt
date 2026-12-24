@@ -252,6 +252,7 @@ add_executable(featheros_unit_tests
     user/auth_elevate_tests.cpp
     user/auth_first_accounts_tests.cpp
     user/auth_hash_tests.cpp
+    user/tools/tools_tests.cpp
     user/auth_job_tests.cpp
     user/auth_login_tests.cpp
     user/auth_migration_tests.cpp
@@ -904,6 +905,13 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/link_shim.cpp"
     "${FEATHEROS_ROOT}/src/user/swiftc_plan.cpp"
     "${FEATHEROS_ROOT}/src/user/text_tools.cpp"
+    "${FEATHEROS_ROOT}/src/user/tools/sed_engine.cpp"
+    "${FEATHEROS_ROOT}/src/user/tools/awk_engine.cpp"
+    "${FEATHEROS_ROOT}/src/user/tools/gzip_codec.cpp"
+    "${FEATHEROS_ROOT}/src/user/tools/diff_engine.cpp"
+    "${FEATHEROS_ROOT}/src/user/tools/tar_format.cpp"
+    "${FEATHEROS_ROOT}/src/user/tools/find_expr.cpp"
+    "${FEATHEROS_ROOT}/src/user/tools/text_ops.cpp"
     "${FEATHEROS_ROOT}/src/user/tool_launcher.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/admin_dialog.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/admin_runner.cpp"

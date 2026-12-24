@@ -4,23 +4,178 @@
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <ctype.h>
 #include <string.h>
 
-constexpr char Help[] = "usage: sort [-rnu] [file...]\n"
+#include <string>
+#include <vector>
+
+constexpr char Help[] = "usage: sort [-rnufb] [-t sep] [-k start[,end][nr]] [file...]\n"
                         "Prints the lines of the files, or of its input, in order: -r reverses\n"
-                        "it, -n orders by each line's leading number, -u drops repeated lines.";
+                        "it, -n orders by each line's leading number, -u drops repeated lines,\n"
+                        "-f ignores case, -b ignores leading blanks of a field. -k orders by the\n"
+                        "fields start through end (1-based, split at -t or at blanks); several -k\n"
+                        "give tie-breakers.";
 
 namespace
 {
 
+struct Key
+{
+    int start = 1;
+    int end = 0;
+    bool numeric = false;
+    bool reverse = false;
+    bool fold = false;
+    bool blanks = false;
+};
+
 bool reverse = false;
 bool numeric = false;
+bool fold = false;
+bool unique = false;
+bool blanks = false;
+int separator = -1;
+std::vector<Key> keys;
+
+std::string ExtractKey(const char* line, const Key& key)
+{
+    const size_t length = strlen(line);
+    size_t begin = 0;
+    size_t finish = length;
+    size_t field = 1;
+    size_t position = 0;
+    bool began = key.start <= 1;
+    while (position <= length)
+    {
+        size_t field_begin = position;
+        if (separator < 0)
+        {
+            while (field_begin < length && isblank(static_cast<unsigned char>(line[field_begin])))
+            {
+                ++field_begin;
+            }
+        }
+        size_t field_end = field_begin;
+        while (field_end < length &&
+               (separator < 0 ? !isblank(static_cast<unsigned char>(line[field_end]))
+                              : line[field_end] != separator))
+        {
+            ++field_end;
+        }
+        if (field == static_cast<size_t>(key.start))
+        {
+            begin = separator < 0 ? field_begin : position;
+            began = true;
+        }
+        if (key.end > 0 && field == static_cast<size_t>(key.end))
+        {
+            finish = field_end;
+            break;
+        }
+        if (field_end >= length)
+        {
+            break;
+        }
+        position = field_end + 1;
+        ++field;
+    }
+    if (!began || begin > finish)
+    {
+        return std::string();
+    }
+    std::string text(line + begin, finish - begin);
+    if (key.blanks)
+    {
+        size_t skip = 0;
+        while (skip < text.size() && isblank(static_cast<unsigned char>(text[skip])))
+        {
+            ++skip;
+        }
+        text.erase(0, skip);
+    }
+    return text;
+}
+
+int CompareText(const std::string& left, const std::string& right, bool by_number, bool ignore_case)
+{
+    if (ignore_case)
+    {
+        std::string a = left;
+        std::string b = right;
+        for (char& letter : a)
+        {
+            letter = static_cast<char>(toupper(static_cast<unsigned char>(letter)));
+        }
+        for (char& letter : b)
+        {
+            letter = static_cast<char>(toupper(static_cast<unsigned char>(letter)));
+        }
+        return FeatherOS::User::CompareLines(a.c_str(), b.c_str(), by_number);
+    }
+    return FeatherOS::User::CompareLines(left.c_str(), right.c_str(), by_number);
+}
 
 int CompareEntries(const void* left, const void* right)
 {
-    const int order = FeatherOS::User::CompareLines(*static_cast<char* const*>(left),
-                                                    *static_cast<char* const*>(right), numeric);
+    const char* a = *static_cast<char* const*>(left);
+    const char* b = *static_cast<char* const*>(right);
+    for (const Key& key : keys)
+    {
+        const int order =
+            CompareText(ExtractKey(a, key), ExtractKey(b, key), key.numeric, key.fold);
+        if (order != 0)
+        {
+            return key.reverse ? -order : order;
+        }
+    }
+    int order = 0;
+    if (keys.empty())
+    {
+        order = CompareText(a, b, numeric, fold);
+        return reverse ? -order : order;
+    }
+    if (unique)
+    {
+        return 0;
+    }
+    order = strcmp(a, b);
     return reverse ? -order : order;
+}
+
+bool ParseKey(const char* text, Key* key)
+{
+    char* end = nullptr;
+    key->start = static_cast<int>(strtol(text, &end, 10));
+    if (key->start < 1)
+    {
+        return false;
+    }
+    if (*end == ',')
+    {
+        key->end = static_cast<int>(strtol(end + 1, &end, 10));
+    }
+    for (; *end != '\0'; ++end)
+    {
+        switch (*end)
+        {
+        case 'n':
+            key->numeric = true;
+            break;
+        case 'r':
+            key->reverse = true;
+            break;
+        case 'f':
+            key->fold = true;
+            break;
+        case 'b':
+            key->blanks = true;
+            break;
+        default:
+            return false;
+        }
+    }
+    return true;
 }
 
 // Reads every line of file into lines, growing it as needed; false when out of memory.
@@ -77,17 +232,77 @@ int main(int argc, char** argv)
         puts(Help);
         return 0;
     }
-    bool letters[128] = {};
-    char bad = 0;
-    const int first = FeatherOS::User::ParseFlags(argc, argv, "rnu", letters, &bad);
-    if (first < 0)
+    int first = 1;
+    for (; first < argc && argv[first][0] == '-' && argv[first][1] != '\0'; ++first)
     {
-        printf("sort: unknown option -%c\n", bad);
-        return 1;
+        if (strcmp(argv[first], "--") == 0)
+        {
+            ++first;
+            break;
+        }
+        for (const char* letter = argv[first] + 1; *letter != '\0'; ++letter)
+        {
+            if (*letter == 'k' || *letter == 't')
+            {
+                const char* value = letter[1] != '\0' ? letter + 1 : nullptr;
+                if (value == nullptr)
+                {
+                    value = ++first < argc ? argv[first] : nullptr;
+                }
+                if (value == nullptr || (*letter == 't' && value[0] == '\0'))
+                {
+                    printf("sort: option -%c needs an argument\n", *letter);
+                    return 1;
+                }
+                if (*letter == 't')
+                {
+                    separator = static_cast<unsigned char>(value[0]);
+                }
+                else
+                {
+                    Key key;
+                    if (!ParseKey(value, &key))
+                    {
+                        printf("sort: bad key %s\n", value);
+                        return 1;
+                    }
+                    keys.push_back(key);
+                }
+                break;
+            }
+            switch (*letter)
+            {
+            case 'r':
+                reverse = true;
+                break;
+            case 'n':
+                numeric = true;
+                break;
+            case 'u':
+                unique = true;
+                break;
+            case 'f':
+                fold = true;
+                break;
+            case 'b':
+                blanks = true;
+                break;
+            default:
+                printf("sort: unknown option -%c\n", *letter);
+                return 1;
+            }
+        }
     }
-    reverse = letters['r'];
-    numeric = letters['n'];
-    const bool unique = letters['u'];
+    for (Key& key : keys)
+    {
+        if (!key.numeric && !key.reverse && !key.fold && !key.blanks)
+        {
+            key.numeric = numeric;
+            key.reverse = reverse;
+            key.fold = fold;
+            key.blanks = blanks;
+        }
+    }
     char** lines = nullptr;
     size_t count = 0;
     size_t capacity = 0;

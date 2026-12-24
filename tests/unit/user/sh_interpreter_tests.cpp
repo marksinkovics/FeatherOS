@@ -150,10 +150,27 @@ TEST_CASE("sh test command", "[sh][test]")
 
 TEST_CASE("sh run: scripts as make writes them", "[sh][run][make]")
 {
-    CHECK(Run("rm $0\nx=$(echo sub); test \"$x\" = sub && echo ok1 || echo bad1\n") ==
-          "ok1\n");
-    CHECK(Run("rm $0\nfor i in 1 2 3; do printf \"%s\" $i; done; echo \" ok2\"\n") ==
-          "123 ok2\n");
+    CHECK(Run("rm $0\nx=$(echo sub); test \"$x\" = sub && echo ok1 || echo bad1\n") == "ok1\n");
+    CHECK(Run("rm $0\nfor i in 1 2 3; do printf \"%s\" $i; done; echo \" ok2\"\n") == "123 ok2\n");
     CHECK(Run("x=$(echo sub); test \"$x\" = sub && echo ok3 || echo bad3") == "ok3\n");
     CHECK(Run("for i in 1 2 3; do printf \"%s\" $i; done; echo \" ok4\"") == "123 ok4\n");
+}
+
+TEST_CASE("sh run: getopts walks options and arguments", "[sh][run][getopts]")
+{
+    const char* loop =
+        "while getopts 'ab:c' o; do echo \"$o:$OPTARG\"; done; shift $((OPTIND - 1)); "
+        "echo \"rest=$*\"";
+    CHECK(Run(loop, nullptr, {"-a", "-b", "val", "file"}) == "a:\nb:val\nrest=file\n");
+    CHECK(Run(loop, nullptr, {"-acbx", "--", "-z"}) == "a:\nc:\nb:x\nrest=-z\n");
+    CHECK(Run(loop, nullptr, {"-q"}).find("?:") == 0);
+    CHECK(Run("getopts ':b:' o -b; echo \"$o:$OPTARG\"") == "::b\n");
+}
+
+TEST_CASE("sh run: umask reads and sets", "[sh][run]")
+{
+    CHECK(Run("umask 027; umask") == "0027\n");
+    int status = 0;
+    Run("umask 999", &status);
+    CHECK(status == 1);
 }

@@ -131,3 +131,7 @@ Not supported: descriptors above 2 in redirects, `<&n` and `>&n` other than 0-2,
 ## On-device toolchain commands
 
 With the toolchain disk mounted at `/opt`, the shell's `PATH` is `/bin:/sbin:/system:/opt/dev:/opt/bin`. `/opt/dev` holds launchers (`cc`, `c++`, `clang`, `clang++`, `ld.lld`, `ld`, `ar`, `ninja`, `swiftc`, ...) that run the real tool in `/opt/bin` with its page limit (`/bin/toolrun`, `src/user/toolrun.cpp`; table `/opt/dev/toolrun.conf`), so `cc hello.c -o hello` needs no `withpages`. Design, limits and the image-size options: `docs/plans/dev-ux.md`.
+
+## Build-script tools and `sh` additions (userland audit)
+
+`sh` has `getopts` (`OPTIND`, `OPTARG`, leading `:` for silent mode) and `umask [mode]`. The tools `sed`, `awk`, `find`, `xargs`, `diff`, `cmp`, `patch`, `tar`, `gzip`/`gunzip`/`zcat`, `install`, `uniq`, `tr`, `cut`, `expr`, `basename`, `dirname`, `tee`, `uname`, `which`, `realpath`, `mktemp`, `stat`, `du`, `true` and `false` live in `src/user/tools/` (pure logic in `*_engine`, `gzip_codec`, `tar_format`, `find_expr`, `text_ops`, host-tested in `tests/unit/user/tools/`); `cp`, `rm`, `mkdir`, `ln` and `grep` gained `-r`, `-r`, `-p` anywhere, `-f` and `-e -q -l -r -w -h -H`. The per-tool status and remaining gaps are in `docs/plans/userland-audit.md`. `USERLAND_TEST=ON` (matrix 820/821) extracts a zlib tarball on the toolchain disk, runs its `configure`, builds it with `make` and `cc`, and runs `make test` and a `minigzip` round trip.

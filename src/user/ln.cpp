@@ -21,8 +21,18 @@ int main(int argc, char** argv)
         puts(Help);
         return 0;
     }
-    const bool symbolic = argc > 1 && strcmp(argv[1], "-s") == 0;
-    const int first_operand = symbolic ? 2 : 1;
+    bool symbolic = false;
+    bool force = false;
+    int first_operand = 1;
+    for (; first_operand < argc && argv[first_operand][0] == '-' && argv[first_operand][1] != '\0';
+         ++first_operand)
+    {
+        for (const char* c = argv[first_operand] + 1; *c != '\0'; ++c)
+        {
+            symbolic = symbolic || *c == 's';
+            force = force || *c == 'f';
+        }
+    }
     if (argc != first_operand + 2)
     {
         puts("usage: ln [-s] <target> <link>");
@@ -34,6 +44,10 @@ int main(int argc, char** argv)
                                         sizeof(link_path)))
     {
         return 1;
+    }
+    if (force)
+    {
+        unlink(link_path);
     }
     if ((symbolic ? symlink(target, link_path) : link(target, link_path)) != 0)
     {

@@ -322,6 +322,124 @@ int Shell::BuiltinPrintf(const std::vector<std::string>& words, const Io& io)
     return 0;
 }
 
+int Shell::BuiltinGetopts(const std::vector<std::string>& words, const Io& io)
+{
+    if (words.size() < 3)
+    {
+        Error(io, "getopts: usage: getopts optstring name [arg...]");
+        return 2;
+    }
+    const std::string& spec = words[1];
+    const bool silent = !spec.empty() && spec[0] == ':';
+    const std::vector<std::string> arguments =
+        words.size() > 3 ? std::vector<std::string>(words.begin() + 3, words.end())
+                         : state_.positional;
+    const auto found = state_.variables.find("OPTIND");
+    long index = found == state_.variables.end() ? 1 : ParseInteger(found->second.value);
+    if (index < 1)
+    {
+        index = 1;
+        state_.getopts_offset = 0;
+    }
+    auto finish = [&](const std::string& result, const std::string& value, long next)
+    {
+        SetVariable(words[2], result);
+        SetVariable("OPTARG", value);
+        SetVariable("OPTIND", std::to_string(next));
+        return 0;
+    };
+    if (static_cast<size_t>(index) > arguments.size())
+    {
+        SetVariable(words[2], "?");
+        return 1;
+    }
+    const std::string& current = arguments[static_cast<size_t>(index) - 1];
+    if (state_.getopts_offset == 0)
+    {
+        if (current == "--")
+        {
+            SetVariable("OPTIND", std::to_string(index + 1));
+            SetVariable(words[2], "?");
+            return 1;
+        }
+        if (current.size() < 2 || current[0] != '-')
+        {
+            SetVariable(words[2], "?");
+            return 1;
+        }
+        state_.getopts_offset = 1;
+    }
+    const char option = current[state_.getopts_offset++];
+    const bool last = state_.getopts_offset >= current.size();
+    long next = last ? index + 1 : index;
+    if (last)
+    {
+        state_.getopts_offset = 0;
+    }
+    const size_t at = spec.find(option, silent ? 1 : 0);
+    if (option == ':' || at == std::string::npos)
+    {
+        if (!silent)
+        {
+            Error(io, std::string("illegal option -- ") + option);
+        }
+        return finish("?", silent ? std::string(1, option) : "", next);
+    }
+    if (at + 1 < spec.size() && spec[at + 1] == ':')
+    {
+        std::string value;
+        if (!last)
+        {
+            value = current.substr(state_.getopts_offset);
+            next = index + 1;
+        }
+        else if (static_cast<size_t>(next) <= arguments.size())
+        {
+            value = arguments[static_cast<size_t>(next) - 1];
+            ++next;
+        }
+        else
+        {
+            state_.getopts_offset = 0;
+            if (!silent)
+            {
+                Error(io, std::string("option requires an argument -- ") + option);
+            }
+            return finish(silent ? ":" : "?", silent ? std::string(1, option) : "", next);
+        }
+        state_.getopts_offset = 0;
+        return finish(std::string(1, option), value, next);
+    }
+    return finish(std::string(1, option), "", next);
+}
+
+int Shell::BuiltinUmask(const std::vector<std::string>& words, const Io& io)
+{
+    size_t index = 1;
+    if (index < words.size() && words[index] == "-S")
+    {
+        ++index;
+    }
+    if (index >= words.size())
+    {
+        const mode_t current = umask(0);
+        umask(current);
+        char text[16];
+        snprintf(text, sizeof(text), "%04o\n", static_cast<unsigned>(current));
+        Write(io.out, text);
+        return 0;
+    }
+    char* end = nullptr;
+    const unsigned long value = strtoul(words[index].c_str(), &end, 8);
+    if (*end != '\0' || words[index].empty() || value > 0777)
+    {
+        Error(io, "umask: " + words[index] + ": invalid mode");
+        return 1;
+    }
+    umask(static_cast<mode_t>(value));
+    return 0;
+}
+
 int Shell::BuiltinRead(const std::vector<std::string>& words, const Io& io)
 {
     bool raw = false;
@@ -648,9 +766,10 @@ int Shell::BuiltinSource(const std::vector<std::string>& words, const Io& io)
 bool Shell::IsBuiltin(const std::string& name)
 {
     static const char* const Names[] = {
-        ":",     "true",   "false", "echo",     "printf", "test",     "[",       "cd",    "pwd",
-        "exit",  "return", "break", "continue", "export", "readonly", "local",   "unset", "set",
-        "shift", "read",   "eval",  ".",        "source", "exec",     "command", "trap",  "wait"};
+        ":",       "true", "false",  "echo",    "printf",   "test",   "[",        "cd",
+        "pwd",     "exit", "return", "break",   "continue", "export", "readonly", "local",
+        "unset",   "set",  "shift",  "read",    "eval",     ".",      "source",   "exec",
+        "command", "trap", "wait",   "getopts", "umask"};
     for (const char* known : Names)
     {
         if (name == known)
@@ -802,6 +921,14 @@ bool Shell::RunBuiltin(const std::vector<std::string>& words, const Io& io, int*
     else if (name == "read")
     {
         *status = BuiltinRead(words, io);
+    }
+    else if (name == "getopts")
+    {
+        *status = BuiltinGetopts(words, io);
+    }
+    else if (name == "umask")
+    {
+        *status = BuiltinUmask(words, io);
     }
     else if (name == "eval")
     {

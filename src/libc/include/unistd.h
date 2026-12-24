@@ -183,6 +183,16 @@ char* getpass(const char* prompt);
 // No timer delivers SIGALRM: alarm schedules nothing and returns 0.
 unsigned int alarm(unsigned int seconds);
 
+// getopt scans argv for single-letter options; options lists them, a letter followed by ':'
+// takes an argument (optarg), and a leading ':' makes a missing argument return ':' and keeps
+// getopt quiet. Setting optind to 0 starts a new scan. No GNU permutation: scanning stops at the
+// first operand.
+extern char* optarg;
+extern int optind;
+extern int opterr;
+extern int optopt;
+int getopt(int argc, char* const argv[], const char* options);
+
 __END_DECLS
 
 #endif

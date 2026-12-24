@@ -17,6 +17,7 @@ set(FEATHEROS_PROGRAMS
     chmod:chmod chown:chown id:id whoami:whoami passwd:passwd login:login useradd:useradd sectest:sectest mounttest:mounttest limittest:limittest viewtest:viewtest settest:settest sudo:sudo su:su service:service sysconf:sysconf withpages:withpages toolrun:toolrun swiftc:swiftc ldshim:ldshim
     trash:trash desktop:desktop_main launch:launch deskshell:shell_main greeter:greeter_main sessiontest:sessiontest notes:notes code:code calculator:calculator_app viewer:viewer taskmanager:tasks_app settings:settings_app files:files_app terminal:terminal_app uitest:uitest screenshot:screenshot portal:desktop/portal/portal_main portaltest:portaltest grantprobe:grantprobe
     timezone:timezone sh:sh/main
+    sed:tools/sed awk:tools/awk find:tools/find xargs:tools/xargs diff:tools/diff cmp:tools/cmp patch:tools/patch tar:tools/tar gzip:tools/gzip uniq:tools/uniq tr:tools/tr cut:tools/cut basename:tools/basename dirname:tools/dirname expr:tools/expr true:tools/true false:tools/false tee:tools/tee uname:tools/uname which:tools/which realpath:tools/realpath mktemp:tools/mktemp stat:tools/stat du:tools/du install:tools/install gunzip:tools/gzip zcat:tools/gzip
 )
 if (FEATHEROS_PROBE)
     list(APPEND FEATHEROS_PROGRAMS probe:probe nicdbg:nicdbg)
@@ -369,6 +370,14 @@ add_library(featheros_user_support STATIC
     vt/scrollback.cpp
     vt/selection.cpp
     text_tools.cpp
+    tools/sed_engine.cpp
+    tools/awk_engine.cpp
+    tools/gzip_codec.cpp
+    tools/diff_engine.cpp
+    tools/tar_format.cpp
+    tools/find_expr.cpp
+    tools/text_ops.cpp
+    tools/tool_io.cpp
     ui/admin_dialog.cpp
     ui/admin_runner.cpp
     ui/animation.cpp

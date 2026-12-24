@@ -59,6 +59,7 @@ TOGGLES = (
     "ZLIB_TEST",
     "GIT_TEST",
     "MAKE_TEST",
+    "USERLAND_TEST",
     "SH_TEST",
     "ONDEVICE_BUILD_TEST",
     "ONDEVICE_REAL_TEST",
@@ -931,6 +932,7 @@ CASES = [
     *Both(742, "git", GIT_TEST=ON),
     # make builds a C program from a Makefile with cc (B1 of the editor plan).
     *Both(804, "make", MAKE_TEST=ON),
+    *Both(820, "userland", USERLAND_TEST=ON),
     *Both(730, "sh", SH_TEST=ON),
     # ninja builds a C++ project on the device (D5 plan).
     *Both(720, "ondevice_build", ONDEVICE_BUILD_TEST=ON),
@@ -1275,6 +1277,12 @@ LLVM_TOOL_ACTIONS = (
     ("MAKE_TEST", "lld"),
     ("MAKE_TEST", "llvm-tools"),
     ("MAKE_TEST", "make"),
+    ("USERLAND_TEST", "sdk"),
+    ("USERLAND_TEST", "clang"),
+    ("USERLAND_TEST", "lld"),
+    ("USERLAND_TEST", "llvm-tools"),
+    ("USERLAND_TEST", "make"),
+    ("USERLAND_TEST", "zlib"),
     ("ONDEVICE_BUILD_TEST", "sdk"),
     ("ONDEVICE_BUILD_TEST", "clang"),
     ("ONDEVICE_BUILD_TEST", "lld"),

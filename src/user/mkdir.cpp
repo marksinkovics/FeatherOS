@@ -47,8 +47,24 @@ int main(int argc, char** argv)
         puts(Help);
         return 0;
     }
-    const bool parents = argc > 1 && strcmp(argv[1], "-p") == 0;
-    const int first = parents ? 2 : 1;
+    bool parents = false;
+    int first = 1;
+    for (; first < argc && argv[first][0] == '-' && argv[first][1] != '\0'; ++first)
+    {
+        if (strcmp(argv[first], "-p") == 0)
+        {
+            parents = true;
+        }
+        else if (strncmp(argv[first], "-m", 2) == 0 && argv[first][2] == '\0')
+        {
+            ++first;
+        }
+        else if (strcmp(argv[first], "--") == 0)
+        {
+            ++first;
+            break;
+        }
+    }
     if (argc <= first)
     {
         puts("usage: mkdir [-p] <directory>...");

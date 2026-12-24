@@ -10,7 +10,7 @@
 #include <time.h>
 #include <unistd.h>
 
-constexpr char Help[] = "usage: ls [-l] [directory]\n"
+constexpr char Help[] = "usage: ls [-l1aA] [directory]\n"
                         "Lists a directory (the current one by default) with file sizes in\n"
                         "bytes; subdirectories end in /. With -l, each line has the type and\n"
                         "permissions, the link count, owner, group (names from /etc/passwd and\n"
@@ -153,11 +153,19 @@ int main(int argc, char** argv)
         puts(Help);
         return 0;
     }
-    const bool long_format = argc > 1 && strcmp(argv[1], "-l") == 0;
-    const int first_operand = long_format ? 2 : 1;
+    bool long_format = false;
+    int first_operand = 1;
+    for (; first_operand < argc && argv[first_operand][0] == '-' && argv[first_operand][1] != '\0';
+         ++first_operand)
+    {
+        for (const char* letter = argv[first_operand] + 1; *letter != '\0'; ++letter)
+        {
+            long_format = long_format || *letter == 'l';
+        }
+    }
     if (argc > first_operand + 1)
     {
-        puts("usage: ls [-l] [directory]");
+        puts("usage: ls [-l1aA] [directory]");
         return 1;
     }
     const char* name = argc > first_operand ? argv[first_operand] : ".";
