@@ -33,6 +33,7 @@ from smoke.cases.llvm_ar_mc import LlvmArMc
 from smoke.cases.llvm_libcxx import LlvmLibcxx
 from smoke.cases.llvmtools import LlvmTools
 from smoke.cases.login import Login, LoginFallback
+from smoke.cases.make import Make
 from smoke.cases.memory import Memory
 from smoke.cases.migration import Migration
 from smoke.cases.network import Network
@@ -318,6 +319,12 @@ SWITCHES = {
         Git,
         "Run git (./build.sh git) from the toolchain disk: init, config, add, "
         "commit, log, status, diff, branch and checkout in a repository",
+    ),
+    "make": (
+        Make,
+        "Run make (./build.sh make) on the toolchain disk: a Makefile "
+        "builds a three-file C program with cc, an incremental rebuild "
+        "touches one file, recipes run through sh, and make -j2",
     ),
     "zlib": (
         Zlib,

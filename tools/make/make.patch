@@ -1,0 +1,142 @@
+diff --git a/src/job.c b/src/job.c
+index ea88561..73211a7 100644
+--- a/src/job.c
++++ b/src/job.c
+@@ -2305,6 +2305,68 @@ child_execute_job (struct childbase *child, int good_stdin, char **argv)
+
+ #elif !defined (_AMIGA) && !defined (__MSDOS__) && !defined (VMS)
+
++#ifdef FEATHEROS
++/* The spawn ABI cannot carry a double quote in an argument, so a "sh -c" recipe
++   that has one runs from a script that deletes itself first.  */
++static char **
++feather_script_argv (char **argv)
++{
++  char path[] = "/tmp/makeXXXXXX";
++  const char *base;
++  char **nargv;
++  size_t n = 0;
++  size_t flag;
++  size_t i;
++  size_t o = 0;
++  char *flags;
++  int fd;
++
++  while (argv[n] != NULL)
++    ++n;
++  if (n < 3 || strchr (argv[n - 1], '"') == NULL)
++    return argv;
++  base = strrchr (argv[0], '/');
++  base = base ? base + 1 : argv[0];
++  flag = n - 2;
++  if (strcmp (base, "sh") != 0 || argv[flag][0] != '-'
++      || strchr (argv[flag], 'c') == NULL)
++    return argv;
++
++  fd = mkstemp (path);
++  if (fd < 0)
++    return argv;
++  if (write (fd, "rm $0\n", 6) != 6
++      || write (fd, argv[n - 1], strlen (argv[n - 1])) < 0
++      || write (fd, "\n", 1) != 1)
++    {
++      close (fd);
++      unlink (path);
++      return argv;
++    }
++  close (fd);
++
++  nargv = xmalloc (sizeof (char *) * (n + 1));
++  for (i = 0; i < flag; ++i)
++    nargv[o++] = xstrdup (argv[i]);
++  flags = xstrdup (argv[flag]);
++  {
++    char *from;
++    char *to = flags;
++    for (from = flags; *from != '\0'; ++from)
++      if (*from != 'c')
++        *to++ = *from;
++    *to = '\0';
++  }
++  if (flags[1] != '\0')
++    nargv[o++] = flags;
++  else
++    free (flags);
++  nargv[o++] = xstrdup (path);
++  nargv[o] = NULL;
++  return nargv;
++}
++#endif
++
+ /* POSIX:
+    Create a child process executing the command in ARGV.
+    Returns the PID or -1.  */
+@@ -2321,6 +2383,9 @@ child_execute_job (struct childbase *child, int good_stdin, char **argv)
+   posix_spawnattr_t attr;
+   posix_spawn_file_actions_t fa;
+   short flags = 0;
++#ifdef FEATHEROS
++  char **original_argv = NULL;
++#endif
+ #endif
+
+   /* Divert child output if we want to capture it.  */
+@@ -2369,6 +2434,11 @@ child_execute_job (struct childbase *child, int good_stdin, char **argv)
+
+ #else /* USE_POSIX_SPAWN */
+
++#ifdef FEATHEROS
++  original_argv = argv;
++  argv = feather_script_argv (argv);
++#endif
++
+   if ((r = posix_spawnattr_init (&attr)) != 0)
+     goto done;
+
+@@ -2430,13 +2500,7 @@ child_execute_job (struct childbase *child, int good_stdin, char **argv)
+     /* execvp() will use a default PATH if none is set; emulate that.  */
+     if (p == NULL)
+       {
+-        size_t l = confstr (_CS_PATH, NULL, 0);
+-        if (l)
+-          {
+-            char *dp = alloca (l);
+-            confstr (_CS_PATH, dp, l);
+-            p = dp;
+-          }
++        p = "/bin:/sbin:/system:/opt/dev:/opt/bin";
+       }
+
+     cmd = (char *)find_in_given_path (argv[0], p, NULL, 0);
+@@ -2492,6 +2556,15 @@ child_execute_job (struct childbase *child, int good_stdin, char **argv)
+   posix_spawnattr_destroy (&attr);
+
+  done:
++#ifdef FEATHEROS
++  if (argv != original_argv)
++    {
++      char **a;
++      for (a = argv; *a != NULL; ++a)
++        free (*a);
++      free (argv);
++    }
++#endif
+   if (r != 0)
+     pid = -1;
+
+diff --git a/src/main.c b/src/main.c
+index a9d3a64..5cf7a49 100644
+--- a/src/main.c
++++ b/src/main.c
+@@ -1486,6 +1486,11 @@ main (int argc, char **argv, char **envp)
+   char **envp = environ;
+ #endif
+
++#ifdef FEATHEROS
++  /* The C runtime calls main with two arguments only.  */
++  envp = environ;
++#endif
++
+ #ifndef _AMIGA
+   {
+     unsigned int i;

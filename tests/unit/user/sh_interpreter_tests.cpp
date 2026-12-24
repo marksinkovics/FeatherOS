@@ -147,3 +147,13 @@ TEST_CASE("sh test command", "[sh][test]")
     CHECK(EvaluateTest({"-f", "/"}, &error) == 1);
     CHECK(EvaluateTest({"3", "-gt", "x"}, &error) == 2);
 }
+
+TEST_CASE("sh run: scripts as make writes them", "[sh][run][make]")
+{
+    CHECK(Run("rm $0\nx=$(echo sub); test \"$x\" = sub && echo ok1 || echo bad1\n") ==
+          "ok1\n");
+    CHECK(Run("rm $0\nfor i in 1 2 3; do printf \"%s\" $i; done; echo \" ok2\"\n") ==
+          "123 ok2\n");
+    CHECK(Run("x=$(echo sub); test \"$x\" = sub && echo ok3 || echo bad3") == "ok3\n");
+    CHECK(Run("for i in 1 2 3; do printf \"%s\" $i; done; echo \" ok4\"") == "123 ok4\n");
+}

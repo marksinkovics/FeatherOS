@@ -53,6 +53,8 @@ Verdict: port it, but after the editor and after `make`, because the editor work
 
 GNU make 4.4 is about 1 MB of C, builds with the SDK C compiler, and already has a `posix_spawn` path (`USE_POSIX_SPAWN`); it needs `/bin/sh` (done: `sh`) and `wait`/job slots. Estimate S-M (a day). It unlocks most third-party sources that ship a Makefile and bootstraps things CMake does not (the `feather` bootstrap, Lua, QuickJS in L5). Do it before CMake.
 
+**B1 result (built):** GNU make 4.4.1 (`./build.sh --arch <arch> make`, `MAKE_TEST=ON`, matrix 804/805) runs on both architectures: 430,512 bytes (x86-64) / 418,904 (AArch64), stripped, under the default 16384-page limit with no `toolrun.conf` entry. A Makefile with variables, a pattern rule, `$(wildcard)`, `$(patsubst)`, `$@ $< $^` and `.PHONY` builds a three-file C program with `cc`, rebuilds only the touched file, and `make -j2` runs two recipes concurrently without a jobserver. Recipe shell: `$(...)`, `&&`, `||`, redirects, `cd x && y`, `for`, `case`, `read`, `test`, `[`, `export`, `$?` and `$$` work in `sh`. Gap: the spawn ABI joins arguments into one string, so an argument holding `"` fails with `EINVAL`; `job.c` runs such a recipe from a self-deleting `/tmp/makeXXXXXX` script, but `sh -c 'test "$X"'` inside a recipe, and `cc -DX=\"a\"`, still fail. Here documents are not checked in a recipe. `rm` gained `-f` and `mkdir` `-p` (the usual `clean` and `mkdir` recipes).
+
 ## Language intelligence
 
 - **Now**: syntax colours and bracket matching, no semantic features.

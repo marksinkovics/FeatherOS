@@ -27,3 +27,6 @@ deps/swift-cmark
 deps/zlib
 deps/git
 deps/git.patch.applied
+deps/make
+deps/make-*.tar.gz
+deps/make.patch.applied

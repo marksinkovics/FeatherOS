@@ -5,8 +5,40 @@
 #include <string.h>
 #include <sys/stat.h>
 
-constexpr char Help[] = "usage: mkdir <directory>\n"
-                        "Creates a directory on the disk.";
+constexpr char Help[] = "usage: mkdir [-p] <directory>...\n"
+                        "Creates directories on the disk; -p creates missing parents and accepts "
+                        "existing directories.";
+
+namespace
+{
+
+bool MakeWithParents(char* path)
+{
+    for (char* cursor = path + 1; *cursor != '\0'; ++cursor)
+    {
+        if (*cursor != '/')
+        {
+            continue;
+        }
+        *cursor = '\0';
+        const int result = mkdir(path, 0777);
+        const int error = errno;
+        *cursor = '/';
+        if (result != 0 && error != EEXIST)
+        {
+            errno = error;
+            return false;
+        }
+    }
+    if (mkdir(path, 0777) == 0)
+    {
+        return true;
+    }
+    struct stat information;
+    return errno == EEXIST && stat(path, &information) == 0 && S_ISDIR(information.st_mode);
+}
+
+} // namespace
 
 int main(int argc, char** argv)
 {
@@ -15,15 +47,22 @@ int main(int argc, char** argv)
         puts(Help);
         return 0;
     }
-    if (argc != 2)
+    const bool parents = argc > 1 && strcmp(argv[1], "-p") == 0;
+    const int first = parents ? 2 : 1;
+    if (argc <= first)
     {
-        puts("usage: mkdir <directory>");
+        puts("usage: mkdir [-p] <directory>...");
         return 1;
     }
-    if (mkdir(argv[1], 0777) != 0)
+    int status = 0;
+    for (int index = first; index < argc; ++index)
     {
-        printf("mkdir: %s: cannot create the directory: %s\n", argv[1], strerror(errno));
-        return 1;
+        const bool made = parents ? MakeWithParents(argv[index]) : mkdir(argv[index], 0777) == 0;
+        if (!made)
+        {
+            printf("mkdir: %s: cannot create the directory: %s\n", argv[index], strerror(errno));
+            status = 1;
+        }
     }
-    return 0;
+    return status;
 }

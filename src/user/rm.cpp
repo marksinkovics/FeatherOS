@@ -2,10 +2,11 @@
 
 #include <errno.h>
 #include <stdio.h>
+#include <string.h>
 #include <unistd.h>
 
-constexpr char Help[] = "usage: rm <file>\n"
-                        "Deletes a file on the disk.";
+constexpr char Help[] = "usage: rm [-f] <file>...\n"
+                        "Deletes files on the disk; -f ignores files that do not exist.";
 
 int main(int argc, char** argv)
 {
@@ -14,19 +15,35 @@ int main(int argc, char** argv)
         puts(Help);
         return 0;
     }
-    if (argc != 2)
+    int first = 1;
+    bool force = false;
+    if (argc > 1 && strcmp(argv[1], "-f") == 0)
     {
-        puts("usage: rm <file>");
+        force = true;
+        first = 2;
+    }
+    if (argc <= first)
+    {
+        if (force)
+        {
+            return 0;
+        }
+        puts("usage: rm [-f] <file>...");
         return 1;
     }
-    if (unlink(argv[1]) == 0)
+    int status = 0;
+    for (int index = first; index < argc; ++index)
     {
-        return 0;
+        if (unlink(argv[index]) == 0 || (force && errno == ENOENT))
+        {
+            continue;
+        }
+        printf("rm: %s%s\n", argv[index],
+               errno == ENOENT  ? ": no such file"
+               : errno == EBUSY ? ": the file is open"
+               : errno == EROFS ? ": read-only file system"
+                                : ": cannot remove");
+        status = 1;
     }
-    printf("rm: %s%s\n", argv[1],
-           errno == ENOENT  ? ": no such file"
-           : errno == EBUSY ? ": the file is open"
-           : errno == EROFS ? ": read-only file system"
-                            : ": cannot remove");
-    return 1;
+    return status;
 }
