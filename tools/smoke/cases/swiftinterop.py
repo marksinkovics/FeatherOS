@@ -29,10 +29,10 @@ CXX_ARCHIVES = (
     "/opt/lib/swift-full/libfeatheros_swift_full_cxx_stdlib.a\n"
 )
 # Measured floor plus 5%: see docs/plans/l4-swift-s4.md.
-COMPILE_PAGES = {"x86_64": 67200, "aarch64": 64050}
-LINK_PAGES = {"x86_64": 43050, "aarch64": 42000}
-GUI_COMPILE_PAGES = {"x86_64": 72450, "aarch64": 69300}
-GUI_LINK_PAGES = {"x86_64": 82000, "aarch64": 84200}
+COMPILE_PAGES = {"x86_64": 65536, "aarch64": 65536}
+LINK_PAGES = {"x86_64": 49152, "aarch64": 49152}
+GUI_COMPILE_PAGES = {"x86_64": 65536, "aarch64": 81920}
+GUI_LINK_PAGES = {"x86_64": 98304, "aarch64": 98304}
 
 
 class SwiftInterop(SwiftFull):

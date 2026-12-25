@@ -268,6 +268,10 @@ bool ChargePagesLocked(UserProgram& program, uint64_t pages)
         return false;
     }
     program.mapped_page_count += static_cast<uint32_t>(pages);
+    if (program.mapped_page_count > program.peak_page_count)
+    {
+        program.peak_page_count = program.mapped_page_count;
+    }
     return true;
 }
 

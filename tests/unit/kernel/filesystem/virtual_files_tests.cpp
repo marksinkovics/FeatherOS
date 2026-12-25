@@ -1069,19 +1069,19 @@ TEST_CASE("/proc lists processes and generates their status and meminfo")
                                      "battery", "perf", "entropy", "clock", "1/", "4/", "12/"});
     REQUIRE(List("/proc/4") == std::vector<std::string>{"status", "maps", "view"});
     REQUIRE(ReadAll("/proc/12/status") ==
-            "Name:\tshell\nState:\tR (running)\nPid:\t12\nPPid:\t1\nPgid:\t4\nPages:\t37\n"
+            "Name:\tshell\nState:\tR (running)\nPid:\t12\nPPid:\t1\nPgid:\t4\nPages:\t37\nPeakPages:\t0\n"
             "ObjectPages:\t5\nPageLimit:\t1024\nOpenFiles:\t2\nCpuTimeMs:\t120\nLastCpu:\t3\n"
             "StartTimeMs:\t1500\nThreads:\t3\n"
             "Uid:\t1000\t0\t0\nGid:\t100\t7\t7\nGroups:\t100 4000000000\nRights:\t0xa5c\n"
             "Confined:\t0\nSetId:\t1\nViewOrigin:\t0\n");
     REQUIRE(ReadAll("/proc/1/status") ==
-            "Name:\tinit\nState:\tS (sleeping)\nPid:\t1\nPPid:\t0\nPgid:\t1\nPages:\t37\n"
+            "Name:\tinit\nState:\tS (sleeping)\nPid:\t1\nPPid:\t0\nPgid:\t1\nPages:\t37\nPeakPages:\t0\n"
             "ObjectPages:\t5\nPageLimit:\t1024\nOpenFiles:\t2\nCpuTimeMs:\t10\nLastCpu:\t3\n"
             "StartTimeMs:\t1500\nThreads:\t3\n"
             "Uid:\t0\t0\t0\nGid:\t0\t0\t0\nGroups:\t\nRights:\t0xfff\nConfined:\t0\nSetId:\t0\n"
             "ViewOrigin:\t0\n");
     REQUIRE(ReadAll("/proc/4/status") ==
-            "Name:\tshell\nState:\tS (sleeping)\nPid:\t4\nPPid:\t1\nPgid:\t4\nPages:\t37\n"
+            "Name:\tshell\nState:\tS (sleeping)\nPid:\t4\nPPid:\t1\nPgid:\t4\nPages:\t37\nPeakPages:\t0\n"
             "ObjectPages:\t5\nPageLimit:\t1024\nOpenFiles:\t2\nCpuTimeMs:\t40\nLastCpu:\t3\n"
             "StartTimeMs:\t1500\nThreads:\t3\n"
             "Uid:\t1000\t1000\t1000\nGid:\t100\t100\t100\nGroups:\t\nRights:\t0x0\n"

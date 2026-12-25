@@ -5139,6 +5139,7 @@ bool DescribeProcess(uint64_t process_id, Procfs::ProcessStatus* status)
     {
         Sync::SpinLockGuard memory_guard(process->program.memory_lock);
         status->pages = process->program.mapped_page_count;
+        status->peak_pages = process->program.peak_page_count;
         status->object_pages = process->program.object_pages;
     }
     status->page_limit = process->program.page_limit;
@@ -5354,6 +5355,7 @@ void InitializeUserProgram(UserProgram* program) NO_THREAD_SAFETY_ANALYSIS
 {
     program->address_space.root_physical_address = 0;
     program->mapped_page_count = 0;
+    program->peak_page_count = 0;
     program->object_pages = 0;
     program->table_pages = 0;
     program->page_limit = User::DefaultPageLimit;

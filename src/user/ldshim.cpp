@@ -10,7 +10,7 @@ namespace
 {
 
 constexpr const char* Linker = "/opt/bin/ld.lld";
-constexpr unsigned long Pages = 131072;
+constexpr unsigned long Pages = 98304;
 
 } // namespace
 

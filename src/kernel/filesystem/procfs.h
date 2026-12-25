@@ -55,6 +55,7 @@ struct ProcessStatus
     uint64_t parent_id;
     uint64_t group;
     uint64_t pages;
+    uint64_t peak_pages;
     // Frames of the memory objects the process sized; they count against page_limit separately.
     uint64_t object_pages;
     uint64_t page_limit;

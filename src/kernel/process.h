@@ -89,6 +89,8 @@ struct UserProgram
     // Threads on different CPUs map pages at once: it guards the mappings and the page count.
     mutable Sync::SpinLock memory_lock;
     uint32_t mapped_page_count GUARDED_BY(memory_lock);
+    // The most mapped_page_count has been, for sizing page limits (/proc/<pid>/status).
+    uint32_t peak_page_count GUARDED_BY(memory_lock);
     // Frames of the memory objects this process sized, which count against page_limit on their
     // own (Memory::ObjectOwnerHooks).
     uint32_t object_pages GUARDED_BY(memory_lock);

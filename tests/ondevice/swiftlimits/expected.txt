@@ -1,0 +1,4 @@
+shapes rect=15,square=25
+total 40 largest square
+scaled Vec(x: 8, y: 12)
+histogram 0:6 1:7 2:7

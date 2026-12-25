@@ -92,6 +92,7 @@ from smoke.cases.swiftemb import (
 from smoke.cases.swiftfrontend import SwiftFrontend
 from smoke.cases.swiftgaps import SwiftGaps, SwiftPackage, SwiftToolkitDirect
 from smoke.cases.swiftinterop import SwiftGuiDevice, SwiftInteropRun
+from smoke.cases.swiftlimits import SwiftLimits
 from smoke.cases.swiftplugin import SwiftPlugin
 from smoke.cases.timer import Timer
 from smoke.cases.timezone import Timezone
@@ -322,6 +323,12 @@ SWITCHES = {
         "swift-frontend compiles a Swift window program that calls the "
         "toolkit's C++ classes directly on the toolchain disk, ld.lld links "
         "it, uitest drives it under the desktop",
+    ),
+    "swiftlimits": (
+        SwiftLimits,
+        "swift-frontend compiles the hello-swift sample and a five-file "
+        "module at -Onone and -O on the toolchain disk within their page "
+        "limits, ld.lld links them, they run",
     ),
     "swiftpackage": (
         SwiftPackage,

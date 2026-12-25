@@ -56,6 +56,7 @@ TOGGLES = (
     "SWIFT_GAPS_TEST",
     "SWIFT_TOOLKIT_DIRECT_TEST",
     "SWIFT_PACKAGE_TEST",
+    "SWIFT_LIMITS_TEST",
     "SWIFT_FULL_BIG_OPT",
     "NINJA_TEST",
     "ZLIB_TEST",
@@ -1013,6 +1014,8 @@ CASES = [
     *Both(770, "swift_gaps", SWIFT_GAPS_TEST=ON),
     *Both(772, "swift_toolkit_direct", SWIFT_TOOLKIT_DIRECT_TEST=ON),
     *Both(774, "swift_package", SWIFT_PACKAGE_TEST=ON),
+    # Page limits of the on-device Swift compiles, -Onone and -O.
+    *Both(776, "swift_limits", SWIFT_LIMITS_TEST=ON),
     # An old disk tightened at its first boot (security design T27).
     *Both(884, "migration", MIGRATION_TEST=ON),
     # The recovery word: a uid 0 shell on tty1 and no services.
@@ -1311,6 +1314,8 @@ LLVM_TOOL_ACTIONS = (
     ("SWIFT_TOOLKIT_DIRECT_TEST", "sdk"),
     ("SWIFT_PACKAGE_TEST", "lld"),
     ("SWIFT_PACKAGE_TEST", "swift-frontend"),
+    ("SWIFT_LIMITS_TEST", "lld"),
+    ("SWIFT_LIMITS_TEST", "swift-frontend"),
     ("NINJA_TEST", "ninja"),
     ("ZLIB_TEST", "zlib"),
     ("GIT_TEST", "git"),

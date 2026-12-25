@@ -13,10 +13,10 @@ from smoke.script import Lines
 SOURCES = Path(__file__).resolve().parents[3] / "tests" / "ondevice"
 
 # Lowest passing withpages limits plus 5%: docs/plans/l4-swift-gaps.md.
-GAPS_COMPILE_PAGES = {"x86_64": 48300, "aarch64": 46250}
-GAPS_LINK_PAGES = {"x86_64": 52500, "aarch64": 68300}
-PACKAGE_COMPILE_PAGES = {"x86_64": 48300, "aarch64": 46250}
-PACKAGE_LINK_PAGES = {"x86_64": 52500, "aarch64": 68300}
+GAPS_COMPILE_PAGES = {"x86_64": 49152, "aarch64": 49152}
+GAPS_LINK_PAGES = {"x86_64": 49152, "aarch64": 49152}
+PACKAGE_COMPILE_PAGES = {"x86_64": 49152, "aarch64": 49152}
+PACKAGE_LINK_PAGES = {"x86_64": 49152, "aarch64": 49152}
 
 
 class SwiftGaps(SwiftFull):
@@ -133,8 +133,8 @@ class SwiftPackage(SwiftFull):
 
 
 # Measured floor plus 5%: docs/plans/l4-swift-gaps.md.
-TOOLKIT_COMPILE_PAGES = {"x86_64": 84600, "aarch64": 81800}
-TOOLKIT_LINK_PAGES = {"x86_64": 82000, "aarch64": 84200}
+TOOLKIT_COMPILE_PAGES = {"x86_64": 98304, "aarch64": 98304}
+TOOLKIT_LINK_PAGES = {"x86_64": 98304, "aarch64": 98304}
 
 
 class SwiftToolkitDirect(SwiftGuiDevice):

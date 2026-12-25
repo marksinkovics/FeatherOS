@@ -238,13 +238,15 @@ struct Hello {
 """
 
 
+# Full-Swift limits: the high-water mark withpages prints (PeakPages of
+# /proc/<pid>/status) plus 25 %, rounded up to 16384 pages; docs/limits.md.
 class SwiftFull(SwiftEmbedded):
     expected = "swift-full-ok"
     compile_response = FULL_COMPILE_RESPONSE_FILE
     link_response = FULL_LINK_RESPONSE_FILE
     full = True
-    compile_pages = {"x86_64": 45550, "aarch64": 46650}
-    link_pages = {"x86_64": 52500, "aarch64": 68300}
+    compile_pages = {"x86_64": 49152, "aarch64": 49152}
+    link_pages = {"x86_64": 49152, "aarch64": 49152}
     image_name = "swift-full.img"
     passed = "swift-frontend compiled a full-Swift file, ld.lld linked it"
 
@@ -265,8 +267,8 @@ class SwiftFullBig(SwiftFull):
         "-Onone",
         "-O" if os.environ.get("SWIFT_FULL_BIG_OPT") == "O" else "-Onone",
     ).replace("-module-name hello", "-module-name big")
-    compile_pages = {"x86_64": 48300, "aarch64": 46250}
-    link_pages = {"x86_64": 52500, "aarch64": 68300}
+    compile_pages = {"x86_64": 49152, "aarch64": 49152}
+    link_pages = {"x86_64": 49152, "aarch64": 49152}
     image_name = "swift-full-big.img"
     timeout = 900
     passed = (
@@ -279,6 +281,7 @@ class SwiftFullBig(SwiftFull):
         return (Path(__file__).parent / "swiftfull_big.swift").read_text()
 
 
+PROBE_PAGES = {"x86_64": 49152, "aarch64": 49152}
 PROBES = ("p2", "p3", "p4", "p5", "p6", "p8")
 if os.environ.get("SWIFT_FULL_PROBE_ALL"):
     PROBES = ("p1", "p7") + PROBES
@@ -314,13 +317,14 @@ class SwiftFullProbe(SwiftFull):
 
     def Script(self, session):
         lines = ["sleep 2", "uptime"]
+        pages = PROBE_PAGES[self.args.arch]
         for name in PROBES:
             lines += [
                 f"echo probe {name}",
-                "withpages 131072 /opt/bin/swift-frontend "
+                f"withpages {pages} /opt/bin/swift-frontend "
                 f"@/opt/work/{name}.rsp",
                 "uptime",
-                f"withpages 131072 /opt/bin/ld.lld @/opt/lib/{name}.rsp",
+                f"withpages {pages} /opt/bin/ld.lld @/opt/lib/{name}.rsp",
                 "uptime",
                 f"/opt/work/{name}",
             ]
@@ -376,8 +380,8 @@ class SwiftMacroDevice(SwiftFull):
         )
         + "-load-plugin-executable /opt/bin/macroplugin#macroplugin\n"
     )
-    compile_pages = {"x86_64": 48300, "aarch64": 46250}
-    link_pages = {"x86_64": 52500, "aarch64": 68300}
+    compile_pages = {"x86_64": 49152, "aarch64": 49152}
+    link_pages = {"x86_64": 49152, "aarch64": 49152}
     image_name = "swift-macro.img"
     timeout = 900
     passed = (

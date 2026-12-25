@@ -65,8 +65,8 @@ DEV_UX_TOOLS = (
     ("cc", 65536, "/opt/bin/clang"),
     ("clang++", 65536, "/opt/bin/clang++"),
     ("c++", 65536, "/opt/bin/clang++"),
-    ("ld.lld", 131072, "/opt/bin/ld.lld"),
-    ("ld", 131072, "/opt/bin/ld.lld"),
+    ("ld.lld", 98304, "/opt/bin/ld.lld"),
+    ("ld", 98304, "/opt/bin/ld.lld"),
     ("llvm-ar", 65536, "/opt/bin/llvm-ar"),
     ("ar", 65536, "/opt/bin/llvm-ar"),
     ("llvm-mc", 65536, "/opt/bin/llvm-mc"),
@@ -95,7 +95,7 @@ DEV_UX_TOOLS = (
     ("cxxfilt", 65536, "/opt/bin/llvm-cxxfilt"),
     ("ninja", 65536, "/opt/bin/ninja"),
     ("cmake", 32768, "/opt/bin/cmake"),
-    ("swift-frontend", 131072, "/opt/bin/swift-frontend"),
+    ("swift-frontend", 98304, "/opt/bin/swift-frontend"),
 )
 DEV_UX_TARGET = {
     "x86_64": "--target=x86_64-unknown-none-elf\n-mno-red-zone\n",

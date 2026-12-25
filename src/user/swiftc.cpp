@@ -15,9 +15,9 @@ namespace
 
 constexpr const char* Frontend = "/opt/bin/swift-frontend";
 constexpr const char* Linker = "/opt/bin/ld.lld";
-// The Swift frontend peaks near 70,000 pages on the toolkit window app and the full-Swift link
-// near 76,000 (docs/limits.md).
-constexpr unsigned long Pages = 131072;
+// The toolkit window app peaks at 67,295 (compile) and 70,945 pages (link) on x86-64; this is the
+// larger plus 25 percent in 16384-page steps (docs/limits.md).
+constexpr unsigned long Pages = 98304;
 
 #if defined(__x86_64__)
 constexpr const char* Triple = "x86_64-unknown-none-elf";
