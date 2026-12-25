@@ -71,6 +71,8 @@ Recommendation: ssh first, then libcurl (mbedTLS backend) once `fetch` over http
 
 ## 5. SSH
 
+Superseded by `d7-ssh.md` (measured comparison, S0 spike, staged plan).
+
 | | Dropbear 2026.95 (`deps/dropbear`) | OpenSSH `ssh` | libssh2 |
 |---|---|---|---|
 | Licence | MIT-style (libtomcrypt/libtommath public domain or Unlicense) | BSD, needs a crypto library (OpenSSL/LibreSSL) | BSD, needs mbedTLS or similar |

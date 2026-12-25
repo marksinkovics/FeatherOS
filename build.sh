@@ -18,6 +18,8 @@ CACERT_SHA256="e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12"
 GIT_TAG="v2.56.1"
 MAKE_VERSION="4.4.1"
 MAKE_SHA256="dd16fb1d67bfab79a72f5e8390735c49e3e8e70b4945a15ab1f81ddb78658fb3"
+DROPBEAR_VERSION="2026.95"
+DROPBEAR_SHA256="931b8ed5e8f5493951af656bf0e52164e7cc49a073f8942fabb580472680ad36"
 CMAKE_VERSION="3.31.12"
 CMAKE_SHA256="5f3fd5a54dfa65602bdbed64f981a72673cc19f2d304cc2955cf0dfa0cfd8272"
 SWIFT_SOURCE_TAG="swift-$(cat "$SCRIPT_DIR/.swift-version")-RELEASE"
@@ -145,7 +147,7 @@ _usage() {
     printf 'POLISH_TEST=ON runs desktop with the shell and checks its notices; POLISH_PART=states (default): the almost-full disk and an app that quit; scale (with SCALE=200 SCREEN=1920x1080): the desktop, the gallery, a Terminal and the login screen against guirender.\n'
     printf 'SESSION_TEST=ON boots the session=desktop image headless with a password on the account (the disk'"'"'s feather) and checks the login and lock screens against guirender session (build it with ./build.sh unit-test first); SESSION_PART=lock (a wrong and a right password, Super+L, keys and a click that must not reach the window under the lock, the greeter, the compositor and desktop killed while locked; the default) session (no password and the desktop shell: log out, a hung window, log in again, restart, shut down) refuse (the same disk: an unsaved Notes cancels a log out, Log Out Anyway ends it) idle (the same disk with lock.idle=1: a key postpones the lock, then it locks and Enter opens) power (the same disk: the ACPI power button, pressed through QMP, opens the shell'"'"'s Shut Down dialog once, x86-64 only) zone (a password and /etc/timezone: the login and lock screens show local time) autologin (the password account with autologin=feather: the start-up login, lock, log out, a desktop restart and a second boot) restart (the compositor killed under the Calculator, also while locked: the window comes back with its digits) or mount (no password: T26, a hostile ext4 stick mounted, unmounted and ejected through desktop, and T30'"'"'s refused callers).\n'
     printf 'LIMINE_TIMEOUT=N makes the ISO'"'"'s Limine wait N seconds at its menu (default 0, which hides it).\n'
-    printf 'Actions: build, llvm-runtime (libc++, libc++abi, builtins), lld (ld.lld in build/<arch>/), llvm-tools (llvm-ar, llvm-mc, nm, objdump, objcopy, size, readobj, symbolizer, cxxfilt), swift-syntax (the macro-plugin stack and the macroplugin program, SWIFT_SYNTAX_OPT=Onone|O), swift-in-swift (SwiftCompilerSources objects in build/<arch>/swift-compiler/), swift-frontend (the Swift compiler in build/<arch>/swift-frontend), swift-compiler-fetch (Swift compiler sources into deps/swift-compiler), ninja (build/<arch>/ninja), zlib (libz.a into build/<arch>/zlib and the SDK, build/<arch>/ztest), git (build/<arch>/git), make (build/<arch>/make), cmake (build/<arch>/cmake and cmake-share), clang (C-only clang in build/<arch>/), sdk (build/<arch>/sdk), iso, run, test, smoke (iso and test without building), test-all, unit-test, unit-test-tsan,\n'
+    printf 'Actions: build, llvm-runtime (libc++, libc++abi, builtins), lld (ld.lld in build/<arch>/), llvm-tools (llvm-ar, llvm-mc, nm, objdump, objcopy, size, readobj, symbolizer, cxxfilt), swift-syntax (the macro-plugin stack and the macroplugin program, SWIFT_SYNTAX_OPT=Onone|O), swift-in-swift (SwiftCompilerSources objects in build/<arch>/swift-compiler/), swift-frontend (the Swift compiler in build/<arch>/swift-frontend), swift-compiler-fetch (Swift compiler sources into deps/swift-compiler), ninja (build/<arch>/ninja), zlib (libz.a into build/<arch>/zlib and the SDK, build/<arch>/ztest), git (build/<arch>/git), make (build/<arch>/make), cmake (build/<arch>/cmake and cmake-share), dropbear (build/<arch>/dbclient and dropbearkey), clang (C-only clang in build/<arch>/), sdk (build/<arch>/sdk), iso, run, test, smoke (iso and test without building), test-all, unit-test, unit-test-tsan,\n'
     printf '         benchmark, debug, desktop, all, clean, fullclean, command-line (prints what iso, or with\n'
     printf '         command-line-smoke what smoke, would put on the kernel command line and in limine.conf)\n'
 }
@@ -848,6 +850,47 @@ git_port() {
     fi
     zlib_port
     "$SCRIPT_DIR/tools/git/build_git.sh" "$ARCH" "$(_build_dir)"
+}
+
+# Dropbear (ssh client and dropbearkey), from the pinned release tarball unpacked into deps/dropbear
+# with its own git repository; tools/dropbear/dropbear.patch is applied again from a clean tree
+# whenever it changes. Writes build/<arch>/dbclient and dropbearkey (stripped; on no image by default).
+dropbear_port() {
+    _require_arch
+    _require_tools git curl tar openssl
+    local src="$SCRIPT_DIR/deps/dropbear"
+    local tarball="$SCRIPT_DIR/deps/dropbear-$DROPBEAR_VERSION.tar.bz2"
+    local patch="$SCRIPT_DIR/tools/dropbear/dropbear.patch"
+    local applied="$SCRIPT_DIR/deps/dropbear.patch.applied"
+    if [ ! -d "$src/.git" ]; then
+        _print "Fetching Dropbear ($DROPBEAR_VERSION)"
+        rm -f "$applied"
+        if [ ! -f "$tarball" ]; then
+            curl -fsSL -o "$tarball" "https://matt.ucc.asn.au/dropbear/releases/dropbear-$DROPBEAR_VERSION.tar.bz2"
+        fi
+        local sum
+        sum="$(openssl dgst -sha256 "$tarball" | sed 's/^.*= //')"
+        if [ "$sum" != "$DROPBEAR_SHA256" ]; then
+            rm -f "$tarball"
+            _err "dropbear tarball: sha256 mismatch ($sum)"
+            exit 1
+        fi
+        rm -rf "$src"
+        mkdir -p "$src"
+        tar -xjf "$tarball" -C "$src" --strip-components=1
+        git -C "$src" init --quiet
+        git -C "$src" add -A
+        git -C "$src" -c user.name=deps -c user.email=deps@localhost commit --quiet -m "dropbear $DROPBEAR_VERSION"
+    fi
+    if ! cmp -s "$patch" "$applied"; then
+        _print "Patching Dropbear"
+        git -C "$src" checkout --quiet -- .
+        git -C "$src" clean -fdxq
+        if [ -s "$patch" ]; then git -C "$src" apply "$patch"; fi
+        cp "$patch" "$applied"
+    fi
+    sdk
+    "$SCRIPT_DIR/tools/dropbear/build_dropbear.sh" "$ARCH" "$(_build_dir)"
 }
 
 # GNU make (GPL-3, a separate program, linked into nothing), from the pinned release tarball unpacked
@@ -1967,6 +2010,9 @@ for action in "${ACTIONS[@]}"; do
             ;;
         cmake)
             cmake_port
+            ;;
+        dropbear)
+            dropbear_port
             ;;
         clang)
             clang

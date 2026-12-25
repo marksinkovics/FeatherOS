@@ -33,6 +33,8 @@ deps/make.patch.applied
 deps/bearssl
 deps/mbedtls
 deps/dropbear
+deps/dropbear-*.tar.bz2
+deps/dropbear.patch.applied
 deps/cacert.pem
 deps/cmake-src
 deps/cmake-src.patch.applied
