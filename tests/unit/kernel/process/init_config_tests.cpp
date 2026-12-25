@@ -815,6 +815,28 @@ TEST_CASE("T15: the shipped init.desktop.conf has the desktop on tty1 and a keep
           std::vector<std::string>{"/dev/tty1", "/dev/tty2", "/dev/tty3", "/dev/tty4"});
 }
 
+TEST_CASE("T15: both shipped init files mount the tools partition at /opt", "[init]")
+{
+    for (const char* path : {FEATHEROS_INIT_CONF, FEATHEROS_INIT_DESKTOP_CONF})
+    {
+        std::ifstream file(path);
+        REQUIRE(file.is_open());
+        const std::string text((std::istreambuf_iterator<char>(file)),
+                               std::istreambuf_iterator<char>());
+        Messages messages;
+        const auto config = Load(text, &messages);
+        bool mounts = false;
+        for (uint32_t index = 0; index < config->service_count; ++index)
+        {
+            const Service& service = config->services[index];
+            mounts = mounts || (service.policy == Policy::Later &&
+                                std::string(service.command) ==
+                                    "mount -s -w 600 -t ext4 LABEL=FEATHERTOOLS /opt");
+        }
+        CHECK(mounts);
+    }
+}
+
 TEST_CASE("T15: a desktop file with no console is not used, and init.conf then has one", "[init]")
 {
     using FeatherOS::User::Init::HoldsConsole;

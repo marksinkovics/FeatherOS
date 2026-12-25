@@ -54,6 +54,8 @@ DESKTOP_TIMEOUT_SECONDS = 240
 DESKTOP_COLOURS = 64
 APP_NAME = "calculator"
 PROCESS_FILE = "ps.txt"
+MOUNTS_FILE = "mounts.txt"
+WORK_FILE = "work.txt"
 # Typed on tty2 after the login, each with the pause after it. The first sudo
 # asks for the password, which is empty; sudo remembers it for the rest.
 DESKTOP_COMMANDS = (
@@ -416,6 +418,71 @@ class UsbStickDesktop(ScreenCase, UsbStick):
         return None
 
 
+class UsbStickDevDesktop(UsbStickDesktop):
+    """DEV_STICK=1, default entry: the desktop session must mount the tools
+    partition at /opt like the text entry does. tty2 lists /proc/mounts and
+    /opt/work, copied to the stick's log partition for the host to read.
+    DEV_DESKTOP_HWREPORT_FIRST=1 runs hwreport --save before the copy, keeping
+    its error text, to look at a failure of it."""
+
+    build_environment = {"DEV_STICK": "1", "TOOLS_VERSION": "stick-dev-v1"}
+    passed = (
+        "the dev stick's desktop entry mounted the tools partition at /opt "
+        "and /opt/work was listed"
+    )
+
+    def Actions(self):
+        actions = super().Actions()
+        keep = len(actions) - len(DESKTOP_COMMANDS)
+        first = os.environ.get("DEV_DESKTOP_HWREPORT_FIRST") == "1"
+        commands = [
+            ("cat /proc/mounts > /tmp/mounts\n", 4.0),
+            ("ls /opt/work > /tmp/work\n", 4.0),
+        ]
+        if first:
+            commands.append(("sudo hwreport --save 2> /tmp/hw.err\n", 20.0))
+        commands += [
+            ("sudo mkdir /mnt\n", 4.0),
+            ("\n", 8.0),
+            ("sudo mount -t fat16 sda2 /mnt\n", 6.0),
+            (f"sudo cp /tmp/mounts /mnt/logs/{MOUNTS_FILE}\n", 6.0),
+            (f"sudo cp /tmp/work /mnt/logs/{WORK_FILE}\n", 6.0),
+        ]
+        if first:
+            commands.append(("sudo cp /tmp/hw.err /mnt/logs/hw.err\n", 6.0))
+        commands.append(("sudo umount /mnt\n", 6.0))
+        return [
+            *actions[:keep],
+            *(
+                (lambda text=text: self.Type(text), pause)
+                for text, pause in commands
+            ),
+        ]
+
+    def Finished(self, clean_output):
+        return self.failure is not None or self.step >= len(self.Actions())
+
+    def Check(self, result):
+        output = result.output
+        if PANIC_MARKER in output:
+            return f"the kernel panicked{result.limit_note}"
+        if self.failure is not None:
+            return self.failure
+        (_, _), (log_first, log_end) = GptPartitions(self.image)
+        log_spec = MtoolsSpec(self.image, log_first)
+        mounts = Mtype(log_spec, f"logs/{MOUNTS_FILE}")
+        if mounts is None:
+            return f"mtools cannot read logs/{MOUNTS_FILE}"
+        if re.search(rb"^\S+ /opt ext4 ", mounts, re.MULTILINE) is None:
+            return "/proc/mounts has no ext4 mount at /opt"
+        listing = Mtype(log_spec, f"logs/{WORK_FILE}")
+        if listing is None or b"hello-cpp" not in listing:
+            return "ls /opt/work did not list hello-cpp"
+        self.image.unlink(missing_ok=True)
+        self.pristine.unlink(missing_ok=True)
+        return None
+
+
 TOOLS_VERSION = "stick-tools-v1"
 TOOLS_NOTE = "stick-note"
 TOOLS_INPUT = f"""sleep 2
@@ -603,10 +670,11 @@ def UsbStickPart(args):
         "tools": UsbStickTools,
         "clang": UsbStickClang,
         "dev": UsbStickDev,
+        "devdesktop": UsbStickDevDesktop,
     }
     if part not in parts:
         raise ValueError(
-            "USB_STICK_PART must be text, desktop, tools, clang or dev, "
-            f"not {part}"
+            "USB_STICK_PART must be text, desktop, tools, clang, dev or "
+            f"devdesktop, not {part}"
         )
     return parts[part](args)

@@ -265,6 +265,14 @@ CASES = [
         X86_UEFI=ON,
         USB_STICK_PART="desktop",
     ),
+    # The dev stick's default entry mounts the tools partition at /opt.
+    Case(
+        "312_x86_64_usb_stick_devdesktop_uefi",
+        "x86_64",
+        USB_STICK_TEST=ON,
+        X86_UEFI=ON,
+        USB_STICK_PART="devdesktop",
+    ),
     *Both(74, "nvme", NVME_TEST=ON),
     *Both(76, "nvme_namespaces", NVME_NAMESPACES_TEST=ON),
     *Both(78, "nvme_without_usb", NVME_TEST=ON, KERNEL_USB="off"),
