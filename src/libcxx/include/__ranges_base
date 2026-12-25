@@ -1,0 +1,497 @@
+// -*- C++ -*-
+#ifndef FEATHEROS_LIBCXX_RANGES_BASE
+#define FEATHEROS_LIBCXX_RANGES_BASE
+
+#include "__featheros_config"
+#include "__iterator_base"
+#include "__memory_base"
+#include "concepts"
+#include "functional"
+#include "iterator"
+#include "type_traits"
+#include "utility"
+
+// What <algorithm> and <ranges> share: the indirect callable concepts, the iterator operations
+// of ranges::, view_interface and subrange. The indirect concepts leave out the common-reference
+// requirements between the value and reference types.
+
+namespace FEATHEROS_STD_NAMESPACE
+{
+
+template <class F, class... Is>
+    requires(indirectly_readable<Is> && ...) && invocable<F, iter_reference_t<Is>...>
+using indirect_result_t = invoke_result_t<F, iter_reference_t<Is>...>;
+
+template <class F, class I>
+concept indirectly_unary_invocable =
+    indirectly_readable<I> && copy_constructible<F> && invocable<F&, iter_value_t<I>&> &&
+    invocable<F&, iter_reference_t<I>>;
+
+template <class F, class I>
+concept indirectly_regular_unary_invocable = indirectly_unary_invocable<F, I>;
+
+template <class F, class I>
+concept indirect_unary_predicate =
+    indirectly_readable<I> && copy_constructible<F> && predicate<F&, iter_value_t<I>&> &&
+    predicate<F&, iter_reference_t<I>>;
+
+template <class F, class I1, class I2>
+concept indirect_binary_predicate =
+    indirectly_readable<I1> && indirectly_readable<I2> && copy_constructible<F> &&
+    predicate<F&, iter_value_t<I1>&, iter_value_t<I2>&> &&
+    predicate<F&, iter_value_t<I1>&, iter_reference_t<I2>> &&
+    predicate<F&, iter_reference_t<I1>, iter_value_t<I2>&> &&
+    predicate<F&, iter_reference_t<I1>, iter_reference_t<I2>>;
+
+template <class F, class I1, class I2 = I1>
+concept indirect_equivalence_relation = indirect_binary_predicate<F, I1, I2>;
+
+template <class F, class I1, class I2 = I1>
+concept indirect_strict_weak_order = indirect_binary_predicate<F, I1, I2>;
+
+namespace __detail
+{
+template <class I, class Proj> struct ProjectedValue
+{
+    using value_type = remove_cvref_t<indirect_result_t<Proj&, I>>;
+    indirect_result_t<Proj&, I> operator*() const;
+};
+} // namespace __detail
+
+template <indirectly_readable I, indirectly_regular_unary_invocable<I> Proj>
+using projected = __detail::ProjectedValue<I, Proj>;
+
+template <class I, class O>
+concept indirectly_copyable = indirectly_readable<I> && indirectly_writable<O, iter_reference_t<I>>;
+
+template <class I>
+concept permutable = forward_iterator<I> && indirectly_writable<I, iter_rvalue_reference_t<I>> &&
+                     indirectly_writable<I, iter_reference_t<I>>;
+
+template <class I, class Comp = ranges::less, class Proj = identity>
+concept sortable = permutable<I> && indirect_strict_weak_order<Comp, projected<I, Proj>>;
+
+struct dangling
+{
+    constexpr dangling() = default;
+    template <class... Args> constexpr dangling(Args&&...) noexcept {}
+};
+
+namespace ranges
+{
+template <class R>
+using borrowed_iterator_t = conditional_t<borrowed_range<R>, iterator_t<R>, dangling>;
+
+struct AdvanceFn
+{
+    template <input_or_output_iterator I>
+    constexpr void operator()(I& iterator, iter_difference_t<I> count) const
+    {
+        if constexpr (random_access_iterator<I>)
+        {
+            iterator += count;
+        }
+        else
+        {
+            if constexpr (bidirectional_iterator<I>)
+            {
+                for (; count < 0; ++count)
+                {
+                    --iterator;
+                }
+            }
+            for (; count > 0; --count)
+            {
+                ++iterator;
+            }
+        }
+    }
+
+    template <input_or_output_iterator I, sentinel_for<I> S>
+    constexpr void operator()(I& iterator, S bound) const
+    {
+        if constexpr (assignable_from<I&, S>)
+        {
+            iterator = _FSTD::move(bound);
+        }
+        else if constexpr (sized_sentinel_for<S, I>)
+        {
+            (*this)(iterator, bound - iterator);
+        }
+        else
+        {
+            while (iterator != bound)
+            {
+                ++iterator;
+            }
+        }
+    }
+
+    template <input_or_output_iterator I, sentinel_for<I> S>
+    constexpr iter_difference_t<I> operator()(I& iterator, iter_difference_t<I> count,
+                                              S bound) const
+    {
+        if constexpr (sized_sentinel_for<S, I>)
+        {
+            const iter_difference_t<I> remaining = bound - iterator;
+            if (count >= 0 ? count >= remaining : count <= remaining)
+            {
+                (*this)(iterator, _FSTD::move(bound));
+                return count - remaining;
+            }
+            (*this)(iterator, count);
+            return 0;
+        }
+        else
+        {
+            for (; count > 0 && iterator != bound; --count)
+            {
+                ++iterator;
+            }
+            if constexpr (bidirectional_iterator<I> && same_as<I, S>)
+            {
+                for (; count < 0 && iterator != bound; ++count)
+                {
+                    --iterator;
+                }
+            }
+            return count;
+        }
+    }
+};
+
+struct DistanceFn
+{
+    template <input_or_output_iterator I, sentinel_for<I> S>
+        requires(!sized_sentinel_for<S, I>)
+    constexpr iter_difference_t<I> operator()(I first, S last) const
+    {
+        iter_difference_t<I> count = 0;
+        for (; first != last; ++first)
+        {
+            ++count;
+        }
+        return count;
+    }
+
+    template <input_or_output_iterator I, sized_sentinel_for<I> S>
+    constexpr iter_difference_t<I> operator()(const I& first, const S& last) const
+    {
+        return last - first;
+    }
+
+    template <range R> constexpr range_difference_t<R> operator()(R&& r) const
+    {
+        if constexpr (sized_range<R>)
+        {
+            return static_cast<range_difference_t<R>>(ranges::size(r));
+        }
+        else
+        {
+            return (*this)(ranges::begin(r), ranges::end(r));
+        }
+    }
+};
+
+struct NextFn
+{
+    template <input_or_output_iterator I> constexpr I operator()(I iterator) const
+    {
+        ++iterator;
+        return iterator;
+    }
+    template <input_or_output_iterator I>
+    constexpr I operator()(I iterator, iter_difference_t<I> count) const
+    {
+        AdvanceFn{}(iterator, count);
+        return iterator;
+    }
+    template <input_or_output_iterator I, sentinel_for<I> S>
+    constexpr I operator()(I iterator, S bound) const
+    {
+        AdvanceFn{}(iterator, _FSTD::move(bound));
+        return iterator;
+    }
+    template <input_or_output_iterator I, sentinel_for<I> S>
+    constexpr I operator()(I iterator, iter_difference_t<I> count, S bound) const
+    {
+        AdvanceFn{}(iterator, count, bound);
+        return iterator;
+    }
+};
+
+struct PrevFn
+{
+    template <bidirectional_iterator I> constexpr I operator()(I iterator) const
+    {
+        --iterator;
+        return iterator;
+    }
+    template <bidirectional_iterator I>
+    constexpr I operator()(I iterator, iter_difference_t<I> count) const
+    {
+        AdvanceFn{}(iterator, -count);
+        return iterator;
+    }
+    template <bidirectional_iterator I>
+    constexpr I operator()(I iterator, iter_difference_t<I> count, I bound) const
+    {
+        AdvanceFn{}(iterator, -count, bound);
+        return iterator;
+    }
+};
+
+inline namespace __cpo
+{
+inline constexpr AdvanceFn advance{};
+inline constexpr DistanceFn distance{};
+inline constexpr NextFn next{};
+inline constexpr PrevFn prev{};
+} // namespace __cpo
+
+template <class D>
+    requires is_class_v<D> && same_as<D, remove_cv_t<D>>
+class view_interface : public view_base
+{
+public:
+    constexpr bool empty()
+        requires forward_range<D>
+    {
+        return ranges::begin(Derived()) == ranges::end(Derived());
+    }
+    constexpr bool empty() const
+        requires forward_range<const D>
+    {
+        return ranges::begin(Derived()) == ranges::end(Derived());
+    }
+
+    constexpr explicit operator bool()
+        requires requires { ranges::empty(declval<D&>()); }
+    {
+        return !ranges::empty(Derived());
+    }
+    constexpr explicit operator bool() const
+        requires requires { ranges::empty(declval<const D&>()); }
+    {
+        return !ranges::empty(Derived());
+    }
+
+    constexpr auto data()
+        requires contiguous_iterator<iterator_t<D>>
+    {
+        return _FSTD::to_address(ranges::begin(Derived()));
+    }
+    constexpr auto data() const
+        requires range<const D> && contiguous_iterator<iterator_t<const D>>
+    {
+        return _FSTD::to_address(ranges::begin(Derived()));
+    }
+
+    constexpr auto size()
+        requires forward_range<D> && sized_sentinel_for<sentinel_t<D>, iterator_t<D>>
+    {
+        return ranges::end(Derived()) - ranges::begin(Derived());
+    }
+    constexpr auto size() const
+        requires forward_range<const D> &&
+                 sized_sentinel_for<sentinel_t<const D>, iterator_t<const D>>
+    {
+        return ranges::end(Derived()) - ranges::begin(Derived());
+    }
+
+    constexpr decltype(auto) front()
+        requires forward_range<D>
+    {
+        return *ranges::begin(Derived());
+    }
+    constexpr decltype(auto) front() const
+        requires forward_range<const D>
+    {
+        return *ranges::begin(Derived());
+    }
+
+    constexpr decltype(auto) back()
+        requires bidirectional_range<D> && common_range<D>
+    {
+        return *ranges::prev(ranges::end(Derived()));
+    }
+    constexpr decltype(auto) back() const
+        requires bidirectional_range<const D> && common_range<const D>
+    {
+        return *ranges::prev(ranges::end(Derived()));
+    }
+
+    template <random_access_range R = D>
+    constexpr decltype(auto) operator[](range_difference_t<R> index)
+    {
+        return ranges::begin(Derived())[index];
+    }
+    template <random_access_range R = const D>
+    constexpr decltype(auto) operator[](range_difference_t<R> index) const
+    {
+        return ranges::begin(Derived())[index];
+    }
+
+private:
+    constexpr D& Derived() noexcept
+    {
+        return static_cast<D&>(*this);
+    }
+    constexpr const D& Derived() const noexcept
+    {
+        return static_cast<const D&>(*this);
+    }
+};
+
+enum class subrange_kind : bool
+{
+    unsized,
+    sized
+};
+
+namespace __detail
+{
+template <bool Stored, class N> struct SubrangeSize
+{
+    constexpr SubrangeSize() = default;
+    constexpr SubrangeSize(N) {}
+};
+template <class N> struct SubrangeSize<true, N>
+{
+    constexpr SubrangeSize() = default;
+    constexpr SubrangeSize(N value) : size(value) {}
+    N size = 0;
+};
+} // namespace __detail
+
+template <input_or_output_iterator I, sentinel_for<I> S = I,
+          subrange_kind K =
+              sized_sentinel_for<S, I> ? subrange_kind::sized : subrange_kind::unsized>
+    requires(K == subrange_kind::sized || !sized_sentinel_for<S, I>)
+class subrange : public view_interface<subrange<I, S, K>>
+{
+    static constexpr bool StoresSize = K == subrange_kind::sized && !sized_sentinel_for<S, I>;
+    using Size = make_unsigned_t<iter_difference_t<I>>;
+
+    template <class R> static constexpr Size SizeOf(R& r)
+    {
+        if constexpr (StoresSize)
+        {
+            return static_cast<Size>(ranges::size(r));
+        }
+        else
+        {
+            return 0;
+        }
+    }
+
+public:
+    subrange()
+        requires default_initializable<I>
+    = default;
+
+    constexpr subrange(I first, S last)
+        requires(!StoresSize)
+        : m_begin(_FSTD::move(first)), m_end(_FSTD::move(last))
+    {
+    }
+    constexpr subrange(I first, S last, Size count)
+        requires(K == subrange_kind::sized)
+        : m_begin(_FSTD::move(first)), m_end(_FSTD::move(last)), m_size(count)
+    {
+    }
+
+    template <class R>
+        requires(!same_as<remove_cvref_t<R>, subrange>) && borrowed_range<R> &&
+                    convertible_to<iterator_t<R>, I> && convertible_to<sentinel_t<R>, S> &&
+                    (!StoresSize || sized_range<R>)
+    constexpr subrange(R&& r) : m_begin(ranges::begin(r)), m_end(ranges::end(r)), m_size(SizeOf(r))
+    {
+    }
+
+    constexpr I begin() const
+        requires copyable<I>
+    {
+        return m_begin;
+    }
+    [[nodiscard]] constexpr I begin()
+        requires(!copyable<I>)
+    {
+        return _FSTD::move(m_begin);
+    }
+    constexpr S end() const
+    {
+        return m_end;
+    }
+    constexpr bool empty() const
+    {
+        return m_begin == m_end;
+    }
+    constexpr Size size() const
+        requires(K == subrange_kind::sized)
+    {
+        if constexpr (StoresSize)
+        {
+            return m_size.size;
+        }
+        else
+        {
+            return static_cast<Size>(m_end - m_begin);
+        }
+    }
+
+    [[nodiscard]] constexpr subrange next(iter_difference_t<I> count = 1) const&
+        requires forward_iterator<I>
+    {
+        auto copy = *this;
+        copy.advance(count);
+        return copy;
+    }
+    [[nodiscard]] constexpr subrange next(iter_difference_t<I> count = 1) &&
+    {
+        advance(count);
+        return _FSTD::move(*this);
+    }
+    [[nodiscard]] constexpr subrange prev(iter_difference_t<I> count = 1) const
+        requires bidirectional_iterator<I>
+    {
+        auto copy = *this;
+        copy.advance(-count);
+        return copy;
+    }
+    constexpr subrange& advance(iter_difference_t<I> count)
+    {
+        if constexpr (StoresSize)
+        {
+            m_size.size -= static_cast<Size>(count);
+        }
+        ranges::advance(m_begin, count, m_end);
+        return *this;
+    }
+
+private:
+    I m_begin = I();
+    S m_end = S();
+    [[no_unique_address]] __detail::SubrangeSize<StoresSize, Size> m_size;
+};
+
+template <input_or_output_iterator I, sentinel_for<I> S> subrange(I, S) -> subrange<I, S>;
+template <input_or_output_iterator I, sentinel_for<I> S>
+subrange(I, S, make_unsigned_t<iter_difference_t<I>>) -> subrange<I, S, subrange_kind::sized>;
+template <class R>
+    requires borrowed_range<R>
+subrange(R&&) -> subrange<iterator_t<R>, sentinel_t<R>,
+                          (sized_range<R> || sized_sentinel_for<sentinel_t<R>, iterator_t<R>>)
+                              ? subrange_kind::sized
+                              : subrange_kind::unsized>;
+
+template <class I, class S, subrange_kind K>
+inline constexpr bool enable_borrowed_range<subrange<I, S, K>> = true;
+
+template <range R>
+using borrowed_subrange_t = conditional_t<borrowed_range<R>, subrange<iterator_t<R>>, dangling>;
+} // namespace ranges
+
+} // namespace FEATHEROS_STD_NAMESPACE
+
+#endif

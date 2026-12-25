@@ -14,7 +14,7 @@ Goal: ordinary C++17/20 programs compile and link on the device. `tests/cxx/` ho
 | `std::nan` | numeric_ops | fixed (`nan`, `nanf` in libc) |
 | Library exceptions (`out_of_range`, `length_error`, `bad_optional_access`, `bad_variant_access`, `bad_function_call`, `bad_weak_ptr`, `bad_any_cast`, `bad_array_new_length`) | exceptions_std | fixed: thrown under `-fexceptions` (strong `std::__detail::Throw*` in `libfeatheros_eh.a`), abort otherwise |
 | `<filesystem>` (filesystem_basic, path_ops), `<future>` (future_async), `<regex>` (regex_basic) | 3 | built (cxx2 lane): compile, link and run on the device on both arches |
-| `<ranges>` (ranges_basic) | 1 | remaining: header missing |
+| `<ranges>` (ranges_basic) | 1 | built (common subset), in cxx_corpus |
 
 Not run: the programs only compile and link on the host; the device run is the `cxx_corpus` case (matrix 780/781, `CXX_CORPUS_TEST=ON`, 14 programs, `tools/smoke/cases/cxx_corpus.py`).
 

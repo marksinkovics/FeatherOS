@@ -1,0 +1,1426 @@
+// -*- C++ -*-
+#ifndef FEATHEROS_LIBCXX_RANGES
+#define FEATHEROS_LIBCXX_RANGES
+
+#include "__featheros_config"
+#include "__iterator_base"
+#include "__memory_base"
+#include "__ranges_base"
+#include "compare"
+#include "concepts"
+#include "functional"
+#include "iterator"
+#include "type_traits"
+#include "utility"
+
+// The common subset of C++23 <ranges>: view_interface, subrange, ref_view, owning_view,
+// all_view, filter_view, transform_view, take_view, drop_view, reverse_view and iota_view with
+// their views:: adaptors and the | pipe. Left out: the caching of begin() in filter_view and
+// drop_view (each begin() walks again), the other views (join, split, zip, take_while,
+// drop_while, elements, ...), views::counted, range_adaptor_closure on user types with more than
+// one argument, const-iteration of filter_view, and tuple-like access to subrange. A filter_view
+// whose predicate throws is left in an unspecified state.
+
+namespace FEATHEROS_STD_NAMESPACE
+{
+
+namespace ranges
+{
+
+template <class D> struct range_adaptor_closure
+{
+};
+
+template <class T>
+concept viewable_range =
+    range<T> &&
+    ((view<remove_cvref_t<T>> && constructible_from<remove_cvref_t<T>, T>) ||
+     (!view<remove_cvref_t<T>> && (is_lvalue_reference_v<T> || movable<remove_reference_t<T>>)));
+
+namespace __detail
+{
+template <class T>
+concept AdaptorClosure = derived_from<remove_cvref_t<T>, range_adaptor_closure<remove_cvref_t<T>>>;
+
+template <bool Const, class T> using MaybeConst = conditional_t<Const, const T, T>;
+
+template <class I, class Cap> struct CapCategory
+{
+};
+template <class I, class Cap>
+    requires requires { typename iterator_traits<I>::iterator_category; }
+struct CapCategory<I, Cap>
+{
+    using iterator_category =
+        conditional_t<derived_from<typename iterator_traits<I>::iterator_category, Cap>, Cap,
+                      typename iterator_traits<I>::iterator_category>;
+};
+
+struct NoCategory
+{
+};
+template <class Tag> struct FixedCategory
+{
+    using iterator_category = Tag;
+};
+
+template <class T> class MovableBox
+{
+public:
+    constexpr MovableBox()
+        requires default_initializable<T>
+        : m_value()
+    {
+    }
+    template <class U>
+        requires(!same_as<remove_cvref_t<U>, MovableBox>) && constructible_from<T, U>
+    constexpr explicit MovableBox(U&& value) : m_value(_FSTD::forward<U>(value))
+    {
+    }
+    MovableBox(const MovableBox&) = default;
+    MovableBox(MovableBox&&) = default;
+    constexpr MovableBox& operator=(const MovableBox& other)
+        requires copy_constructible<T>
+    {
+        if (this != _FSTD::addressof(other))
+        {
+            Assign(other.m_value);
+        }
+        return *this;
+    }
+    constexpr MovableBox& operator=(MovableBox&& other) noexcept(is_nothrow_move_constructible_v<T>)
+    {
+        if (this != _FSTD::addressof(other))
+        {
+            Assign(_FSTD::move(other.m_value));
+        }
+        return *this;
+    }
+
+    constexpr T& operator*() noexcept
+    {
+        return m_value;
+    }
+    constexpr const T& operator*() const noexcept
+    {
+        return m_value;
+    }
+
+private:
+    template <class U> constexpr void Assign(U&& value)
+    {
+        if constexpr (is_assignable_v<T&, U>)
+        {
+            m_value = _FSTD::forward<U>(value);
+        }
+        else
+        {
+            _FSTD::destroy_at(_FSTD::addressof(m_value));
+            _FSTD::construct_at(_FSTD::addressof(m_value), _FSTD::forward<U>(value));
+        }
+    }
+
+    T m_value;
+};
+
+template <class C1, class C2> struct Pipe : range_adaptor_closure<Pipe<C1, C2>>
+{
+    C1 first;
+    C2 second;
+    constexpr Pipe(C1 a, C2 b) : first(_FSTD::move(a)), second(_FSTD::move(b)) {}
+    template <class R>
+        requires invocable<const C1&, R> && invocable<const C2&, invoke_result_t<const C1&, R>>
+    constexpr auto operator()(R&& r) const
+    {
+        return second(first(_FSTD::forward<R>(r)));
+    }
+};
+
+// An adaptor closure holding the one argument of an adaptor such as views::take(3).
+template <class Fn, class Arg> struct Bound : range_adaptor_closure<Bound<Fn, Arg>>
+{
+    [[no_unique_address]] Fn fn;
+    Arg arg;
+    constexpr Bound(Fn f, Arg a) : fn(_FSTD::move(f)), arg(_FSTD::move(a)) {}
+    template <class R>
+        requires invocable<const Fn&, R, const Arg&>
+    constexpr auto operator()(R&& r) const
+    {
+        return fn(_FSTD::forward<R>(r), arg);
+    }
+};
+} // namespace __detail
+
+template <class R, class C>
+    requires __detail::AdaptorClosure<C> && invocable<C, R>
+constexpr auto operator|(R&& r, C&& closure)
+{
+    return _FSTD::forward<C>(closure)(_FSTD::forward<R>(r));
+}
+
+template <class C1, class C2>
+    requires __detail::AdaptorClosure<C1> && __detail::AdaptorClosure<C2> &&
+             constructible_from<decay_t<C1>, C1> && constructible_from<decay_t<C2>, C2>
+constexpr auto operator|(C1&& first, C2&& second)
+{
+    return __detail::Pipe<decay_t<C1>, decay_t<C2>>(_FSTD::forward<C1>(first),
+                                                    _FSTD::forward<C2>(second));
+}
+
+template <range R>
+    requires is_object_v<R>
+class ref_view : public view_interface<ref_view<R>>
+{
+    static void Fun(R&) noexcept;
+    static void Fun(R&&) = delete;
+
+public:
+    template <class T>
+        requires(!same_as<remove_cvref_t<T>, ref_view>) && convertible_to<T, R&> &&
+                requires { Fun(declval<T>()); }
+    constexpr ref_view(T&& t) : m_range(_FSTD::addressof(static_cast<R&>(_FSTD::forward<T>(t))))
+    {
+    }
+
+    constexpr R& base() const
+    {
+        return *m_range;
+    }
+    constexpr iterator_t<R> begin() const
+    {
+        return ranges::begin(*m_range);
+    }
+    constexpr sentinel_t<R> end() const
+    {
+        return ranges::end(*m_range);
+    }
+    constexpr bool empty() const
+        requires requires { ranges::empty(*declval<R*>()); }
+    {
+        return ranges::empty(*m_range);
+    }
+    constexpr auto size() const
+        requires sized_range<R>
+    {
+        return ranges::size(*m_range);
+    }
+    constexpr auto data() const
+        requires contiguous_range<R>
+    {
+        return ranges::data(*m_range);
+    }
+
+private:
+    R* m_range;
+};
+
+template <class R> ref_view(R&) -> ref_view<R>;
+
+template <class R> inline constexpr bool enable_borrowed_range<ref_view<R>> = true;
+
+template <range R>
+    requires movable<R> && (!is_array_v<R>)
+class owning_view : public view_interface<owning_view<R>>
+{
+public:
+    owning_view()
+        requires default_initializable<R>
+    = default;
+    constexpr owning_view(R&& r) : m_range(_FSTD::move(r)) {}
+    owning_view(owning_view&&) = default;
+    owning_view& operator=(owning_view&&) = default;
+
+    constexpr R& base() & noexcept
+    {
+        return m_range;
+    }
+    constexpr const R& base() const& noexcept
+    {
+        return m_range;
+    }
+    constexpr R&& base() && noexcept
+    {
+        return _FSTD::move(m_range);
+    }
+    constexpr const R&& base() const&& noexcept
+    {
+        return _FSTD::move(m_range);
+    }
+    constexpr iterator_t<R> begin()
+    {
+        return ranges::begin(m_range);
+    }
+    constexpr sentinel_t<R> end()
+    {
+        return ranges::end(m_range);
+    }
+    constexpr auto begin() const
+        requires range<const R>
+    {
+        return ranges::begin(m_range);
+    }
+    constexpr auto end() const
+        requires range<const R>
+    {
+        return ranges::end(m_range);
+    }
+    constexpr bool empty()
+        requires requires { ranges::empty(declval<R&>()); }
+    {
+        return ranges::empty(m_range);
+    }
+    constexpr bool empty() const
+        requires requires { ranges::empty(declval<const R&>()); }
+    {
+        return ranges::empty(m_range);
+    }
+    constexpr auto size()
+        requires sized_range<R>
+    {
+        return ranges::size(m_range);
+    }
+    constexpr auto size() const
+        requires sized_range<const R>
+    {
+        return ranges::size(m_range);
+    }
+    constexpr auto data()
+        requires contiguous_range<R>
+    {
+        return ranges::data(m_range);
+    }
+    constexpr auto data() const
+        requires contiguous_range<const R>
+    {
+        return ranges::data(m_range);
+    }
+
+private:
+    R m_range = R();
+};
+
+template <class R> owning_view(R&&) -> owning_view<R>;
+
+template <class R>
+inline constexpr bool enable_borrowed_range<owning_view<R>> = enable_borrowed_range<R>;
+
+namespace views
+{
+struct AllFn : range_adaptor_closure<AllFn>
+{
+    template <class R>
+        requires view<decay_t<R>>
+    constexpr auto operator()(R&& r) const
+    {
+        return decay_t<R>(_FSTD::forward<R>(r));
+    }
+    template <class R>
+        requires(!view<decay_t<R>>) && requires { ref_view(declval<R>()); }
+    constexpr auto operator()(R&& r) const
+    {
+        return ref_view(_FSTD::forward<R>(r));
+    }
+    template <class R>
+        requires(!view<decay_t<R>>) && (!requires { ref_view(declval<R>()); }) &&
+                requires { owning_view(declval<R>()); }
+    constexpr auto operator()(R&& r) const
+    {
+        return owning_view(_FSTD::forward<R>(r));
+    }
+};
+inline constexpr AllFn all{};
+} // namespace views
+
+template <viewable_range R> using all_t = decltype(views::all(declval<R>()));
+
+template <input_range V, indirect_unary_predicate<iterator_t<V>> Pred>
+    requires view<V> && is_object_v<Pred>
+class filter_view : public view_interface<filter_view<V, Pred>>
+{
+public:
+    class Sentinel;
+
+    class Iterator
+        : public conditional_t<forward_range<V>,
+                               __detail::CapCategory<iterator_t<V>, bidirectional_iterator_tag>,
+                               __detail::NoCategory>
+    {
+    public:
+        using iterator_concept = conditional_t<
+            bidirectional_range<V>, bidirectional_iterator_tag,
+            conditional_t<forward_range<V>, forward_iterator_tag, input_iterator_tag>>;
+        using value_type = range_value_t<V>;
+        using difference_type = range_difference_t<V>;
+
+        Iterator()
+            requires default_initializable<iterator_t<V>>
+        = default;
+        constexpr Iterator(filter_view& parent, iterator_t<V> current)
+            : m_current(_FSTD::move(current)), m_parent(_FSTD::addressof(parent))
+        {
+        }
+
+        constexpr const iterator_t<V>& base() const& noexcept
+        {
+            return m_current;
+        }
+        constexpr iterator_t<V> base() &&
+        {
+            return _FSTD::move(m_current);
+        }
+
+        constexpr range_reference_t<V> operator*() const
+        {
+            return *m_current;
+        }
+        constexpr iterator_t<V> operator->() const
+            requires is_pointer_v<iterator_t<V>>
+        {
+            return m_current;
+        }
+
+        constexpr Iterator& operator++()
+        {
+            ++m_current;
+            Settle();
+            return *this;
+        }
+        constexpr auto operator++(int)
+        {
+            if constexpr (forward_range<V>)
+            {
+                Iterator previous = *this;
+                ++*this;
+                return previous;
+            }
+            else
+            {
+                ++*this;
+            }
+        }
+        constexpr Iterator& operator--()
+            requires bidirectional_range<V>
+        {
+            do
+            {
+                --m_current;
+            } while (!_FSTD::invoke(*m_parent->m_pred, *m_current));
+            return *this;
+        }
+        constexpr Iterator operator--(int)
+            requires bidirectional_range<V>
+        {
+            Iterator previous = *this;
+            --*this;
+            return previous;
+        }
+
+        friend constexpr bool operator==(const Iterator& left, const Iterator& right)
+            requires equality_comparable<iterator_t<V>>
+        {
+            return left.m_current == right.m_current;
+        }
+
+        constexpr void Settle()
+        {
+            const auto last = ranges::end(m_parent->m_base);
+            while (m_current != last && !_FSTD::invoke(*m_parent->m_pred, *m_current))
+            {
+                ++m_current;
+            }
+        }
+
+        iterator_t<V> m_current = iterator_t<V>();
+        filter_view* m_parent = nullptr;
+    };
+
+    class Sentinel
+    {
+    public:
+        Sentinel() = default;
+        constexpr explicit Sentinel(filter_view& parent) : m_end(ranges::end(parent.m_base)) {}
+        constexpr sentinel_t<V> base() const
+        {
+            return m_end;
+        }
+        friend constexpr bool operator==(const Iterator& left, const Sentinel& right)
+        {
+            return left.m_current == right.m_end;
+        }
+
+        sentinel_t<V> m_end = sentinel_t<V>();
+    };
+
+    filter_view()
+        requires default_initializable<V> && default_initializable<Pred>
+    = default;
+    constexpr filter_view(V base, Pred pred) : m_base(_FSTD::move(base)), m_pred(_FSTD::move(pred))
+    {
+    }
+
+    constexpr V base() const&
+        requires copy_constructible<V>
+    {
+        return m_base;
+    }
+    constexpr V base() &&
+    {
+        return _FSTD::move(m_base);
+    }
+    constexpr const Pred& pred() const
+    {
+        return *m_pred;
+    }
+
+    constexpr Iterator begin()
+    {
+        Iterator first(*this, ranges::begin(m_base));
+        first.Settle();
+        return first;
+    }
+    constexpr auto end()
+    {
+        if constexpr (common_range<V>)
+        {
+            return Iterator(*this, ranges::end(m_base));
+        }
+        else
+        {
+            return Sentinel(*this);
+        }
+    }
+
+    V m_base = V();
+    __detail::MovableBox<Pred> m_pred;
+};
+
+template <class R, class Pred> filter_view(R&&, Pred) -> filter_view<all_t<R>, Pred>;
+
+template <input_range V, move_constructible F>
+    requires view<V> && is_object_v<F> && regular_invocable<F&, range_reference_t<V>>
+class transform_view : public view_interface<transform_view<V, F>>
+{
+public:
+    template <bool Const> class Iterator;
+    template <bool Const> class Sentinel;
+
+    template <bool Const>
+    class Iterator
+        : public conditional_t<
+              forward_range<__detail::MaybeConst<Const, V>>,
+              conditional_t<is_lvalue_reference_v<
+                                invoke_result_t<__detail::MaybeConst<Const, F>&,
+                                                range_reference_t<__detail::MaybeConst<Const, V>>>>,
+                            __detail::CapCategory<iterator_t<__detail::MaybeConst<Const, V>>,
+                                                  random_access_iterator_tag>,
+                            __detail::FixedCategory<input_iterator_tag>>,
+              __detail::NoCategory>
+    {
+        using Base = __detail::MaybeConst<Const, V>;
+        using Parent = __detail::MaybeConst<Const, transform_view>;
+        using Result = invoke_result_t<__detail::MaybeConst<Const, F>&, range_reference_t<Base>>;
+
+    public:
+        using iterator_concept =
+            conditional_t<random_access_range<Base>, random_access_iterator_tag,
+                          conditional_t<bidirectional_range<Base>, bidirectional_iterator_tag,
+                                        conditional_t<forward_range<Base>, forward_iterator_tag,
+                                                      input_iterator_tag>>>;
+        using value_type = remove_cvref_t<Result>;
+        using difference_type = range_difference_t<Base>;
+
+        Iterator()
+            requires default_initializable<iterator_t<Base>>
+        = default;
+        constexpr Iterator(Parent& parent, iterator_t<Base> current)
+            : m_current(_FSTD::move(current)), m_parent(_FSTD::addressof(parent))
+        {
+        }
+        constexpr Iterator(Iterator<!Const> other)
+            requires Const && convertible_to<iterator_t<V>, iterator_t<Base>>
+            : m_current(_FSTD::move(other.m_current)), m_parent(other.m_parent)
+        {
+        }
+
+        constexpr const iterator_t<Base>& base() const& noexcept
+        {
+            return m_current;
+        }
+        constexpr iterator_t<Base> base() &&
+        {
+            return _FSTD::move(m_current);
+        }
+
+        constexpr decltype(auto) operator*() const
+        {
+            return _FSTD::invoke(*m_parent->m_fun, *m_current);
+        }
+        constexpr Iterator& operator++()
+        {
+            ++m_current;
+            return *this;
+        }
+        constexpr auto operator++(int)
+        {
+            if constexpr (forward_range<Base>)
+            {
+                Iterator previous = *this;
+                ++*this;
+                return previous;
+            }
+            else
+            {
+                ++m_current;
+            }
+        }
+        constexpr Iterator& operator--()
+            requires bidirectional_range<Base>
+        {
+            --m_current;
+            return *this;
+        }
+        constexpr Iterator operator--(int)
+            requires bidirectional_range<Base>
+        {
+            Iterator previous = *this;
+            --m_current;
+            return previous;
+        }
+        constexpr Iterator& operator+=(difference_type n)
+            requires random_access_range<Base>
+        {
+            m_current += n;
+            return *this;
+        }
+        constexpr Iterator& operator-=(difference_type n)
+            requires random_access_range<Base>
+        {
+            m_current -= n;
+            return *this;
+        }
+        constexpr decltype(auto) operator[](difference_type n) const
+            requires random_access_range<Base>
+        {
+            return _FSTD::invoke(*m_parent->m_fun, m_current[n]);
+        }
+
+        friend constexpr bool operator==(const Iterator& left, const Iterator& right)
+            requires equality_comparable<iterator_t<Base>>
+        {
+            return left.m_current == right.m_current;
+        }
+        friend constexpr bool operator<(const Iterator& left, const Iterator& right)
+            requires random_access_range<Base>
+        {
+            return left.m_current < right.m_current;
+        }
+        friend constexpr bool operator>(const Iterator& left, const Iterator& right)
+            requires random_access_range<Base>
+        {
+            return right.m_current < left.m_current;
+        }
+        friend constexpr bool operator<=(const Iterator& left, const Iterator& right)
+            requires random_access_range<Base>
+        {
+            return !(right.m_current < left.m_current);
+        }
+        friend constexpr bool operator>=(const Iterator& left, const Iterator& right)
+            requires random_access_range<Base>
+        {
+            return !(left.m_current < right.m_current);
+        }
+        friend constexpr Iterator operator+(Iterator it, difference_type n)
+            requires random_access_range<Base>
+        {
+            it += n;
+            return it;
+        }
+        friend constexpr Iterator operator+(difference_type n, Iterator it)
+            requires random_access_range<Base>
+        {
+            it += n;
+            return it;
+        }
+        friend constexpr Iterator operator-(Iterator it, difference_type n)
+            requires random_access_range<Base>
+        {
+            it -= n;
+            return it;
+        }
+        friend constexpr difference_type operator-(const Iterator& left, const Iterator& right)
+            requires sized_sentinel_for<iterator_t<Base>, iterator_t<Base>>
+        {
+            return left.m_current - right.m_current;
+        }
+
+        iterator_t<Base> m_current = iterator_t<Base>();
+        Parent* m_parent = nullptr;
+    };
+
+    template <bool Const> class Sentinel
+    {
+        using Base = __detail::MaybeConst<Const, V>;
+
+    public:
+        Sentinel() = default;
+        constexpr explicit Sentinel(sentinel_t<Base> last) : m_end(_FSTD::move(last)) {}
+        constexpr Sentinel(Sentinel<!Const> other)
+            requires Const && convertible_to<sentinel_t<V>, sentinel_t<Base>>
+            : m_end(_FSTD::move(other.m_end))
+        {
+        }
+        constexpr sentinel_t<Base> base() const
+        {
+            return m_end;
+        }
+
+        template <bool OtherConst>
+            requires sentinel_for<sentinel_t<Base>, iterator_t<__detail::MaybeConst<OtherConst, V>>>
+        friend constexpr bool operator==(const Iterator<OtherConst>& left, const Sentinel& right)
+        {
+            return left.m_current == right.m_end;
+        }
+        template <bool OtherConst>
+            requires sized_sentinel_for<sentinel_t<Base>,
+                                        iterator_t<__detail::MaybeConst<OtherConst, V>>>
+        friend constexpr range_difference_t<__detail::MaybeConst<OtherConst, V>>
+        operator-(const Iterator<OtherConst>& left, const Sentinel& right)
+        {
+            return left.m_current - right.m_end;
+        }
+        template <bool OtherConst>
+            requires sized_sentinel_for<sentinel_t<Base>,
+                                        iterator_t<__detail::MaybeConst<OtherConst, V>>>
+        friend constexpr range_difference_t<__detail::MaybeConst<OtherConst, V>>
+        operator-(const Sentinel& left, const Iterator<OtherConst>& right)
+        {
+            return left.m_end - right.m_current;
+        }
+
+        sentinel_t<Base> m_end = sentinel_t<Base>();
+    };
+
+    transform_view()
+        requires default_initializable<V> && default_initializable<F>
+    = default;
+    constexpr transform_view(V base, F fun) : m_base(_FSTD::move(base)), m_fun(_FSTD::move(fun)) {}
+
+    constexpr V base() const&
+        requires copy_constructible<V>
+    {
+        return m_base;
+    }
+    constexpr V base() &&
+    {
+        return _FSTD::move(m_base);
+    }
+
+    constexpr Iterator<false> begin()
+    {
+        return Iterator<false>(*this, ranges::begin(m_base));
+    }
+    constexpr Iterator<true> begin() const
+        requires range<const V> && regular_invocable<const F&, range_reference_t<const V>>
+    {
+        return Iterator<true>(*this, ranges::begin(m_base));
+    }
+    constexpr auto end()
+    {
+        if constexpr (common_range<V>)
+        {
+            return Iterator<false>(*this, ranges::end(m_base));
+        }
+        else
+        {
+            return Sentinel<false>(ranges::end(m_base));
+        }
+    }
+    constexpr auto end() const
+        requires range<const V> && regular_invocable<const F&, range_reference_t<const V>>
+    {
+        if constexpr (common_range<const V>)
+        {
+            return Iterator<true>(*this, ranges::end(m_base));
+        }
+        else
+        {
+            return Sentinel<true>(ranges::end(m_base));
+        }
+    }
+    constexpr auto size()
+        requires sized_range<V>
+    {
+        return ranges::size(m_base);
+    }
+    constexpr auto size() const
+        requires sized_range<const V>
+    {
+        return ranges::size(m_base);
+    }
+
+    V m_base = V();
+    __detail::MovableBox<F> m_fun;
+};
+
+template <class R, class F> transform_view(R&&, F) -> transform_view<all_t<R>, F>;
+
+template <view V> class take_view : public view_interface<take_view<V>>
+{
+public:
+    template <bool Const> class Sentinel
+    {
+        using Base = __detail::MaybeConst<Const, V>;
+
+    public:
+        Sentinel() = default;
+        constexpr explicit Sentinel(sentinel_t<Base> last) : m_end(_FSTD::move(last)) {}
+        constexpr Sentinel(Sentinel<!Const> other)
+            requires Const && convertible_to<sentinel_t<V>, sentinel_t<Base>>
+            : m_end(_FSTD::move(other.m_end))
+        {
+        }
+        constexpr sentinel_t<Base> base() const
+        {
+            return m_end;
+        }
+        friend constexpr bool operator==(const counted_iterator<iterator_t<Base>>& left,
+                                         const Sentinel& right)
+        {
+            return left.count() == 0 || left.base() == right.m_end;
+        }
+
+        sentinel_t<Base> m_end = sentinel_t<Base>();
+    };
+
+    take_view()
+        requires default_initializable<V>
+    = default;
+    constexpr take_view(V base, range_difference_t<V> count)
+        : m_base(_FSTD::move(base)), m_count(count)
+    {
+    }
+
+    constexpr V base() const&
+        requires copy_constructible<V>
+    {
+        return m_base;
+    }
+    constexpr V base() &&
+    {
+        return _FSTD::move(m_base);
+    }
+
+    constexpr auto begin()
+    {
+        return BeginOf(*this);
+    }
+    constexpr auto begin() const
+        requires range<const V>
+    {
+        return BeginOf(*this);
+    }
+    constexpr auto end()
+    {
+        return EndOf(*this);
+    }
+    constexpr auto end() const
+        requires range<const V>
+    {
+        return EndOf(*this);
+    }
+    constexpr auto size()
+        requires sized_range<V>
+    {
+        return SizeOf(m_base, m_count);
+    }
+    constexpr auto size() const
+        requires sized_range<const V>
+    {
+        return SizeOf(m_base, m_count);
+    }
+
+    V m_base = V();
+    range_difference_t<V> m_count = 0;
+
+private:
+    template <class Self> static constexpr auto BeginOf(Self& self)
+    {
+        using Base = __detail::MaybeConst<is_const_v<Self>, V>;
+        if constexpr (sized_range<Base>)
+        {
+            if constexpr (random_access_range<Base>)
+            {
+                return ranges::begin(self.m_base);
+            }
+            else
+            {
+                return counted_iterator(ranges::begin(self.m_base),
+                                        static_cast<range_difference_t<Base>>(self.size()));
+            }
+        }
+        else
+        {
+            return counted_iterator(ranges::begin(self.m_base), self.m_count);
+        }
+    }
+    template <class Self> static constexpr auto EndOf(Self& self)
+    {
+        using Base = __detail::MaybeConst<is_const_v<Self>, V>;
+        if constexpr (sized_range<Base>)
+        {
+            if constexpr (random_access_range<Base>)
+            {
+                return ranges::begin(self.m_base) +
+                       static_cast<range_difference_t<Base>>(self.size());
+            }
+            else
+            {
+                return default_sentinel;
+            }
+        }
+        else
+        {
+            return Sentinel<is_const_v<Self>>(ranges::end(self.m_base));
+        }
+    }
+    template <class Base> static constexpr auto SizeOf(Base& base, range_difference_t<V> count)
+    {
+        auto total = ranges::size(base);
+        auto wanted = static_cast<decltype(total)>(count);
+        return total < wanted ? total : wanted;
+    }
+};
+
+template <class R> take_view(R&&, range_difference_t<R>) -> take_view<all_t<R>>;
+
+template <class V>
+inline constexpr bool enable_borrowed_range<take_view<V>> = enable_borrowed_range<V>;
+
+template <view V> class drop_view : public view_interface<drop_view<V>>
+{
+public:
+    drop_view()
+        requires default_initializable<V>
+    = default;
+    constexpr drop_view(V base, range_difference_t<V> count)
+        : m_base(_FSTD::move(base)), m_count(count)
+    {
+    }
+
+    constexpr V base() const&
+        requires copy_constructible<V>
+    {
+        return m_base;
+    }
+    constexpr V base() &&
+    {
+        return _FSTD::move(m_base);
+    }
+
+    constexpr auto begin()
+    {
+        return ranges::next(ranges::begin(m_base), m_count, ranges::end(m_base));
+    }
+    constexpr auto begin() const
+        requires random_access_range<const V> && sized_range<const V>
+    {
+        return ranges::next(ranges::begin(m_base), m_count, ranges::end(m_base));
+    }
+    constexpr auto end()
+    {
+        return ranges::end(m_base);
+    }
+    constexpr auto end() const
+        requires range<const V>
+    {
+        return ranges::end(m_base);
+    }
+    constexpr auto size()
+        requires sized_range<V>
+    {
+        return Remaining(ranges::size(m_base));
+    }
+    constexpr auto size() const
+        requires sized_range<const V>
+    {
+        return Remaining(ranges::size(m_base));
+    }
+
+    V m_base = V();
+    range_difference_t<V> m_count = 0;
+
+private:
+    template <class S> constexpr S Remaining(S total) const
+    {
+        const auto dropped = static_cast<S>(m_count);
+        return total < dropped ? S(0) : static_cast<S>(total - dropped);
+    }
+};
+
+template <class R> drop_view(R&&, range_difference_t<R>) -> drop_view<all_t<R>>;
+
+template <class V>
+inline constexpr bool enable_borrowed_range<drop_view<V>> = enable_borrowed_range<V>;
+
+template <view V>
+    requires bidirectional_range<V>
+class reverse_view : public view_interface<reverse_view<V>>
+{
+public:
+    reverse_view()
+        requires default_initializable<V>
+    = default;
+    constexpr explicit reverse_view(V base) : m_base(_FSTD::move(base)) {}
+
+    constexpr V base() const&
+        requires copy_constructible<V>
+    {
+        return m_base;
+    }
+    constexpr V base() &&
+    {
+        return _FSTD::move(m_base);
+    }
+
+    constexpr auto begin()
+    {
+        return _FSTD::make_reverse_iterator(
+            ranges::next(ranges::begin(m_base), ranges::end(m_base)));
+    }
+    constexpr auto begin() const
+        requires common_range<const V>
+    {
+        return _FSTD::make_reverse_iterator(ranges::end(m_base));
+    }
+    constexpr auto end()
+    {
+        return _FSTD::make_reverse_iterator(ranges::begin(m_base));
+    }
+    constexpr auto end() const
+        requires common_range<const V>
+    {
+        return _FSTD::make_reverse_iterator(ranges::begin(m_base));
+    }
+    constexpr auto size()
+        requires sized_range<V>
+    {
+        return ranges::size(m_base);
+    }
+    constexpr auto size() const
+        requires sized_range<const V>
+    {
+        return ranges::size(m_base);
+    }
+
+    V m_base = V();
+};
+
+template <class R> reverse_view(R&&) -> reverse_view<all_t<R>>;
+
+namespace __detail
+{
+template <class W> struct IotaDiffImpl
+{
+    using type = iter_difference_t<W>;
+};
+template <class W>
+    requires is_integral_v<W>
+struct IotaDiffImpl<W>
+{
+    using type = conditional_t<(sizeof(W) < sizeof(long long)), long long, make_signed_t<W>>;
+};
+template <class W> using IotaDiff = typename IotaDiffImpl<W>::type;
+
+template <class I>
+concept IotaAdvanceable =
+    incrementable<I> && totally_ordered<I> && requires(I i, const I j, const IotaDiff<I> n) {
+        { i += n } -> same_as<I&>;
+        { i -= n } -> same_as<I&>;
+        I(j + n);
+        I(n + j);
+        I(j - n);
+        { j - j } -> convertible_to<IotaDiff<I>>;
+    };
+
+template <class I>
+concept IotaDecrementable = incrementable<I> && requires(I i) {
+    { --i } -> same_as<I&>;
+    { i-- } -> same_as<I>;
+};
+
+template <class W, class B>
+concept IotaComparable = requires(const W& w, const B& b) {
+    { w == b } -> convertible_to<bool>;
+    { w != b } -> convertible_to<bool>;
+    { b == w } -> convertible_to<bool>;
+    { b != w } -> convertible_to<bool>;
+};
+} // namespace __detail
+
+template <weakly_incrementable W, semiregular Bound = unreachable_sentinel_t>
+    requires __detail::IotaComparable<W, Bound> && copyable<W>
+class iota_view : public view_interface<iota_view<W, Bound>>
+{
+public:
+    class Sentinel;
+
+    class Iterator
+    {
+    public:
+        using iterator_concept =
+            conditional_t<__detail::IotaAdvanceable<W>, random_access_iterator_tag,
+                          conditional_t<__detail::IotaDecrementable<W>, bidirectional_iterator_tag,
+                                        conditional_t<incrementable<W>, forward_iterator_tag,
+                                                      input_iterator_tag>>>;
+        using iterator_category = input_iterator_tag;
+        using value_type = W;
+        using difference_type = __detail::IotaDiff<W>;
+
+        Iterator()
+            requires default_initializable<W>
+        = default;
+        constexpr explicit Iterator(W value) : m_value(_FSTD::move(value)) {}
+
+        constexpr W operator*() const noexcept(is_nothrow_copy_constructible_v<W>)
+        {
+            return m_value;
+        }
+        constexpr Iterator& operator++()
+        {
+            ++m_value;
+            return *this;
+        }
+        constexpr auto operator++(int)
+        {
+            if constexpr (incrementable<W>)
+            {
+                Iterator previous = *this;
+                ++m_value;
+                return previous;
+            }
+            else
+            {
+                ++m_value;
+            }
+        }
+        constexpr Iterator& operator--()
+            requires __detail::IotaDecrementable<W>
+        {
+            --m_value;
+            return *this;
+        }
+        constexpr Iterator operator--(int)
+            requires __detail::IotaDecrementable<W>
+        {
+            Iterator previous = *this;
+            --m_value;
+            return previous;
+        }
+        constexpr Iterator& operator+=(difference_type n)
+            requires __detail::IotaAdvanceable<W>
+        {
+            if constexpr (is_integral_v<W> && is_unsigned_v<W>)
+            {
+                if (n >= 0)
+                {
+                    m_value += static_cast<W>(n);
+                }
+                else
+                {
+                    m_value -= static_cast<W>(-n);
+                }
+            }
+            else
+            {
+                m_value += n;
+            }
+            return *this;
+        }
+        constexpr Iterator& operator-=(difference_type n)
+            requires __detail::IotaAdvanceable<W>
+        {
+            if constexpr (is_integral_v<W> && is_unsigned_v<W>)
+            {
+                if (n >= 0)
+                {
+                    m_value -= static_cast<W>(n);
+                }
+                else
+                {
+                    m_value += static_cast<W>(-n);
+                }
+            }
+            else
+            {
+                m_value -= n;
+            }
+            return *this;
+        }
+        constexpr W operator[](difference_type n) const
+            requires __detail::IotaAdvanceable<W>
+        {
+            return W(m_value + n);
+        }
+
+        friend constexpr bool operator==(const Iterator& left, const Iterator& right)
+            requires equality_comparable<W>
+        {
+            return left.m_value == right.m_value;
+        }
+        friend constexpr bool operator<(const Iterator& left, const Iterator& right)
+            requires totally_ordered<W>
+        {
+            return left.m_value < right.m_value;
+        }
+        friend constexpr bool operator>(const Iterator& left, const Iterator& right)
+            requires totally_ordered<W>
+        {
+            return right.m_value < left.m_value;
+        }
+        friend constexpr bool operator<=(const Iterator& left, const Iterator& right)
+            requires totally_ordered<W>
+        {
+            return !(right.m_value < left.m_value);
+        }
+        friend constexpr bool operator>=(const Iterator& left, const Iterator& right)
+            requires totally_ordered<W>
+        {
+            return !(left.m_value < right.m_value);
+        }
+        friend constexpr Iterator operator+(Iterator it, difference_type n)
+            requires __detail::IotaAdvanceable<W>
+        {
+            it += n;
+            return it;
+        }
+        friend constexpr Iterator operator+(difference_type n, Iterator it)
+            requires __detail::IotaAdvanceable<W>
+        {
+            it += n;
+            return it;
+        }
+        friend constexpr Iterator operator-(Iterator it, difference_type n)
+            requires __detail::IotaAdvanceable<W>
+        {
+            it -= n;
+            return it;
+        }
+        friend constexpr difference_type operator-(const Iterator& left, const Iterator& right)
+            requires __detail::IotaAdvanceable<W>
+        {
+            if constexpr (is_integral_v<W>)
+            {
+                if constexpr (is_signed_v<W>)
+                {
+                    return static_cast<difference_type>(left.m_value) -
+                           static_cast<difference_type>(right.m_value);
+                }
+                else if (right.m_value > left.m_value)
+                {
+                    return static_cast<difference_type>(
+                        -static_cast<difference_type>(right.m_value - left.m_value));
+                }
+                else
+                {
+                    return static_cast<difference_type>(left.m_value - right.m_value);
+                }
+            }
+            else
+            {
+                return left.m_value - right.m_value;
+            }
+        }
+
+        W m_value = W();
+    };
+
+    class Sentinel
+    {
+    public:
+        Sentinel() = default;
+        constexpr explicit Sentinel(Bound bound) : m_bound(_FSTD::move(bound)) {}
+        friend constexpr bool operator==(const Iterator& left, const Sentinel& right)
+        {
+            return left.m_value == right.m_bound;
+        }
+        friend constexpr __detail::IotaDiff<W> operator-(const Iterator& left,
+                                                         const Sentinel& right)
+            requires sized_sentinel_for<Bound, W>
+        {
+            return left.m_value - right.m_bound;
+        }
+        friend constexpr __detail::IotaDiff<W> operator-(const Sentinel& left,
+                                                         const Iterator& right)
+            requires sized_sentinel_for<Bound, W>
+        {
+            return left.m_bound - right.m_value;
+        }
+
+        Bound m_bound = Bound();
+    };
+
+    iota_view()
+        requires default_initializable<W>
+    = default;
+    constexpr explicit iota_view(W value) : m_value(_FSTD::move(value)) {}
+    constexpr iota_view(typename type_identity<W>::type value,
+                        typename type_identity<Bound>::type bound)
+        : m_value(_FSTD::move(value)), m_bound(_FSTD::move(bound))
+    {
+    }
+
+    constexpr Iterator begin() const
+    {
+        return Iterator(m_value);
+    }
+    constexpr auto end() const
+    {
+        if constexpr (same_as<Bound, unreachable_sentinel_t>)
+        {
+            return unreachable_sentinel;
+        }
+        else if constexpr (same_as<W, Bound>)
+        {
+            return Iterator(m_bound);
+        }
+        else
+        {
+            return Sentinel(m_bound);
+        }
+    }
+    constexpr bool empty() const
+    {
+        return m_value == m_bound;
+    }
+    constexpr auto size() const
+        requires(same_as<W, Bound> && __detail::IotaAdvanceable<W>) ||
+                (is_integral_v<W> && is_integral_v<Bound>) || sized_sentinel_for<Bound, W>
+    {
+        using Unsigned = make_unsigned_t<__detail::IotaDiff<W>>;
+        if constexpr (is_integral_v<W> && is_integral_v<Bound>)
+        {
+            using Diff = __detail::IotaDiff<W>;
+            return static_cast<Unsigned>(static_cast<Diff>(m_bound)) -
+                   static_cast<Unsigned>(static_cast<Diff>(m_value));
+        }
+        else
+        {
+            return static_cast<Unsigned>(m_bound - m_value);
+        }
+    }
+
+    W m_value = W();
+    Bound m_bound = Bound();
+};
+
+template <class W, class Bound>
+    requires(!is_integral_v<W> || !is_integral_v<Bound> || is_signed_v<W> == is_signed_v<Bound>)
+iota_view(W, Bound) -> iota_view<W, Bound>;
+
+template <class W, class Bound>
+inline constexpr bool enable_borrowed_range<iota_view<W, Bound>> = true;
+
+namespace views
+{
+struct FilterFn
+{
+    template <viewable_range R, class Pred>
+        requires requires { filter_view(declval<R>(), declval<Pred>()); }
+    constexpr auto operator()(R&& r, Pred&& pred) const
+    {
+        return filter_view(_FSTD::forward<R>(r), _FSTD::forward<Pred>(pred));
+    }
+    template <class Pred>
+        requires constructible_from<decay_t<Pred>, Pred>
+    constexpr auto operator()(Pred&& pred) const
+    {
+        return __detail::Bound<FilterFn, decay_t<Pred>>(FilterFn{}, _FSTD::forward<Pred>(pred));
+    }
+};
+
+struct TransformFn
+{
+    template <viewable_range R, class F>
+        requires requires { transform_view(declval<R>(), declval<F>()); }
+    constexpr auto operator()(R&& r, F&& fun) const
+    {
+        return transform_view(_FSTD::forward<R>(r), _FSTD::forward<F>(fun));
+    }
+    template <class F>
+        requires constructible_from<decay_t<F>, F>
+    constexpr auto operator()(F&& fun) const
+    {
+        return __detail::Bound<TransformFn, decay_t<F>>(TransformFn{}, _FSTD::forward<F>(fun));
+    }
+};
+
+struct TakeFn
+{
+    template <viewable_range R, class N>
+        requires convertible_to<N, range_difference_t<R>>
+    constexpr auto operator()(R&& r, N&& count) const
+    {
+        return take_view(_FSTD::forward<R>(r), static_cast<range_difference_t<R>>(count));
+    }
+    template <class N>
+        requires convertible_to<N, ptrdiff_t>
+    constexpr auto operator()(N&& count) const
+    {
+        return __detail::Bound<TakeFn, decay_t<N>>(TakeFn{}, _FSTD::forward<N>(count));
+    }
+};
+
+struct DropFn
+{
+    template <viewable_range R, class N>
+        requires convertible_to<N, range_difference_t<R>>
+    constexpr auto operator()(R&& r, N&& count) const
+    {
+        return drop_view(_FSTD::forward<R>(r), static_cast<range_difference_t<R>>(count));
+    }
+    template <class N>
+        requires convertible_to<N, ptrdiff_t>
+    constexpr auto operator()(N&& count) const
+    {
+        return __detail::Bound<DropFn, decay_t<N>>(DropFn{}, _FSTD::forward<N>(count));
+    }
+};
+
+struct ReverseFn : range_adaptor_closure<ReverseFn>
+{
+    template <viewable_range R>
+        requires requires { reverse_view(declval<R>()); }
+    constexpr auto operator()(R&& r) const
+    {
+        return reverse_view(_FSTD::forward<R>(r));
+    }
+};
+
+struct IotaFn
+{
+    template <class W> constexpr auto operator()(W&& value) const
+    {
+        return iota_view<remove_cvref_t<W>>(_FSTD::forward<W>(value));
+    }
+    template <class W, class Bound> constexpr auto operator()(W&& value, Bound&& bound) const
+    {
+        return iota_view<remove_cvref_t<W>, remove_cvref_t<Bound>>(_FSTD::forward<W>(value),
+                                                                   _FSTD::forward<Bound>(bound));
+    }
+};
+
+inline constexpr FilterFn filter{};
+inline constexpr TransformFn transform{};
+inline constexpr TakeFn take{};
+inline constexpr DropFn drop{};
+inline constexpr ReverseFn reverse{};
+inline constexpr IotaFn iota{};
+} // namespace views
+
+} // namespace ranges
+
+namespace views = ranges::views;
+
+} // namespace FEATHEROS_STD_NAMESPACE
+
+#endif

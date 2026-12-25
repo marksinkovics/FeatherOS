@@ -9,8 +9,7 @@
 #include "concepts"
 #include "type_traits"
 
-// No stream iterators (there are no iostreams), counted_iterator, common_iterator,
-// ranges::iter_swap or the indirect callable concepts, which wait for the ranges algorithms.
+// No stream iterators (there are no iostreams), common_iterator or ranges::iter_swap.
 
 namespace FEATHEROS_STD_NAMESPACE
 {
@@ -450,6 +449,195 @@ template <class I> constexpr move_iterator<I> make_move_iterator(I iterator)
 template <class I1, class I2>
     requires(!sized_sentinel_for<I1, I2>)
 inline constexpr bool disable_sized_sentinel_for<move_iterator<I1>, move_iterator<I2>> = true;
+
+namespace __detail
+{
+template <class I> struct CountedValue
+{
+};
+template <class I>
+    requires indirectly_readable<I>
+struct CountedValue<I>
+{
+    using value_type = iter_value_t<I>;
+};
+template <class I> struct CountedCategory
+{
+};
+template <class I>
+    requires requires { typename iterator_traits<I>::iterator_category; }
+struct CountedCategory<I>
+{
+    using iterator_category = typename iterator_traits<I>::iterator_category;
+};
+} // namespace __detail
+
+template <input_or_output_iterator I>
+class counted_iterator : public __detail::CountedValue<I>, public __detail::CountedCategory<I>
+{
+public:
+    using iterator_type = I;
+    using difference_type = iter_difference_t<I>;
+    using iterator_concept = decltype(__detail::MoveIteratorConcept<I>());
+
+    constexpr counted_iterator()
+        requires default_initializable<I>
+    = default;
+    constexpr counted_iterator(I iterator, difference_type count)
+        : m_current(_FSTD::move(iterator)), m_length(count)
+    {
+    }
+    template <class U>
+        requires convertible_to<const U&, I>
+    constexpr counted_iterator(const counted_iterator<U>& other)
+        : m_current(other.base()), m_length(other.count())
+    {
+    }
+
+    constexpr const I& base() const& noexcept
+    {
+        return m_current;
+    }
+    constexpr I base() &&
+    {
+        return _FSTD::move(m_current);
+    }
+    constexpr difference_type count() const noexcept
+    {
+        return m_length;
+    }
+
+    constexpr decltype(auto) operator*()
+    {
+        return *m_current;
+    }
+    constexpr decltype(auto) operator*() const
+        requires requires(const I& i) { *i; }
+    {
+        return *m_current;
+    }
+    constexpr auto operator->() const noexcept
+        requires contiguous_iterator<I>
+    {
+        return _FSTD::to_address(m_current);
+    }
+
+    constexpr counted_iterator& operator++()
+    {
+        ++m_current;
+        --m_length;
+        return *this;
+    }
+    constexpr decltype(auto) operator++(int)
+    {
+        --m_length;
+        if constexpr (requires { m_current++; })
+        {
+            return m_current++;
+        }
+        else
+        {
+            ++m_current;
+        }
+    }
+    constexpr counted_iterator operator++(int)
+        requires forward_iterator<I>
+    {
+        counted_iterator previous = *this;
+        ++*this;
+        return previous;
+    }
+    constexpr counted_iterator& operator--()
+        requires bidirectional_iterator<I>
+    {
+        --m_current;
+        ++m_length;
+        return *this;
+    }
+    constexpr counted_iterator operator--(int)
+        requires bidirectional_iterator<I>
+    {
+        counted_iterator previous = *this;
+        --*this;
+        return previous;
+    }
+    constexpr counted_iterator operator+(difference_type n) const
+        requires random_access_iterator<I>
+    {
+        return counted_iterator(m_current + n, m_length - n);
+    }
+    friend constexpr counted_iterator operator+(difference_type n, const counted_iterator& it)
+        requires random_access_iterator<I>
+    {
+        return it + n;
+    }
+    constexpr counted_iterator& operator+=(difference_type n)
+        requires random_access_iterator<I>
+    {
+        m_current += n;
+        m_length -= n;
+        return *this;
+    }
+    constexpr counted_iterator operator-(difference_type n) const
+        requires random_access_iterator<I>
+    {
+        return counted_iterator(m_current - n, m_length + n);
+    }
+    constexpr counted_iterator& operator-=(difference_type n)
+        requires random_access_iterator<I>
+    {
+        m_current -= n;
+        m_length += n;
+        return *this;
+    }
+    constexpr decltype(auto) operator[](difference_type n) const
+        requires random_access_iterator<I>
+    {
+        return m_current[n];
+    }
+
+    template <common_with<I> I2>
+    friend constexpr difference_type operator-(const counted_iterator& left,
+                                               const counted_iterator<I2>& right)
+    {
+        return right.count() - left.count();
+    }
+    friend constexpr difference_type operator-(const counted_iterator& left, default_sentinel_t)
+    {
+        return -left.m_length;
+    }
+    friend constexpr difference_type operator-(default_sentinel_t, const counted_iterator& right)
+    {
+        return right.m_length;
+    }
+    friend constexpr bool operator==(const counted_iterator& left, default_sentinel_t)
+    {
+        return left.m_length == 0;
+    }
+    template <common_with<I> I2>
+    friend constexpr bool operator==(const counted_iterator& left,
+                                     const counted_iterator<I2>& right)
+    {
+        return left.count() == right.count();
+    }
+    template <common_with<I> I2>
+    friend constexpr strong_ordering operator<=>(const counted_iterator& left,
+                                                 const counted_iterator<I2>& right)
+    {
+        return right.count() <=> left.count();
+    }
+
+    friend constexpr iter_rvalue_reference_t<I>
+    iter_move(const counted_iterator& it) noexcept(noexcept(ranges::iter_move(it.m_current)))
+        requires input_iterator<I>
+    {
+        return ranges::iter_move(it.m_current);
+    }
+
+private:
+    I m_current = I();
+    difference_type m_length = 0;
+};
 
 } // namespace FEATHEROS_STD_NAMESPACE
 

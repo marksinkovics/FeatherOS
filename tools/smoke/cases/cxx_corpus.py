@@ -33,6 +33,7 @@ PROGRAMS = (
     "path_ops",
     "regex_basic",
     "future_async",
+    "ranges_basic",
 )
 PAGES = {"x86_64": 31700, "aarch64": 31700}
 LINK_PAGES = {"x86_64": 18560, "aarch64": 18560}

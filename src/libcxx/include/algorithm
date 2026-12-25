@@ -5,15 +5,17 @@
 #include "__featheros_config"
 #include "__iterator_base"
 #include "__memory_base"
+#include "__ranges_base"
 #include "compare"
+#include "functional"
 #include "initializer_list"
 #include "new"
 #include "type_traits"
 #include "utility"
 
-// The classic algorithms of C++23, without execution policies. The ranges:: forms are left out.
-// stable_sort, stable_partition and inplace_merge use a temporary buffer when operator new
-// (nothrow) gives one, and work in place, more slowly, when it does not.
+// The classic algorithms of C++23, without execution policies. The ranges:: forms cover the common
+// subset (end of file). stable_sort, stable_partition and inplace_merge use a temporary buffer when
+// operator new (nothrow) gives one, and work in place, more slowly, when it does not.
 
 namespace FEATHEROS_STD_NAMESPACE
 {
@@ -2249,6 +2251,371 @@ template <class B> constexpr bool prev_permutation(B first, B last)
 {
     return _FSTD::prev_permutation(first, last, __detail::Less());
 }
+
+// The ranges:: algorithms of the common subset: no execution policies, the rest
+// (heap, merge, set, permutation and partition algorithms) is left out.
+namespace ranges
+{
+template <class I, class F> struct in_fun_result
+{
+    [[no_unique_address]] I in;
+    [[no_unique_address]] F fun;
+    template <class I2, class F2>
+        requires convertible_to<const I&, I2> && convertible_to<const F&, F2>
+    constexpr operator in_fun_result<I2, F2>() const&
+    {
+        return {in, fun};
+    }
+    template <class I2, class F2>
+        requires convertible_to<I, I2> && convertible_to<F, F2>
+    constexpr operator in_fun_result<I2, F2>() &&
+    {
+        return {_FSTD::move(in), _FSTD::move(fun)};
+    }
+};
+
+template <class I, class O> struct in_out_result
+{
+    [[no_unique_address]] I in;
+    [[no_unique_address]] O out;
+    template <class I2, class O2>
+        requires convertible_to<const I&, I2> && convertible_to<const O&, O2>
+    constexpr operator in_out_result<I2, O2>() const&
+    {
+        return {in, out};
+    }
+    template <class I2, class O2>
+        requires convertible_to<I, I2> && convertible_to<O, O2>
+    constexpr operator in_out_result<I2, O2>() &&
+    {
+        return {_FSTD::move(in), _FSTD::move(out)};
+    }
+};
+
+template <class I> using copy_result = in_out_result<I, I>;
+
+struct ForEachFn
+{
+    template <input_iterator I, sentinel_for<I> S, class Proj = identity,
+              indirectly_unary_invocable<projected<I, Proj>> F>
+    constexpr in_fun_result<I, F> operator()(I first, S last, F function, Proj proj = {}) const
+    {
+        for (; first != last; ++first)
+        {
+            _FSTD::invoke(function, _FSTD::invoke(proj, *first));
+        }
+        return {_FSTD::move(first), _FSTD::move(function)};
+    }
+
+    template <input_range R, class Proj = identity,
+              indirectly_unary_invocable<projected<iterator_t<R>, Proj>> F>
+    constexpr in_fun_result<borrowed_iterator_t<R>, F> operator()(R&& r, F function,
+                                                                  Proj proj = {}) const
+    {
+        return (*this)(ranges::begin(r), ranges::end(r), _FSTD::move(function), _FSTD::move(proj));
+    }
+};
+
+struct FindFn
+{
+    template <input_iterator I, sentinel_for<I> S, class T, class Proj = identity>
+        requires indirect_binary_predicate<ranges::equal_to, projected<I, Proj>, const T*>
+    constexpr I operator()(I first, S last, const T& value, Proj proj = {}) const
+    {
+        for (; first != last; ++first)
+        {
+            if (_FSTD::invoke(proj, *first) == value)
+            {
+                break;
+            }
+        }
+        return first;
+    }
+
+    template <input_range R, class T, class Proj = identity>
+        requires indirect_binary_predicate<ranges::equal_to, projected<iterator_t<R>, Proj>,
+                                           const T*>
+    constexpr borrowed_iterator_t<R> operator()(R&& r, const T& value, Proj proj = {}) const
+    {
+        return (*this)(ranges::begin(r), ranges::end(r), value, _FSTD::move(proj));
+    }
+};
+
+struct FindIfFn
+{
+    template <input_iterator I, sentinel_for<I> S, class Proj = identity,
+              indirect_unary_predicate<projected<I, Proj>> P>
+    constexpr I operator()(I first, S last, P predicate, Proj proj = {}) const
+    {
+        for (; first != last; ++first)
+        {
+            if (_FSTD::invoke(predicate, _FSTD::invoke(proj, *first)))
+            {
+                break;
+            }
+        }
+        return first;
+    }
+
+    template <input_range R, class Proj = identity,
+              indirect_unary_predicate<projected<iterator_t<R>, Proj>> P>
+    constexpr borrowed_iterator_t<R> operator()(R&& r, P predicate, Proj proj = {}) const
+    {
+        return (*this)(ranges::begin(r), ranges::end(r), _FSTD::move(predicate), _FSTD::move(proj));
+    }
+};
+
+struct FindIfNotFn
+{
+    template <input_iterator I, sentinel_for<I> S, class Proj = identity,
+              indirect_unary_predicate<projected<I, Proj>> P>
+    constexpr I operator()(I first, S last, P predicate, Proj proj = {}) const
+    {
+        for (; first != last; ++first)
+        {
+            if (!_FSTD::invoke(predicate, _FSTD::invoke(proj, *first)))
+            {
+                break;
+            }
+        }
+        return first;
+    }
+
+    template <input_range R, class Proj = identity,
+              indirect_unary_predicate<projected<iterator_t<R>, Proj>> P>
+    constexpr borrowed_iterator_t<R> operator()(R&& r, P predicate, Proj proj = {}) const
+    {
+        return (*this)(ranges::begin(r), ranges::end(r), _FSTD::move(predicate), _FSTD::move(proj));
+    }
+};
+
+struct CountFn
+{
+    template <input_iterator I, sentinel_for<I> S, class T, class Proj = identity>
+        requires indirect_binary_predicate<ranges::equal_to, projected<I, Proj>, const T*>
+    constexpr iter_difference_t<I> operator()(I first, S last, const T& value, Proj proj = {}) const
+    {
+        iter_difference_t<I> total = 0;
+        for (; first != last; ++first)
+        {
+            if (_FSTD::invoke(proj, *first) == value)
+            {
+                ++total;
+            }
+        }
+        return total;
+    }
+
+    template <input_range R, class T, class Proj = identity>
+        requires indirect_binary_predicate<ranges::equal_to, projected<iterator_t<R>, Proj>,
+                                           const T*>
+    constexpr range_difference_t<R> operator()(R&& r, const T& value, Proj proj = {}) const
+    {
+        return (*this)(ranges::begin(r), ranges::end(r), value, _FSTD::move(proj));
+    }
+};
+
+struct CountIfFn
+{
+    template <input_iterator I, sentinel_for<I> S, class Proj = identity,
+              indirect_unary_predicate<projected<I, Proj>> P>
+    constexpr iter_difference_t<I> operator()(I first, S last, P predicate, Proj proj = {}) const
+    {
+        iter_difference_t<I> total = 0;
+        for (; first != last; ++first)
+        {
+            if (_FSTD::invoke(predicate, _FSTD::invoke(proj, *first)))
+            {
+                ++total;
+            }
+        }
+        return total;
+    }
+
+    template <input_range R, class Proj = identity,
+              indirect_unary_predicate<projected<iterator_t<R>, Proj>> P>
+    constexpr range_difference_t<R> operator()(R&& r, P predicate, Proj proj = {}) const
+    {
+        return (*this)(ranges::begin(r), ranges::end(r), _FSTD::move(predicate), _FSTD::move(proj));
+    }
+};
+
+struct AnyOfFn
+{
+    template <input_iterator I, sentinel_for<I> S, class Proj = identity,
+              indirect_unary_predicate<projected<I, Proj>> P>
+    constexpr bool operator()(I first, S last, P predicate, Proj proj = {}) const
+    {
+        return FindIfFn{}(_FSTD::move(first), last, _FSTD::move(predicate), _FSTD::move(proj)) !=
+               last;
+    }
+
+    template <input_range R, class Proj = identity,
+              indirect_unary_predicate<projected<iterator_t<R>, Proj>> P>
+    constexpr bool operator()(R&& r, P predicate, Proj proj = {}) const
+    {
+        return (*this)(ranges::begin(r), ranges::end(r), _FSTD::move(predicate), _FSTD::move(proj));
+    }
+};
+
+struct AllOfFn
+{
+    template <input_iterator I, sentinel_for<I> S, class Proj = identity,
+              indirect_unary_predicate<projected<I, Proj>> P>
+    constexpr bool operator()(I first, S last, P predicate, Proj proj = {}) const
+    {
+        return FindIfNotFn{}(_FSTD::move(first), last, _FSTD::move(predicate), _FSTD::move(proj)) ==
+               last;
+    }
+
+    template <input_range R, class Proj = identity,
+              indirect_unary_predicate<projected<iterator_t<R>, Proj>> P>
+    constexpr bool operator()(R&& r, P predicate, Proj proj = {}) const
+    {
+        return (*this)(ranges::begin(r), ranges::end(r), _FSTD::move(predicate), _FSTD::move(proj));
+    }
+};
+
+struct NoneOfFn
+{
+    template <input_iterator I, sentinel_for<I> S, class Proj = identity,
+              indirect_unary_predicate<projected<I, Proj>> P>
+    constexpr bool operator()(I first, S last, P predicate, Proj proj = {}) const
+    {
+        return FindIfFn{}(_FSTD::move(first), last, _FSTD::move(predicate), _FSTD::move(proj)) ==
+               last;
+    }
+
+    template <input_range R, class Proj = identity,
+              indirect_unary_predicate<projected<iterator_t<R>, Proj>> P>
+    constexpr bool operator()(R&& r, P predicate, Proj proj = {}) const
+    {
+        return (*this)(ranges::begin(r), ranges::end(r), _FSTD::move(predicate), _FSTD::move(proj));
+    }
+};
+
+struct CopyFn
+{
+    template <input_iterator I, sentinel_for<I> S, weakly_incrementable O>
+        requires indirectly_copyable<I, O>
+    constexpr in_out_result<I, O> operator()(I first, S last, O out) const
+    {
+        for (; first != last; ++first, ++out)
+        {
+            *out = *first;
+        }
+        return {_FSTD::move(first), _FSTD::move(out)};
+    }
+
+    template <input_range R, weakly_incrementable O>
+        requires indirectly_copyable<iterator_t<R>, O>
+    constexpr in_out_result<borrowed_iterator_t<R>, O> operator()(R&& r, O out) const
+    {
+        return (*this)(ranges::begin(r), ranges::end(r), _FSTD::move(out));
+    }
+};
+
+struct MinElementFn
+{
+    template <forward_iterator I, sentinel_for<I> S, class Proj = identity,
+              indirect_strict_weak_order<projected<I, Proj>> Comp = ranges::less>
+    constexpr I operator()(I first, S last, Comp comp = {}, Proj proj = {}) const
+    {
+        if (first == last)
+        {
+            return first;
+        }
+        I best = first;
+        while (++first != last)
+        {
+            if (_FSTD::invoke(comp, _FSTD::invoke(proj, *first), _FSTD::invoke(proj, *best)))
+            {
+                best = first;
+            }
+        }
+        return best;
+    }
+
+    template <forward_range R, class Proj = identity,
+              indirect_strict_weak_order<projected<iterator_t<R>, Proj>> Comp = ranges::less>
+    constexpr borrowed_iterator_t<R> operator()(R&& r, Comp comp = {}, Proj proj = {}) const
+    {
+        return (*this)(ranges::begin(r), ranges::end(r), _FSTD::move(comp), _FSTD::move(proj));
+    }
+};
+
+struct MaxElementFn
+{
+    template <forward_iterator I, sentinel_for<I> S, class Proj = identity,
+              indirect_strict_weak_order<projected<I, Proj>> Comp = ranges::less>
+    constexpr I operator()(I first, S last, Comp comp = {}, Proj proj = {}) const
+    {
+        if (first == last)
+        {
+            return first;
+        }
+        I best = first;
+        while (++first != last)
+        {
+            if (_FSTD::invoke(comp, _FSTD::invoke(proj, *best), _FSTD::invoke(proj, *first)))
+            {
+                best = first;
+            }
+        }
+        return best;
+    }
+
+    template <forward_range R, class Proj = identity,
+              indirect_strict_weak_order<projected<iterator_t<R>, Proj>> Comp = ranges::less>
+    constexpr borrowed_iterator_t<R> operator()(R&& r, Comp comp = {}, Proj proj = {}) const
+    {
+        return (*this)(ranges::begin(r), ranges::end(r), _FSTD::move(comp), _FSTD::move(proj));
+    }
+};
+
+struct SortFn
+{
+    template <random_access_iterator I, sentinel_for<I> S, class Comp = ranges::less,
+              class Proj = identity>
+        requires sortable<I, Comp, Proj>
+    constexpr I operator()(I first, S last, Comp comp = {}, Proj proj = {}) const
+    {
+        I limit = ranges::next(first, last);
+        _FSTD::sort(first, limit,
+                    [&](auto&& left, auto&& right)
+                    {
+                        return _FSTD::invoke(
+                            comp, _FSTD::invoke(proj, _FSTD::forward<decltype(left)>(left)),
+                            _FSTD::invoke(proj, _FSTD::forward<decltype(right)>(right)));
+                    });
+        return limit;
+    }
+
+    template <random_access_range R, class Comp = ranges::less, class Proj = identity>
+        requires sortable<iterator_t<R>, Comp, Proj>
+    constexpr borrowed_iterator_t<R> operator()(R&& r, Comp comp = {}, Proj proj = {}) const
+    {
+        return (*this)(ranges::begin(r), ranges::end(r), _FSTD::move(comp), _FSTD::move(proj));
+    }
+};
+
+inline namespace __cpo
+{
+inline constexpr ForEachFn for_each{};
+inline constexpr FindFn find{};
+inline constexpr FindIfFn find_if{};
+inline constexpr FindIfNotFn find_if_not{};
+inline constexpr CountFn count{};
+inline constexpr CountIfFn count_if{};
+inline constexpr AnyOfFn any_of{};
+inline constexpr AllOfFn all_of{};
+inline constexpr NoneOfFn none_of{};
+inline constexpr CopyFn copy{};
+inline constexpr MinElementFn min_element{};
+inline constexpr MaxElementFn max_element{};
+inline constexpr SortFn sort{};
+} // namespace __cpo
+} // namespace ranges
 
 } // namespace FEATHEROS_STD_NAMESPACE
 

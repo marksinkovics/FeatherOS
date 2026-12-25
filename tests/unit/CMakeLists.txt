@@ -516,6 +516,7 @@ add_executable(featheros_unit_tests
     libcxx/string_tests.cpp
     libcxx/string_view_tests.cpp
     libcxx/thread_tests.cpp
+    libcxx/ranges_tests.cpp
     libcxx/regex_tests.cpp
     libcxx/filesystem_tests.cpp
     libcxx/future_tests.cpp
