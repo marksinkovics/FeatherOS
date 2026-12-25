@@ -897,7 +897,7 @@ public:
     {
         error_code code;
         increment(code);
-        __detail::Check(code, "filesystem::directory_iterator::operator++", **this);
+        __detail::Check(code, "filesystem::directory_iterator::operator++", path());
         return *this;
     }
     directory_iterator& increment(error_code& code);

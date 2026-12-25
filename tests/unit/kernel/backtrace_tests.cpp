@@ -157,7 +157,7 @@ TEST_CASE("frame walker stops at bad pointers", "[backtrace]")
     stack[3] = 0x2222;
     CHECK(Backtrace::WalkFrames(address(0), window, frames, 8) == 2);
 
-    stack[0] = address(40);
+    stack[0] = address(0) + 40 * sizeof(uint64_t);
     CHECK(Backtrace::WalkFrames(address(0), window, frames, 8) == 1);
 
     CHECK(Backtrace::WalkFrames(address(0) + 4, window, frames, 8) == 0);
