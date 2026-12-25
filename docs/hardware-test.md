@@ -174,7 +174,15 @@ tools/write_usb_stick.sh --list
 tools/write_usb_stick.sh --image build/x86_64/featheros-usb.img diskN
 ```
 
-`DEV_STICK=1` sets `TOOLS_MIB=3072` and puts on `/opt` (the FEATHERTOOLS partition, which keeps what you write across reboots): clang and `c++`, ld.lld, the SDK and libc++, llvm-ar/mc and the binary tools, make, ninja, cmake, git, swift-frontend with the full-Swift modules and runtime (`swiftc`), and `/opt/work/hello-cpp` and `/opt/work/hello-swift` from `tools/usb_projects/`, owned by uid 1000. `write_usb_stick.sh` verifies by reading the stick back (a few minutes for 3.3 GiB); `--no-verify` skips that. Without the script: `diskutil list`, `diskutil unmountDisk /dev/diskN`, `sudo dd if=build/x86_64/featheros-usb.img of=/dev/rdiskN bs=4m`.
+`DEV_STICK=1` sets `TOOLS_MIB=3072` and puts on `/opt` (the FEATHERTOOLS partition, which keeps what you write across reboots): clang and `c++`, ld.lld, the SDK and libc++, llvm-ar/mc and the binary tools, make, ninja, cmake, git, swift-frontend with the full-Swift modules and runtime (`swiftc`), and `/opt/work/hello-cpp` and `/opt/work/hello-swift` from `tools/usb_projects/`, owned by uid 1000. `write_usb_stick.sh` verifies by reading the stick back (a few minutes for 3.3 GiB); `--no-verify` skips that (the image's hash is computed while `dd` writes, so the read-back is the only wait left; unmeasured on a real stick).
+
+Update instead of a full flash, in seconds:
+
+```sh
+tools/write_usb_stick.sh --update --image build/x86_64/featheros-usb.img diskN   # --dry-run first shows what would change
+```
+
+It compares the GPT of the stick and the image (partition types, first and last sector) and the ESP label, and refuses with "run the full flash" on any difference (a stick written by an older image layout). Then it mounts both ESPs, copies only the files that differ in size or SHA-256 (`kernel.elf`, `initramfs.tar`, `limine.conf`, `EFI/BOOT/BOOTX64.EFI`, ...), prints `updated`/`unchanged` per file, lists files only the stick has as `extra (kept)` (nothing is deleted), unmounts and ejects. It keeps partition 2 (logs) and partition 3 (`/opt`, your `/opt/work` projects and settings) untouched; the same disk checks and retyped disk name apply. `--update --tools` also block-diffs partition 3 against the image in 1 MiB chunks and overwrites the differing chunks after the typed answer `overwrite tools`: use it only to roll out a new toolchain, it replaces edits in `/opt/work`. Not run on a real stick; tested on an `hdiutil`-attached copy of the image (`--tools` only its read-only compare). Without the script: `diskutil list`, `diskutil unmountDisk /dev/diskN`, `sudo dd if=build/x86_64/featheros-usb.img of=/dev/rdiskN bs=4m`.
 
 On the laptop, in order:
 
