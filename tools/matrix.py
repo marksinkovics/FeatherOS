@@ -267,7 +267,7 @@ CASES = [
     ),
     # The dev stick's default entry mounts the tools partition at /opt.
     Case(
-        "312_x86_64_usb_stick_devdesktop_uefi",
+        "836_x86_64_usb_stick_devdesktop_uefi",
         "x86_64",
         USB_STICK_TEST=ON,
         X86_UEFI=ON,
