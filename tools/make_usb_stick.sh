@@ -13,7 +13,9 @@
 # plus make, ninja, cmake (with its share/), git, ssh and ssh-keygen (SSH_IMPL, default dropbear;
 # the dropbear action builds them) and swift-frontend with the full-Swift runtime
 # (swiftc), the `cc`/`c++`/`swiftc` names in /opt/dev (--dev-ux) and the sample projects of
-# tools/usb_projects/ in /opt/work, owned by uid 1000 (the desktop user).
+# tools/usb_projects/ in /opt/work, owned by uid 1000 (the desktop user). CLANGD=1 adds clangd
+# (about 50 MB, /opt/bin/clangd; ./build.sh --arch x86_64 clangd), which the code app starts for
+# diagnostics when the file exists; without it the code app falls back to the check on save.
 #
 # Limine's menu has "FeatherOS" (the splash and the desktop), "FeatherOS (text console)" (consoles
 # at 1024x768, the fallback) and the text console once for each timer setting to try when the boot
@@ -273,6 +275,10 @@ if [ "$TOOLS_MIB" -ne 0 ]; then
             [ -f "$BUILD_DIR/$program" ] || die "DEV_STICK needs $BUILD_DIR/$program (./build.sh --arch x86_64 $program)"
             tools_args+=(--program "$BUILD_DIR/$program")
         done
+        if [ "${CLANGD:-0}" = 1 ]; then
+            [ -f "$BUILD_DIR/clangd" ] || die "CLANGD=1 needs $BUILD_DIR/clangd (./build.sh --arch x86_64 clangd)"
+            tools_args+=(--program "$BUILD_DIR/clangd")
+        fi
         # git runs a remote helper only from a file with the executable bit, so it goes on the disk.
         mkdir -p "$dev_staging/bin"
         if [ -f "$BUILD_DIR/programs/git-remote-https-x86_64.elf" ]; then

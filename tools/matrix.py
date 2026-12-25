@@ -74,6 +74,7 @@ TOGGLES = (
     "ONDEVICE_TOOLKIT_TEST",
     "CODE_BUILD_TEST",
     "CODE_CHECK_TEST",
+    "CODE_LSP_TEST",
     "DEV_UX_TEST",
     "BINTOOLS_TEST",
     "CODE_EDITOR_TEST",
@@ -988,6 +989,8 @@ CASES = [
     *Both(612, "clang", CLANG_TEST=ON),
     # clangd (LSP spike P0, docs/plans/lsp.md): --version and initialize.
     *Both(940, "clangd", CLANGD_TEST=ON),
+    # The code editor lists the diagnostics clangd publishes (lsp.md, P1).
+    *Both(942, "code_lsp", CODE_LSP_TEST=ON),
     # clang compiles C against the disk's headers, ld.lld links, it runs.
     *Both(614, "clang_link", CLANG_LINK_TEST=ON),
     # clang compiles 2000 functions, ld.lld links, it runs (95 s on AArch64).
@@ -1275,7 +1278,10 @@ LLVM_TOOL_ACTIONS = (
     ("LLD_TEST", "lld"),
     ("LLVM_AR_MC_TEST", "llvm-tools"),
     ("CLANG_TEST", "clang"),
+    ("CLANGD_TEST", "sdk"),
     ("CLANGD_TEST", "clangd"),
+    ("CODE_LSP_TEST", "sdk"),
+    ("CODE_LSP_TEST", "clangd"),
     ("CLANG_LINK_TEST", "sdk"),
     ("CLANG_LINK_TEST", "clang"),
     ("CLANG_LINK_TEST", "lld"),

@@ -118,6 +118,11 @@ add_library(featheros_user_support STATIC
     editor/bookmarks.cpp
     editor/commands.cpp
     editor/highlight.cpp
+    editor/lsp/json.cpp
+    editor/lsp/json_rpc.cpp
+    editor/lsp/lsp_process.cpp
+    editor/lsp/lsp_client.cpp
+    editor/lsp/lsp_session.cpp
     apps/files/delete_now.cpp
     apps/files/folder_watch.cpp
     apps/files/format.cpp

@@ -662,6 +662,52 @@ class UsbStickDev(UsbStick):
         return None
 
 
+CLANGD_INPUT = "\n".join(
+    [
+        "sleep 2",
+        "cd /opt/work/hello-cpp",
+        'echo \'[{"directory":"/opt/work/hello-cpp","command":'
+        '"/opt/bin/clang++ -c main.cpp -o main.o","file":"main.cpp"}]\''
+        " > compile_commands.json",
+        "/opt/dev/clangd --version",
+        "/opt/dev/clangd --resource-dir=/opt/lib/clang/21 "
+        "--check=/opt/work/hello-cpp/main.cpp",
+        "rm compile_commands.json",
+        f"echo {DEV_DONE}",
+        "",
+    ]
+)
+
+
+class UsbStickDevClangd(UsbStickDev):
+    """DEV_STICK=1 CLANGD=1: clangd on the stick checks hello-cpp's main.cpp
+    under its page ceiling."""
+
+    build_environment = {
+        "DEV_STICK": "1",
+        "CLANGD": "1",
+        "TOOLS_VERSION": "stick-dev-clangd-v1",
+    }
+    passed = "booted from the stick and ran clangd --check on hello-cpp"
+
+    def Script(self, session):
+        return [WaitFor("Storage: sda3: ext4"), *Lines(CLANGD_INPUT.encode())]
+
+    def Check(self, result):
+        output = result.output
+        if PANIC_MARKER in output:
+            return f"the kernel panicked{result.limit_note}"
+        for text in ("toolrun:", "LLVM ERROR", "E["):
+            if text in output:
+                return f"the session shows '{text}'{result.limit_note}"
+        for text in ("clangd version", "All checks completed, 0 errors"):
+            if text not in output:
+                return f"the session lacks '{text}'{result.limit_note}"
+        self.image.unlink(missing_ok=True)
+        self.pristine.unlink(missing_ok=True)
+        return None
+
+
 def UsbStickPart(args):
     part = os.environ.get("USB_STICK_PART") or "text"
     parts = {
@@ -671,10 +717,11 @@ def UsbStickPart(args):
         "clang": UsbStickClang,
         "dev": UsbStickDev,
         "devdesktop": UsbStickDevDesktop,
+        "devclangd": UsbStickDevClangd,
     }
     if part not in parts:
         raise ValueError(
-            "USB_STICK_PART must be text, desktop, tools, clang, dev or "
-            f"devdesktop, not {part}"
+            "USB_STICK_PART must be text, desktop, tools, clang, dev, "
+            f"devdesktop or devclangd, not {part}"
         )
     return parts[part](args)

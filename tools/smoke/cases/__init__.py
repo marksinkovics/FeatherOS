@@ -16,6 +16,7 @@ from smoke.cases.cmake import Cmake, CmakeC
 from smoke.cases.code_build import CodeBuild
 from smoke.cases.code_check import CodeCheck
 from smoke.cases.code_editor import CodeEditor
+from smoke.cases.code_lsp import CodeLsp
 from smoke.cases.compositor import Compositor
 from smoke.cases.compositor_hostile import CompositorHostile
 from smoke.cases.compositor_stats import CompositorStats
@@ -446,6 +447,11 @@ SWITCHES = {
         "Save a broken C file in the code editor on the device, read the "
         "check's problem, search the project, bookmark a line, list the git "
         "changes and reopen the editor",
+    ),
+    "code-lsp": (
+        CodeLsp,
+        "Open a broken C file in the code editor on the device with clangd "
+        "on the FEATHERTOOLS disk and list the error clangd publishes",
     ),
     "code-editor": (
         CodeEditor,

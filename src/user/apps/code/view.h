@@ -9,6 +9,7 @@
 #include "user/editor/build_session.h"
 #include "user/editor/checker.h"
 #include "user/editor/git_status.h"
+#include "user/editor/lsp/lsp_session.h"
 #include "user/editor/project_search.h"
 #include "user/editor/search.h"
 #include "user/ui/controls/activity_button.h"
@@ -138,6 +139,10 @@ private:
     void BuildPanes(UI::Box& side);
     void StartBackgroundTimer();
     void FinishCheck();
+    void ShowCheckDiagnostics(const std::string& label);
+    void LspOpen(const Tab& tab);
+    void LspTick(uint64_t now);
+    void OnLspDiagnostics(const std::string& path, std::vector<Editor::Diagnostic> found);
     void FinishGit();
     void ShowSearchStatus();
     void FillBookmarks();
@@ -242,6 +247,11 @@ private:
     std::vector<UI::ActivityButton*> m_activity;
     UI::Box* m_pane_boxes[4] = {};
     Editor::BackgroundCommand m_check;
+    Editor::Lsp::LspSession m_lsp;
+    std::map<std::string, std::vector<Editor::Diagnostic>> m_lsp_found;
+    std::string m_lsp_pending;
+    uint64_t m_lsp_edit_ms = 0;
+    std::string m_lsp_status;
     std::string m_check_path;
     std::string m_check_directory;
     std::vector<Editor::Diagnostic> m_check_diagnostics;

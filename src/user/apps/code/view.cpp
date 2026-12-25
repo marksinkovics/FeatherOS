@@ -51,6 +51,7 @@ constexpr size_t SessionTabLimit = 32;
 constexpr uint32_t PollMs = 100;
 constexpr uint16_t KeyF2 = 60;
 constexpr uint64_t CheckTimeoutMs = 600000;
+constexpr uint64_t LspDebounceMs = 300;
 constexpr uint64_t GitTimeoutMs = 120000;
 constexpr size_t SearchSliceBytes = 128 * 1024;
 
@@ -180,9 +181,12 @@ std::string DefaultSessionFile()
 View::View(UI::Window& window, std::function<void()> finish,
            std::function<void(const std::string&)> set_title)
     : m_window(window), m_finish(std::move(finish)), m_set_title(std::move(set_title)),
-      m_tree(ListFolder), m_builds(PathExists, ReadSmall), m_search(ListEntries, ReadAll),
-      m_git_command(Editor::GitStatusCommand())
+      m_tree(ListFolder), m_builds(PathExists, ReadSmall), m_lsp(ReadAll, PathExists),
+      m_search(ListEntries, ReadAll), m_git_command(Editor::GitStatusCommand())
 {
+    m_lsp.SetDiagnosticsHandler(
+        [this](const std::string& path, std::vector<Editor::Diagnostic> found)
+        { OnLspDiagnostics(path, std::move(found)); });
     m_check_planner = [this](const Tab& tab)
     { return Editor::PlanCheck(tab.language, tab.path, m_folder, ReadAll, PathExists); };
     Build();
@@ -732,6 +736,8 @@ std::string View::FolderPath() const
 void View::SetFolder(const std::string& path)
 {
     m_folder = path;
+    m_lsp.SetFolder(path, NowMs());
+    m_lsp_found.clear();
     m_builds.SetFolder(path);
     m_backend_chip->SetText(m_builds.Plan().Chip());
     m_tree.SetRoot(path);
@@ -768,7 +774,14 @@ void View::AfterSave()
     {
         return;
     }
-    if (m_check_on_save)
+    const Tab* saved = Active();
+    if (saved != nullptr && !saved->path.empty())
+    {
+        LspOpen(*saved);
+        m_lsp.Change(saved->path, saved->text.Text());
+        m_lsp.Save(saved->path);
+    }
+    if (m_check_on_save && (saved == nullptr || !m_lsp.Covers(saved->path)))
     {
         StartCheck();
     }
@@ -883,6 +896,7 @@ void View::Activate(size_t index)
     SaveState();
     m_active = index;
     Tab& tab = *m_tabs[index];
+    LspOpen(tab);
     m_code->SetDocument(&tab.text);
     m_code->SetLanguage(tab.language);
     m_code->SetSelection(tab.anchor, tab.caret);
@@ -925,6 +939,12 @@ void View::CloseTab(size_t index)
 void View::Edited()
 {
     const Tab* tab = Active();
+    if (tab != nullptr && m_lsp.Serves(tab->language) && !tab->path.empty())
+    {
+        m_lsp_pending = tab->path;
+        m_lsp_edit_ms = NowMs();
+        StartBackgroundTimer();
+    }
     if (tab != nullptr && !tab->path.empty() && m_marks.count(tab->path) != 0)
     {
         m_marks[tab->path] = m_code->Diagnostics();
@@ -1105,6 +1125,7 @@ void View::Remove(size_t index)
         return;
     }
     m_code->SetDocument(nullptr);
+    m_lsp.Close(m_tabs[index]->path);
     m_tabs.erase(m_tabs.begin() + static_cast<ptrdiff_t>(index));
     Activate(std::min(index, m_tabs.size() - 1));
 }
@@ -1781,12 +1802,14 @@ void View::PollBackground()
     {
         FinishGit();
     }
+    LspTick(now);
     if (m_search.Active())
     {
         m_search.Step(SearchSliceBytes);
         ShowSearchStatus();
     }
-    if (m_background_timer != 0 && !m_check.Running() && !m_git.Running() && !m_search.Active())
+    if (m_background_timer != 0 && !m_check.Running() && !m_git.Running() && !m_search.Active() &&
+        !m_lsp.Busy())
     {
         m_window.CancelTimer(m_background_timer);
         m_background_timer = 0;
@@ -1840,6 +1863,11 @@ void View::FinishCheck()
         failure.message = "the check exited with status " + std::to_string(m_check.ExitStatus());
         m_check_diagnostics.push_back(std::move(failure));
     }
+    ShowCheckDiagnostics("Checked " + BaseName(m_check_path));
+}
+
+void View::ShowCheckDiagnostics(const std::string& label)
+{
     m_problem_source = ProblemSource::Check;
     m_shown_problems = SIZE_MAX;
     SetMarksFrom(m_check_diagnostics);
@@ -1849,7 +1877,7 @@ void View::FinishCheck()
     {
         (diagnostic.severity == Editor::Severity::Error ? errors : warnings) += 1;
     }
-    m_state_chip->SetText("Checked " + BaseName(m_check_path));
+    m_state_chip->SetText(label);
     m_error_chip->SetText(Plural(errors, "error"));
     m_error_chip->SetVisible(errors != 0);
     m_warning_chip->SetText(Plural(warnings, "warning"));
@@ -1859,6 +1887,52 @@ void View::FinishCheck()
     {
         ShowBuildTab(2);
     }
+}
+
+void View::LspOpen(const Tab& tab)
+{
+    if (!tab.path.empty() && m_lsp.Serves(tab.language))
+    {
+        m_lsp.Open(tab.path, tab.language, tab.text.Text(), NowMs());
+        StartBackgroundTimer();
+    }
+}
+
+void View::LspTick(uint64_t now)
+{
+    if (!m_lsp_pending.empty() && now >= m_lsp_edit_ms + LspDebounceMs)
+    {
+        for (const std::unique_ptr<Tab>& tab : m_tabs)
+        {
+            if (tab->path == m_lsp_pending)
+            {
+                m_lsp.Change(tab->path, tab->text.Text());
+            }
+        }
+        m_lsp_pending.clear();
+    }
+    m_lsp.Tick(now);
+    const std::string status = m_lsp.StatusText();
+    if (status != m_lsp_status)
+    {
+        m_lsp_status = status;
+        if (!status.empty())
+        {
+            m_state_chip->SetText(status);
+        }
+    }
+}
+
+void View::OnLspDiagnostics(const std::string& path, std::vector<Editor::Diagnostic> found)
+{
+    m_lsp_found[path] = std::move(found);
+    m_check_diagnostics.clear();
+    for (const auto& entry : m_lsp_found)
+    {
+        m_check_diagnostics.insert(m_check_diagnostics.end(), entry.second.begin(),
+                                   entry.second.end());
+    }
+    ShowCheckDiagnostics("Checked " + BaseName(path) + " (clangd)");
 }
 
 bool View::CheckActive() const

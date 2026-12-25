@@ -115,6 +115,7 @@ _usage() {
     printf 'BINTOOLS_TEST=ON boots a FEATHERTOOLS disk with the LLVM binary utilities (llvm-tools action) and runs nm, objdump, size, readelf, strip, ranlib and cxxfilt on an object compiled on the device, then symbolises a crash address with symbolizer and addr2line.\n'
     printf 'CODE_BUILD_TEST=ON builds a C project from the code editor on the device (ninja and cc), reads the error in Problems, fixes it and runs the program.\n'
     printf 'CODE_CHECK_TEST=ON runs the code editor'"'"'s check on save, project search, bookmarks and git panel on the device (cc -fsyntax-only, git status).\n'
+    printf 'CODE_LSP_TEST=ON opens a broken C file in the code editor on the device with clangd (the clangd action) on the FEATHERTOOLS disk and checks the error clangd publishes in the Problems list (docs/plans/lsp.md).\n'
     printf 'ONDEVICE_TOOLKIT_TEST=ON builds the GUI template (tools/sdk/templates/gui) on the device with ninja against the SDK toolkit library, starts it under the compositor and presses its button with uitest.\n'
     printf 'ONDEVICE_BUILD_TEST=ON builds a six-file C++ project (tests/ondevice, tools/smoke/ondevice_project.py) on the device: ninja -j1 drives clang++, llvm-ar and ld.lld, the two programs run, and a header edit rebuilds only its dependents.\n'
     printf 'USERLAND_TEST=ON extracts a zlib source tarball on the toolchain disk with the on-device tar and gzip, runs its configure, builds it with make and cc, and runs its tests (needs the make and zlib actions).\n'
@@ -605,15 +606,9 @@ _fetch_llvm_sources() {
         git clone --branch="$SWIFT_SOURCE_TAG" --depth=1 --filter=blob:none --no-checkout \
             https://github.com/swiftlang/llvm-project.git "$llvm"
     fi
-    # clang-tools-extra (clangd) stays once it was fetched, so the other actions do not delete and restore it.
-    local extra=()
-    if [ -n "${LLVM_CLANGD:-}" ] || [ -d "$llvm/clang-tools-extra" ]; then
-        extra=(/clang-tools-extra/)
-    fi
     # Set every time, so a clone made with an older list gets what is added to it.
     git -C "$llvm" sparse-checkout set --no-cone /cmake/ /third-party/ /llvm/ /lld/ /libcxx/ \
-        /libcxxabi/ /runtimes/ /compiler-rt/ /libunwind/ /libc/ /clang/ \
-        ${extra[@]+"${extra[@]}"}
+        /libcxxabi/ /runtimes/ /compiler-rt/ /libunwind/ /libc/ /clang/ /clang-tools-extra/
     git -C "$llvm" checkout --quiet
     if ! cmp -s "$patch" "$applied"; then
         _print "Patching the LLVM sources"
@@ -1009,7 +1004,6 @@ clangd() {
         _err "clangd needs a Swift toolchain's clang (swiftly or SWIFTC)."
         exit 1
     fi
-    LLVM_CLANGD=1
     build
     llvm_runtime
     CLANGD=1 "$SCRIPT_DIR/tools/llvm/build_clang.sh" "$ARCH" "$(dirname "$swiftc")" "$(_build_dir)"
@@ -1695,6 +1689,9 @@ smoke_test() {
     if _is_on "${CODE_CHECK_TEST:-OFF}"; then
         smoke_args+=(--expect-code-check)
     fi
+    if _is_on "${CODE_LSP_TEST:-OFF}"; then
+        smoke_args+=(--expect-code-lsp)
+    fi
     if _is_on "${DEV_UX_TEST:-OFF}"; then
         smoke_args+=(--expect-devux)
     fi
@@ -2121,7 +2118,7 @@ for action in "${ACTIONS[@]}"; do
             if _is_on "${LLVM_AR_MC_TEST:-OFF}"; then
                 llvm_tools
             fi
-            if _is_on "${CLANGD_TEST:-OFF}"; then
+            if _is_on "${CLANGD_TEST:-OFF}" || _is_on "${CODE_LSP_TEST:-OFF}"; then
                 clangd
             fi
             if _is_on "${CLANG_TEST:-OFF}" || _is_on "${CLANG_LINK_TEST:-OFF}" \
@@ -2145,6 +2142,7 @@ for action in "${ACTIONS[@]}"; do
                 ninja_port
             fi
             if _is_on "${CLANG_LINK_TEST:-OFF}" || _is_on "${CLANG_BIG_TEST:-OFF}" \
+                || _is_on "${CLANGD_TEST:-OFF}" || _is_on "${CODE_LSP_TEST:-OFF}" \
                 || _is_on "${CLANGXX_TEST:-OFF}" || _is_on "${CLANGXX_OPT_TEST:-OFF}" \
                 || _is_on "${CLANGXX_REAL_TEST:-OFF}" || _is_on "${CXX_EH_DEVICE_TEST:-OFF}" \
                 || _is_on "${CXX_CORPUS_TEST:-OFF}" || _is_on "${ONDEVICE_BUILD_TEST:-OFF}" \

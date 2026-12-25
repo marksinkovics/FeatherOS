@@ -108,6 +108,7 @@ DEV_UX_TOOLS = (
     ("ninja", 65536, "/opt/bin/ninja"),
     ("cmake", 32768, "/opt/bin/cmake"),
     ("swift-frontend", 98304, "/opt/bin/swift-frontend"),
+    ("clangd", 32768, "/opt/bin/clangd"),
 )
 DEV_UX_TARGET = {
     "x86_64": "--target=x86_64-unknown-none-elf\n-mno-red-zone\n",

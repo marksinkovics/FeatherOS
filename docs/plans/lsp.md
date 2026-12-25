@@ -4,7 +4,7 @@
 
 ## Verdict
 
-- **C/C++: feasible.** `clang-tools-extra/clangd` is in the pinned tag (`swift-6.4.3-RELEASE`, 30 MB of sources in `clangd/`, 50 MB in `clang-tools-extra/`) but not in the sparse checkout; `LLVM_CLANGD=1` (set by `./build.sh --arch <arch> clangd`) adds `/clang-tools-extra/`. The recipe of `clang` applies unchanged. **P0 spike passed on x86-64**: `clangd --version` and an `initialize`/`shutdown` exchange run in QEMU (section 1 numbers, spike log).
+- **C/C++: feasible.** `clang-tools-extra/clangd` is in the pinned tag (`swift-6.4.3-RELEASE`, 30 MB of sources in `clangd/`, 50 MB in `clang-tools-extra/`) and `/clang-tools-extra/` is a permanent path of the sparse checkout (owner decision 2026-12-25). The recipe of `clang` applies unchanged. **P0 spike passed on x86-64**: `clangd --version` and an `initialize`/`shutdown` exchange run in QEMU (section 1 numbers, spike log).
 - **Swift: out of reach for now.** See section 2. Use `swift-frontend -typecheck` on save (E4) and an own symbol index.
 - **Baseline stays:** E4 "check on save" (`clang -fsyntax-only` / `swiftc -typecheck`, matrix 808/809, built). clangd adds as-you-type diagnostics, completion, definition and hover; it does not replace the baseline, which is the fallback when clangd is absent or the memory is not there.
 
@@ -15,7 +15,7 @@
 - `./build.sh --arch <arch> clangd` (x86-64 spike): `tools/llvm/build_clang.sh` with `CLANGD=1` configures `deps/llvm/llvm` with `LLVM_ENABLE_PROJECTS="clang;clang-tools-extra"`, own folder `build/<arch>/clangd-work` (so `clang-work` stays valid), target `clangd`, stripped to `build/<arch>/clangd`. Off: `CLANGD_ENABLE_REMOTE` (gRPC), `CLANGD_BUILD_XPC`, `CLANGD_MALLOC_TRIM`, `CLANGD_TIDY_CHECKS` (clang-tidy checks inside clangd; a later option, it is large).
 - Extra libraries over `clang`: `clangTooling*`, `clangIndex`, `clangFormat`, `clangToolingInclusions`, `clangDependencyScanning`, `clangdSupport`, `clangDaemon`, `clangIncludeCleaner`. Same `llvm.patch` applies; two source patches were needed (spike log).
 - Host tools: the same `clang-tblgen`/`llvm-tblgen` as for `clang`; no extra generator with tidy checks off.
-- Fetch: `build.sh` sets the sparse list on every run; `LLVM_CLANGD` empty removes `clang-tools-extra` again. If clangd becomes a normal tool, make the path permanent (about 50 MB of blobs, like the 150 MB `/clang/` step of L2).
+- Fetch: `build.sh` always lists `/clang-tools-extra/` in the sparse set (about 50 MB of blobs, owner decision 2026-12-25); `LLVM_CLANGD` no longer exists.
 
 ### Size and memory
 
@@ -91,7 +91,21 @@ Estimates in working days of one worker lane: P0 1-2 after the spike builds, P1 
 - Stdin handling: clangd reads stdin on a thread that blocks in `read`; `exit` must end it (the editor closes the pipe and kills after 2 s).
 - The `ProcessRun` merge of stdout and stderr is wrong for LSP (stderr is logs): `lsp_process` keeps them apart.
 
-## Decisions for the owner
+### As built (P0b, 2026-12-25)
+
+- Matrix 940/941 (`clangd`) pass on both architectures. It now also runs `clangd --check` on hello-cpp's `main.cpp` (`<iostream>`, `<string>`, `<vector>`) against `/opt/include` and `/opt/lib/clang/21`: 0 errors, about 77 s under QEMU TCG.
+- clangd derives a relative `-resource-dir=lib/clang/21` from `/opt/bin/clangd`, which finds no `stdint.h`; every start passes `--resource-dir=/opt/lib/clang/21`.
+- Peak (`PeakPages`/`withpages` high-water, lazy ELF loading charges pages at the fault): `--version` 1,809 / 1,793, initialize exchange 2,261 / 2,199, `--check` of hello-cpp 13,128 / 13,243 (x86-64 / AArch64). Ceiling = 13,243 + 25 % rounded up to 16384 = **32,768 pages** (`/opt/dev/clangd` in `tools/create_toolchain_disk.py`). Larger translation units or several open files may need more; measure again with `CLANGD_CHECK_PAGES=<n>`.
+- Size stripped: x86-64 50,633,616 B, AArch64 46,097,312 B.
+- Dropping the static analyzer (`-DCLANG_TIDY_ENABLE_STATIC_ANALYZER=OFF -DCLANG_ENABLE_STATIC_ANALYZER=OFF`) saves 16 KB of 50.6 MB (clangd's `CLANGD_TIDY_CHECKS=OFF` already leaves it out): not adopted.
+- Stick: `DEV_STICK=1 CLANGD=1 tools/make_usb_stick.sh` adds `/opt/bin/clangd` (the part `USB_STICK_PART=devclangd` runs `--check` on the stick); without `CLANGD=1` the stick is unchanged and the code app keeps the check-on-save fallback.
+
+### As built (P1, 2026-12-25)
+
+- `src/user/editor/lsp/`: `Json`, Content-Length framing, `LspProcess` (pipes, non-blocking, `Kill()` also closes stdin so clangd ends when the `toolrun` launcher is SIGKILLed), `LspClient` (state machine, request queue, server requests answered), `LspSession` (per folder, starts `/opt/dev/clangd` or `/opt/bin/clangd` only if present, per-file flags from `compile_commands.json` in the folder or `build/`, else `/opt/bin/clang[++]` defaults; restarts up to 3 times). Unit tests `[lsp]` (20 cases).
+- The code app opens, changes (300 ms debounce) and saves files through the session; `publishDiagnostics` fill the same list and gutter as the check on save. With no clangd or a failed session the old check runs.
+- Matrix 942 `code_lsp` passes on both architectures (chip "Checked main.c (clangd)", error row in Problems). Completion (P2) not started.
+
 
 1. Is the clangd binary on the tools disk acceptable (size above), as an optional download like the other tools, not in the default image?
 2. Page ceiling for clangd (proposal 98,304 pages), like the 65,536 decision for clang.
@@ -100,7 +114,7 @@ Estimates in working days of one worker lane: P0 1-2 after the spike builds, P1 
 
 ## Spike log
 
-- Source: the tag already contains `clang-tools-extra/clangd` (and `include-cleaner`, `clang-tidy`); only the sparse list lacked it. `build.sh` adds `/clang-tools-extra/` (50 MB, clangd 30 MB) when `LLVM_CLANGD` is set or the folder exists, so other actions do not delete and restore it.
+- Source: the tag already contains `clang-tools-extra/clangd` (and `include-cleaner`, `clang-tidy`); `/clang-tools-extra/` (50 MB, clangd 30 MB) is now in the permanent sparse list of `build.sh`.
 - Build changes: `tools/llvm/build_clang.sh` and `cfg-clang.sh` take `CLANGD=1` (own work folder `clangd-work`, `CLANG_WORK` variable); `build.sh` action `clangd`. Two source patches in `tools/llvm/llvm.patch`: `CrossTranslationUnit.cpp` read its index with `std::ifstream` (no libc++ localization; now `MemoryBuffer` and `line_iterator`), and `ClangdToolMain.cpp` needs `extern "C" int main` (freestanding build mangles `main`). No other compile error; no libc or kernel change. `clangd` still links clang-tidy and, through it, the static analyzer libraries (compiled although `CLANG_ENABLE_STATIC_ANALYZER=OFF`); a size cut is possible with a patch to `clangd/CMakeLists.txt`, not tried.
 - Matrix 940/941 (`CLANGD_TEST=ON`, `tools/smoke/cases/clangd.py`, case `clangd`): from a FEATHERTOOLS disk under `withpages 262144`, `clangd --version` prints `clangd version 21.1.6` and `clangd < req.txt` (initialize, initialized, shutdown, exit as `Content-Length` frames from a file) answers the `initialize` request with a 2,071-byte result (completion, definition, hover, formatting, code action, call hierarchy providers) and a `shutdown` reply, and exits. x86-64 passes (`CLANGD_TEST=ON ./build.sh --arch x86_64 test`); the AArch64 case is registered, not run.
 - Not measured: peak pages, a `didOpen` with a real file and `publishDiagnostics`, time to first diagnostics, `SIGPIPE`, background index off flags.
