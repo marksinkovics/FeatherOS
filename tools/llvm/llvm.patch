@@ -616,3 +616,48 @@ index 4784dafeb..1ea5f8d1c 100644
      InputString += '\n';
      Filter.filter(std::move(InputString));
    }
+diff --git a/clang-tools-extra/clangd/tool/ClangdToolMain.cpp b/clang-tools-extra/clangd/tool/ClangdToolMain.cpp
+index b62ff362b..fe7cc2590 100644
+--- a/clang-tools-extra/clangd/tool/ClangdToolMain.cpp
++++ b/clang-tools-extra/clangd/tool/ClangdToolMain.cpp
+@@ -8,6 +8,6 @@
+ 
+ #include "ClangdMain.h"
+ 
+-int main(int argc, char **argv) {
++extern "C" int main(int argc, char **argv) {
+   return clang::clangd::clangdMain(argc, argv);
+ }
+diff --git a/clang/lib/CrossTU/CrossTranslationUnit.cpp b/clang/lib/CrossTU/CrossTranslationUnit.cpp
+index 2f9822be3..dc3e98e45 100644
+--- a/clang/lib/CrossTU/CrossTranslationUnit.cpp
++++ b/clang/lib/CrossTU/CrossTranslationUnit.cpp
+@@ -29,6 +29,8 @@
+ #include "llvm/Support/raw_ostream.h"
+ #include "llvm/TargetParser/Triple.h"
+ #include <algorithm>
++#include "llvm/Support/LineIterator.h"
++#include "llvm/Support/MemoryBuffer.h"
+ #include <fstream>
+ #include <optional>
+ #include <sstream>
+@@ -181,15 +183,16 @@ static bool parseCrossTUIndexItem(StringRef LineRef, StringRef &LookupName,
+ 
+ llvm::Expected<llvm::StringMap<std::string>>
+ parseCrossTUIndex(StringRef IndexPath) {
+-  std::ifstream ExternalMapFile{std::string(IndexPath)};
++  auto ExternalMapFile = llvm::MemoryBuffer::getFile(IndexPath);
+   if (!ExternalMapFile)
+     return llvm::make_error<IndexError>(index_error_code::missing_index_file,
+                                         IndexPath.str());
+ 
+   llvm::StringMap<std::string> Result;
+-  std::string Line;
+   unsigned LineNo = 1;
+-  while (std::getline(ExternalMapFile, Line)) {
++  for (llvm::line_iterator It(**ExternalMapFile, false); !It.is_at_end();
++       ++It) {
++    std::string Line = It->str();
+     // Split lookup name and file path
+     StringRef LookupName, FilePathInIndex;
+     if (!parseCrossTUIndexItem(Line, LookupName, FilePathInIndex))

@@ -126,6 +126,7 @@ _usage() {
     printf 'CLANGXX_OPT_TEST=ON compiles one C++ file with clang++ at -O1, -O2, -O3, -Os and -g, links and runs each (CLANGXX_OPT_PAGES, CLANGXX_OPT_LINK_PAGES, CLANGXX_OPT_LEVELS: comma lists for measuring); CLANGXX_REAL_TEST=ON does it for calc from src/user with -O2.\n'
     printf 'PERF_TEST=ON runs clang++ --version and a C++ compile on the toolchain disk and prints /proc/perf (kernel counters: syscalls, program loading, heap growth, disk reads) after each step; the case checks page bounds (docs/plans/ondevice-perf.md).\n'
     printf 'LAZY_ELF_TEST=ON is the PERF_TEST session with bounds on the pages and bytes a big program loads on demand (docs/plans/lazy-elf.md).\n'
+    printf 'CLANGD_TEST=ON runs clangd (built by the clangd action) from a FEATHERTOOLS disk under a 1 GiB page limit: --version and an initialize, shutdown and exit exchange read from a file (docs/plans/lsp.md).\n'
     printf 'CLANG_TEST=ON runs clang (built by the clang action, tools/llvm/build_clang.sh) from a FEATHERTOOLS disk under a 1 GiB page limit: --version.\n'
     printf 'LLVM_LIBCXX_TEST=ON runs l1test, a program built against LLVM'"'"'s libc++ and libc++abi (tools/llvm/) instead of src/libcxx: containers, threads, futures, atomics and random engines.\n'
     printf 'LOGIN_TEST=ON boots the ext4 root of the test disk with login on tty1 (init.d/login on the disk): wrong passwords refused, the right one gives a user shell, exit gives a new prompt.\n'
@@ -147,7 +148,7 @@ _usage() {
     printf 'POLISH_TEST=ON runs desktop with the shell and checks its notices; POLISH_PART=states (default): the almost-full disk and an app that quit; scale (with SCALE=200 SCREEN=1920x1080): the desktop, the gallery, a Terminal and the login screen against guirender.\n'
     printf 'SESSION_TEST=ON boots the session=desktop image headless with a password on the account (the disk'"'"'s feather) and checks the login and lock screens against guirender session (build it with ./build.sh unit-test first); SESSION_PART=lock (a wrong and a right password, Super+L, keys and a click that must not reach the window under the lock, the greeter, the compositor and desktop killed while locked; the default) session (no password and the desktop shell: log out, a hung window, log in again, restart, shut down) refuse (the same disk: an unsaved Notes cancels a log out, Log Out Anyway ends it) idle (the same disk with lock.idle=1: a key postpones the lock, then it locks and Enter opens) power (the same disk: the ACPI power button, pressed through QMP, opens the shell'"'"'s Shut Down dialog once, x86-64 only) zone (a password and /etc/timezone: the login and lock screens show local time) autologin (the password account with autologin=feather: the start-up login, lock, log out, a desktop restart and a second boot) restart (the compositor killed under the Calculator, also while locked: the window comes back with its digits) or mount (no password: T26, a hostile ext4 stick mounted, unmounted and ejected through desktop, and T30'"'"'s refused callers).\n'
     printf 'LIMINE_TIMEOUT=N makes the ISO'"'"'s Limine wait N seconds at its menu (default 0, which hides it).\n'
-    printf 'Actions: build, llvm-runtime (libc++, libc++abi, builtins), lld (ld.lld in build/<arch>/), llvm-tools (llvm-ar, llvm-mc, nm, objdump, objcopy, size, readobj, symbolizer, cxxfilt), swift-syntax (the macro-plugin stack and the macroplugin program, SWIFT_SYNTAX_OPT=Onone|O), swift-in-swift (SwiftCompilerSources objects in build/<arch>/swift-compiler/), swift-frontend (the Swift compiler in build/<arch>/swift-frontend), swift-compiler-fetch (Swift compiler sources into deps/swift-compiler), ninja (build/<arch>/ninja), zlib (libz.a into build/<arch>/zlib and the SDK, build/<arch>/ztest), git (build/<arch>/git), make (build/<arch>/make), cmake (build/<arch>/cmake and cmake-share), dropbear (build/<arch>/dbclient and dropbearkey), clang (C-only clang in build/<arch>/), sdk (build/<arch>/sdk), iso, run, test, smoke (iso and test without building), test-all, unit-test, unit-test-tsan,\n'
+    printf 'Actions: build, llvm-runtime (libc++, libc++abi, builtins), lld (ld.lld in build/<arch>/), llvm-tools (llvm-ar, llvm-mc, nm, objdump, objcopy, size, readobj, symbolizer, cxxfilt), swift-syntax (the macro-plugin stack and the macroplugin program, SWIFT_SYNTAX_OPT=Onone|O), swift-in-swift (SwiftCompilerSources objects in build/<arch>/swift-compiler/), swift-frontend (the Swift compiler in build/<arch>/swift-frontend), swift-compiler-fetch (Swift compiler sources into deps/swift-compiler), ninja (build/<arch>/ninja), zlib (libz.a into build/<arch>/zlib and the SDK, build/<arch>/ztest), git (build/<arch>/git), make (build/<arch>/make), cmake (build/<arch>/cmake and cmake-share), dropbear (build/<arch>/dbclient and dropbearkey), clang (C-only clang in build/<arch>/), clangd (clangd in build/<arch>/, LSP spike), sdk (build/<arch>/sdk), iso, run, test, smoke (iso and test without building), test-all, unit-test, unit-test-tsan,\n'
     printf '         benchmark, debug, desktop, all, clean, fullclean, command-line (prints what iso, or with\n'
     printf '         command-line-smoke what smoke, would put on the kernel command line and in limine.conf)\n'
 }
@@ -601,9 +602,15 @@ _fetch_llvm_sources() {
         git clone --branch="$SWIFT_SOURCE_TAG" --depth=1 --filter=blob:none --no-checkout \
             https://github.com/swiftlang/llvm-project.git "$llvm"
     fi
+    # clang-tools-extra (clangd) stays once it was fetched, so the other actions do not delete and restore it.
+    local extra=()
+    if [ -n "${LLVM_CLANGD:-}" ] || [ -d "$llvm/clang-tools-extra" ]; then
+        extra=(/clang-tools-extra/)
+    fi
     # Set every time, so a clone made with an older list gets what is added to it.
     git -C "$llvm" sparse-checkout set --no-cone /cmake/ /third-party/ /llvm/ /lld/ /libcxx/ \
-        /libcxxabi/ /runtimes/ /compiler-rt/ /libunwind/ /libc/ /clang/
+        /libcxxabi/ /runtimes/ /compiler-rt/ /libunwind/ /libc/ /clang/ \
+        ${extra[@]+"${extra[@]}"}
     git -C "$llvm" checkout --quiet
     if ! cmp -s "$patch" "$applied"; then
         _print "Patching the LLVM sources"
@@ -988,6 +995,21 @@ clang() {
     build
     llvm_runtime
     "$SCRIPT_DIR/tools/llvm/build_clang.sh" "$ARCH" "$(dirname "$swiftc")" "$(_build_dir)"
+}
+
+# clangd (LSP spike, docs/plans/lsp.md) in build/<arch>/clangd; needs the clang-tools-extra sources.
+clangd() {
+    _require_arch
+    _require_tools git cmake ninja
+    local swiftc
+    if ! swiftc=$(_swift_compiler); then
+        _err "clangd needs a Swift toolchain's clang (swiftly or SWIFTC)."
+        exit 1
+    fi
+    LLVM_CLANGD=1
+    build
+    llvm_runtime
+    CLANGD=1 "$SCRIPT_DIR/tools/llvm/build_clang.sh" "$ARCH" "$(dirname "$swiftc")" "$(_build_dir)"
 }
 
 build() {
@@ -1544,6 +1566,9 @@ smoke_test() {
     if _is_on "${CLANG_TEST:-OFF}"; then
         smoke_args+=(--expect-clang)
     fi
+    if _is_on "${CLANGD_TEST:-OFF}"; then
+        smoke_args+=(--expect-clangd)
+    fi
     if _is_on "${CLANG_LINK_TEST:-OFF}"; then
         smoke_args+=(--expect-clang-link)
     fi
@@ -2014,6 +2039,9 @@ for action in "${ACTIONS[@]}"; do
         dropbear)
             dropbear_port
             ;;
+        clangd)
+            clangd
+            ;;
         clang)
             clang
             ;;
@@ -2080,6 +2108,9 @@ for action in "${ACTIONS[@]}"; do
             fi
             if _is_on "${LLVM_AR_MC_TEST:-OFF}"; then
                 llvm_tools
+            fi
+            if _is_on "${CLANGD_TEST:-OFF}"; then
+                clangd
             fi
             if _is_on "${CLANG_TEST:-OFF}" || _is_on "${CLANG_LINK_TEST:-OFF}" \
                 || _is_on "${CLANG_BIG_TEST:-OFF}" || _is_on "${CLANGXX_TEST:-OFF}" \

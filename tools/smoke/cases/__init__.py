@@ -8,6 +8,7 @@ from smoke.cases.bintools import Bintools
 from smoke.cases.calc import Calc
 from smoke.cases.clang import Clang
 from smoke.cases.clang_link import ClangBig, ClangLink
+from smoke.cases.clangd import Clangd
 from smoke.cases.clangxx import Clangxx
 from smoke.cases.clangxx_eh import ClangxxEh
 from smoke.cases.clangxx_opt import ClangxxOpt, ClangxxReal
@@ -185,6 +186,11 @@ SWITCHES = {
         Clang,
         "Run clang (./build.sh clang) from the FEATHERTOOLS disk under a "
         "1 GiB page limit: --version",
+    ),
+    "clangd": (
+        Clangd,
+        "Run clangd (./build.sh clangd) from the FEATHERTOOLS disk under a "
+        "1 GiB page limit: --version and an initialize / shutdown exchange",
     ),
     "clang-link": (
         ClangLink,

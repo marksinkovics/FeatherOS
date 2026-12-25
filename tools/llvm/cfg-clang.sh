@@ -13,6 +13,7 @@ source "$SCRIPT_DIR/common.sh"
 ARCH="$1" BIN="$2" OUT="$3" HOST_TOOLS="$4"
 shift 4
 RT="$OUT/llvm-runtime"
+CLANG_WORK="${CLANG_WORK:-clang-work}"
 LLVM_SRC="${LLVM_SRC:-$REPO_ROOT/deps/llvm}"
 case "$ARCH" in
     x86_64) triple=x86_64-unknown-none-elf ;;
@@ -23,23 +24,23 @@ case "$ARCH" in
         ;;
 esac
 
-mkdir -p "$OUT/clang-work"
-write_toolchain_file "$ARCH" "$BIN" "$OUT/clang-work/base.cmake" "$RT/rt/include/c++/v1"
+mkdir -p "$OUT/$CLANG_WORK"
+write_toolchain_file "$ARCH" "$BIN" "$OUT/$CLANG_WORK/base.cmake" "$RT/rt/include/c++/v1"
 {
-    cat "$OUT/clang-work/base.cmake"
+    cat "$OUT/$CLANG_WORK/base.cmake"
     cat <<CMAKE
 set(CMAKE_C_FLAGS_INIT "-isystem $SCRIPT_DIR/stubs-inc -D__featheros__=1 \${CMAKE_C_FLAGS_INIT}")
 set(CMAKE_CXX_FLAGS_INIT "-isystem $SCRIPT_DIR/stubs-inc -D__featheros__=1 -include $SCRIPT_DIR/stubs-inc/featheros_compat.h \${CMAKE_CXX_FLAGS_INIT}")
-set(CMAKE_EXE_LINKER_FLAGS "-L$OUT/clang-work/stublibs -pie --no-dynamic-linker -z text -T $REPO_ROOT/src/user/linker_$ARCH.ld -e _start --build-id=none -z max-page-size=0x1000 --no-dependent-libraries")
+set(CMAKE_EXE_LINKER_FLAGS "-L$OUT/$CLANG_WORK/stublibs -pie --no-dynamic-linker -z text -T $REPO_ROOT/src/user/linker_$ARCH.ld -e _start --build-id=none -z max-page-size=0x1000 --no-dependent-libraries")
 set(CMAKE_CXX_STANDARD_LIBRARIES "$OUT/src/libc/CMakeFiles/featheros_crt0.dir/start.cpp.obj $RT/libc++.a $RT/libc++abi.a $OUT/src/libc/libfeatheros_c.a $RT/libclang_rt.builtins.a")
 set(UNIX 1)
 set(FEATHEROS 1)
 set(CMAKE_CXX_LINK_EXECUTABLE "$SCRIPT_DIR/ldwrap.py <CMAKE_CXX_LINK_FLAGS> <LINK_FLAGS> <OBJECTS> -o <TARGET> <LINK_LIBRARIES>")
 CMAKE
-} >"$OUT/clang-work/toolchain.cmake"
+} >"$OUT/$CLANG_WORK/toolchain.cmake"
 
-cmake -G Ninja -S "$LLVM_SRC/llvm" -B "$OUT/clang-work/build" \
-    -DCMAKE_TOOLCHAIN_FILE="$OUT/clang-work/toolchain.cmake" -DCMAKE_BUILD_TYPE=Release \
+cmake -G Ninja -S "$LLVM_SRC/llvm" -B "$OUT/$CLANG_WORK/build" \
+    -DCMAKE_TOOLCHAIN_FILE="$OUT/$CLANG_WORK/toolchain.cmake" -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG" -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG" \
     -DLLVM_ENABLE_PROJECTS="clang" -DLLVM_TARGETS_TO_BUILD="X86;AArch64" \
     -DCLANG_TABLEGEN="$HOST_TOOLS/clang-tblgen" -DCLANG_ENABLE_ARCMT=OFF \
