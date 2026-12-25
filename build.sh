@@ -44,7 +44,7 @@ _usage() {
     printf 'KERNEL_ROOT also takes sdaN (AHCI) and nvme0n1pN (NVMe), a disk the run must attach with DISK_BUS=nvme|nvme4k|ahci\n'
     printf '(smoke tests: the test disk on an NVMe namespace, one of 4096-byte blocks holding its own root, or an AHCI disk;\n'
     printf 'virtio, the default, is virtio-blk); ROOT_DISK_TEST=ON boots with them and checks the root the kernel chose.\n'
-    printf 'USB_STICK_TEST=ON X86_UEFI=ON boots the make_usb_stick.sh image from a USB drive and saves dmesg and a hwreport to its log partition;\nUSB_STICK_PART=text (the text console entry, the default) or desktop (the desktop entry, then hwreport --save from a login on tty2) or tools (a stick with the TOOLS_MIB toolchain partition mounted at /opt).\n'
+    printf 'USB_STICK_TEST=ON X86_UEFI=ON boots the make_usb_stick.sh image from a USB drive and saves dmesg and a hwreport to its log partition;\nUSB_STICK_PART=text (the text console entry, the default) or dev (the DEV_STICK=1 toolchain stick builds its sample projects) or desktop (the desktop entry, then hwreport --save from a login on tty2) or tools (a stick with the TOOLS_MIB toolchain partition mounted at /opt).\n'
     printf 'NODISK_TEST=ON boots with no virtio-blk device and checks the RAM root.\n'
     printf 'KERNEL_RECOVERY=ON puts the word recovery on the kernel command line (a uid 0 shell on tty1 and no services);\n'
     printf 'RECOVERY_TEST=ON boots with it and checks that.\n'

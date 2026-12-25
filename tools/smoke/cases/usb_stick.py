@@ -524,6 +524,77 @@ class UsbStickClang(UsbStick):
         return None
 
 
+DEV_DONE = "stick-dev-done"
+DEV_INPUT = "\n".join(
+    [
+        "sleep 2",
+        "ls -l /opt/work/hello-cpp",
+        "cd /opt/work/hello-cpp",
+        "make",
+        "./hello",
+        "cd /opt/work/hello-swift",
+        "make",
+        "./hello",
+        "cd /opt/work/hello-cpp",
+        "rm hello",
+        "ninja",
+        "./hello",
+        "cmake -G Ninja -S . -B build",
+        "ninja -C build",
+        "./build/hello",
+        f"echo {DEV_DONE}",
+        "",
+    ]
+)
+DEV_EXPECTED = (
+    "hello from FeatherOS C++",
+    "hello from FeatherOS Swift",
+    "sum of squares 1..10 = 385",
+)
+
+
+class UsbStickDev(UsbStick):
+    """DEV_STICK=1: the stick with the whole toolchain and the two sample
+    projects; make builds both and ninja and cmake build the C++ one, on the
+    device."""
+
+    timeout = 3600
+    build_environment = {"DEV_STICK": "1", "TOOLS_VERSION": "stick-dev-v1"}
+    passed = (
+        "booted from the stick and built and ran hello-cpp (make, ninja, "
+        "cmake) and hello-swift (make) on its tools partition"
+    )
+
+    def Script(self, session):
+        # DEV_STICK_COMMANDS (separated by ';;') replaces the commands, for
+        # looking at a failure on the device.
+        text = DEV_INPUT
+        override = os.environ.get("DEV_STICK_COMMANDS")
+        if override:
+            lines = ["sleep 2", *override.split(";;"), f"echo {DEV_DONE}", ""]
+            text = "\n".join(lines)
+        return [WaitFor("Storage: sda3: ext4"), *Lines(text.encode())]
+
+    def Markers(self):
+        return (PANIC_MARKER.encode(), f"\n{DEV_DONE}\r".encode())
+
+    def Check(self, result):
+        output = result.output
+        if PANIC_MARKER in output:
+            return f"the kernel panicked{result.limit_note}"
+        for text in ("error:", "ld.lld: error", "LLVM ERROR", "toolrun:"):
+            if text in output:
+                return f"the session shows '{text}'{result.limit_note}"
+        for text in DEV_EXPECTED:
+            if f"\n{text}" not in output:
+                return f"the session lacks '{text}'{result.limit_note}"
+        if output.count("\nhello from FeatherOS C++") < 3:
+            return f"hello-cpp did not run three times{result.limit_note}"
+        self.image.unlink(missing_ok=True)
+        self.pristine.unlink(missing_ok=True)
+        return None
+
+
 def UsbStickPart(args):
     part = os.environ.get("USB_STICK_PART") or "text"
     parts = {
@@ -531,9 +602,11 @@ def UsbStickPart(args):
         "desktop": UsbStickDesktop,
         "tools": UsbStickTools,
         "clang": UsbStickClang,
+        "dev": UsbStickDev,
     }
     if part not in parts:
         raise ValueError(
-            f"USB_STICK_PART must be text, desktop, tools or clang, not {part}"
+            "USB_STICK_PART must be text, desktop, tools, clang or dev, "
+            f"not {part}"
         )
     return parts[part](args)

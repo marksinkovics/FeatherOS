@@ -1,0 +1,4 @@
+rule swiftc
+  command = swiftc $in -o $out
+
+build hello: swiftc main.swift

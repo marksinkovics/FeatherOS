@@ -161,3 +161,27 @@ On the Mac the stick's `FEATHERLOG` volume holds `logs/report-*.txt`. Copy them 
 - The kernel log keeps 64 KiB; on a long boot or after much use the oldest lines are gone from the report, so save the first report early.
 - Frame times of a dragged window are not measured; the report has `fbbench --quick` only.
 - More: `docs/limits.md`, `docs/hardware.md` section 6.
+
+## 9. Dev stick
+
+A stick with the on-device toolchain and two sample projects, to edit, build and run C++ and Swift on the laptop. Needs a stick of 8 GB or more (the image is 3.3 GiB, the tools partition 3 GiB). Not run on hardware.
+
+```sh
+# Mac: build, then write (the script lists external disks only and asks you to retype the name)
+./build.sh --arch x86_64 build        # a Debug build; add BUILD_TYPE=Release and BUILD_DIR=build/x86_64-release for a Release one
+DEV_STICK=1 SCREEN=auto LIMINE_TIMEOUT=5 bash tools/make_usb_stick.sh
+tools/write_usb_stick.sh --list
+tools/write_usb_stick.sh --image build/x86_64/featheros-usb.img diskN
+```
+
+`DEV_STICK=1` sets `TOOLS_MIB=3072` and puts on `/opt` (the FEATHERTOOLS partition, which keeps what you write across reboots): clang and `c++`, ld.lld, the SDK and libc++, llvm-ar/mc and the binary tools, make, ninja, cmake, git, swift-frontend with the full-Swift modules and runtime (`swiftc`), and `/opt/work/hello-cpp` and `/opt/work/hello-swift` from `tools/usb_projects/`, owned by uid 1000. `write_usb_stick.sh` verifies by reading the stick back (a few minutes for 3.3 GiB); `--no-verify` skips that. Without the script: `diskutil list`, `diskutil unmountDisk /dev/diskN`, `sudo dd if=build/x86_64/featheros-usb.img of=/dev/rdiskN bs=4m`.
+
+On the laptop, in order:
+
+1. Boot the default (desktop) entry. If USB, the keyboard or the screen fail, try the words of `docs/hardware.md` section 3 (`usb=poll`, `ps2=off`, `usb=off`, `usbhid=report`) or the text entry; `SCREEN=1366x768` at build time if `auto` shows nothing.
+2. Open `code` (Quill, Super+Space), open `/opt/work/hello-cpp/main.cpp`, press Build, then Run: prints `hello from FeatherOS C++` and `sum of squares 1..10 = 385`.
+3. The same with `/opt/work/hello-swift/main.swift`: the Swift build takes about a minute and prints `hello from FeatherOS Swift`.
+4. In a terminal: `cd /opt/work/hello-cpp; make; ./hello`, `cc`, `c++`, `swiftc main.swift -o hello`, `git init`, `ninja`, `cmake -G Ninja -S . -B build`.
+5. `sudo hwreport --save` writes the logs to the FEATHERLOG partition; send `logs/`.
+
+QEMU check: `USB_STICK_TEST=ON X86_UEFI=ON USB_STICK_PART=dev QEMU_MEMORY=4G ./build.sh --arch x86_64 test`.

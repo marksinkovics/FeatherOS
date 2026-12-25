@@ -1,0 +1,4 @@
+rule cxx
+  command = c++ $in -o $out
+
+build hello: cxx main.cpp

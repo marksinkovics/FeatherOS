@@ -9,6 +9,11 @@
 # The SDK (build/x86_64/sdk: headers in /opt/include, libraries and crt0.o in /opt/lib) and clang's
 # freestanding headers (/opt/lib/clang/21/include) are copied in too when present.
 #
+# DEV_STICK=1 makes the stick a development stick (TOOLS_MIB defaults to 3072): the tools above
+# plus make, ninja, cmake (with its share/), git and swift-frontend with the full-Swift runtime
+# (swiftc), the `cc`/`c++`/`swiftc` names in /opt/dev (--dev-ux) and the sample projects of
+# tools/usb_projects/ in /opt/work, owned by uid 1000 (the desktop user).
+#
 # Limine's menu has "FeatherOS" (the splash and the desktop), "FeatherOS (text console)" (consoles
 # at 1024x768, the fallback) and the text console once for each timer setting to try when the boot
 # hangs.
@@ -36,7 +41,12 @@ IMAGE="${1:-$BUILD_DIR/featheros-usb.img}"
 TIMEOUT="${LIMINE_TIMEOUT:-5}"
 CMDLINE="${KERNEL_CMDLINE:-}"
 LOG_MIB="${LOG_MIB:-32}"
-TOOLS_MIB="${TOOLS_MIB:-0}"
+DEV_STICK="${DEV_STICK:-0}"
+if [ "$DEV_STICK" = 1 ]; then
+    TOOLS_MIB="${TOOLS_MIB:-3072}"
+else
+    TOOLS_MIB="${TOOLS_MIB:-0}"
+fi
 SCREEN_SIZE="${SCREEN:-1920x1080}"
 DEFAULT_ENTRY="${LIMINE_DEFAULT_ENTRY:-1}"
 SCALE="${SCALE:-100}"
@@ -240,11 +250,29 @@ if [ "$TOOLS_MIB" -ne 0 ]; then
     tools_args=()
     if [ -n "${LLVM_TOOLS_DIR:-}" ] && [ -d "$LLVM_TOOLS_DIR/x86_64" ]; then
         tools_args=(--tools-dir "$LLVM_TOOLS_DIR/x86_64")
-    elif [ -z "${LLVM_TOOLS_DIR:-}" ] && [ -f "$SCRIPT_DIR/../build/x86_64/ld.lld" ]; then
-        tools_args=(--tools-dir "$SCRIPT_DIR/../build/x86_64")
+    elif [ -z "${LLVM_TOOLS_DIR:-}" ] && [ -f "$BUILD_DIR/ld.lld" ]; then
+        tools_args=(--tools-dir "$BUILD_DIR")
     fi
-    [ -d "$SCRIPT_DIR/../build/x86_64/sdk/include/c" ] && tools_args+=(--sdk-dir "$SCRIPT_DIR/../build/x86_64/sdk")
+    [ -d "$BUILD_DIR/sdk/include/c" ] && tools_args+=(--sdk-dir "$BUILD_DIR/sdk")
     [ -d "$SCRIPT_DIR/../deps/llvm/clang/lib/Headers" ] && tools_args+=(--clang-headers "$SCRIPT_DIR/../deps/llvm/clang/lib/Headers")
+    if [ "$DEV_STICK" = 1 ]; then
+        dev_staging="$scale_dir/dev-staging"
+        mkdir -p "$dev_staging/work"
+        cp -R "$SCRIPT_DIR"/usb_projects/. "$dev_staging/work/"
+        [ -d "$BUILD_DIR/cmake-share" ] && cp -R "$BUILD_DIR/cmake-share" "$dev_staging/share"
+        for program in make ninja cmake git swift-frontend; do
+            [ -f "$BUILD_DIR/$program" ] || die "DEV_STICK needs $BUILD_DIR/$program (./build.sh --arch x86_64 $program)"
+            tools_args+=(--program "$BUILD_DIR/$program")
+        done
+        swiftc_path="${SWIFTC:-$(sed -n 's/^FEATHEROS_SWIFTC:FILEPATH=//p' "$BUILD_DIR/CMakeCache.txt")}"
+        [ -n "$swiftc_path" ] || die "DEV_STICK needs FEATHEROS_SWIFTC in $BUILD_DIR/CMakeCache.txt or SWIFTC"
+        swift_usr="$(cd "$(dirname "$swiftc_path")/.." && pwd -P)"
+        tools_args+=(--staging "$dev_staging" --dev-ux x86_64 --toolrun-path /system/toolrun --work-owner 1000
+            --swift-triple x86_64-unknown-none-elf
+            --swift-embedded-module "$BUILD_DIR/src/user/swift_stdlib/module"
+            --swift-full-dir "$BUILD_DIR/src/user/swift_runtime"
+            --swift-toolchain "$swift_usr" --swift-cxx)
+    fi
     python3 "$SCRIPT_DIR/create_toolchain_disk.py" "$tools_volume" --size-mib "$TOOLS_MIB" \
         ${tools_args[@]+"${tools_args[@]}"} --volume-only --version "${TOOLS_VERSION:-toolchain-disk-v1}"
     dd if="$tools_volume" of="$IMAGE" bs=512 seek="$tools_first" conv=notrunc 2>/dev/null

@@ -287,6 +287,19 @@ def parse_arguments():
         "the tools under their page limits, clang.cfg and clang++.cfg that "
         "make `cc hello.c -o hello` compile and link",
     )
+    parser.add_argument(
+        "--work-owner",
+        type=int,
+        default=0,
+        help="the uid and gid that own everything staged under work/ (the "
+        "desktop user, 1000, to edit it)",
+    )
+    parser.add_argument(
+        "--toolrun-path",
+        default="/bin/toolrun",
+        help="where the base image has toolrun (/system/toolrun on the "
+        "stick's RAM root)",
+    )
     parser.add_argument("--swift-triple", default=None)
     parser.add_argument(
         "--volume-only",
@@ -506,7 +519,7 @@ def build_tree(source, arguments):
         shutil.copyfile(path, target)
         target.chmod(0o644)
     if arguments.dev_ux is not None:
-        write_dev_ux(source, arguments.dev_ux)
+        write_dev_ux(source, arguments.dev_ux, arguments.toolrun_path)
     if arguments.swift_cxx:
         # The std module's headers sit at /include/c++ here, not next to it.
         target = source / "swift-cxx" / "module.modulemap"
@@ -525,7 +538,7 @@ def build_tree(source, arguments):
         )
 
 
-def write_dev_ux(source, arch):
+def write_dev_ux(source, arch, toolrun="/bin/toolrun"):
     present = []
     for name, pages, program in DEV_UX_TOOLS:
         if (source / Path(program).relative_to("/opt")).exists():
@@ -538,7 +551,7 @@ def write_dev_ux(source, arch):
         )
     )
     for name, _, _ in present:
-        (directory / name).symlink_to("/bin/toolrun")
+        (directory / name).symlink_to(toolrun)
     libraries = DEV_UX_C_LIBRARIES
     cxx_libraries = DEV_UX_C_LIBRARIES
     if (source / "lib/libfeatheros_cxx.a").exists():
@@ -608,7 +621,11 @@ def main():
             volume,
             modes,
             links,
-            lambda name: (0, 0),
+            lambda name: (
+                (arguments.work_owner,) * 2
+                if name.startswith("work/")
+                else (0, 0)
+            ),
             environment,
             modes,
         )

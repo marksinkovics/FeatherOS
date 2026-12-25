@@ -15,7 +15,7 @@ namespace
 {
 
 constexpr const char* ConfigPath = "/opt/dev/toolrun.conf";
-constexpr size_t MaximumEntries = 32;
+constexpr size_t MaximumEntries = 64;
 constexpr size_t MaximumConfigBytes = 4096;
 
 } // namespace
