@@ -30,6 +30,7 @@ from smoke.cases.fat32 import Fat32
 from smoke.cases.fonts import Fonts
 from smoke.cases.git import Git
 from smoke.cases.git_https import GitHttps
+from smoke.cases.git_ssh import GitSsh
 from smoke.cases.graphics import Graphics
 from smoke.cases.headroom import Headroom
 from smoke.cases.interrupt import Interrupt
@@ -80,6 +81,7 @@ from smoke.cases.sound import Sound
 from smoke.cases.speedtest import Speedtest
 from smoke.cases.splash import PARTS as SPLASH_PARTS
 from smoke.cases.splash import CaseFor as SplashCase
+from smoke.cases.ssh import Ssh
 from smoke.cases.storage import Storage
 from smoke.cases.storage_policy import StoragePolicy
 from smoke.cases.swiftemb import (
@@ -115,8 +117,10 @@ from smoke.cases.zlib import Zlib
 
 def GitCase(args):
     part = os.environ.get("GIT_PART", "")
-    if part not in ("", "https"):
-        raise ValueError(f"GIT_PART={part} is not https")
+    if part not in ("", "https", "ssh"):
+        raise ValueError(f"GIT_PART={part} is not https or ssh")
+    if part == "ssh":
+        return GitSsh(args)
     return GitHttps(args) if part else Git(args)
 
 
@@ -368,7 +372,8 @@ SWITCHES = {
         "Run git (./build.sh git) from the toolchain disk: init, config, add, "
         "commit, log, status, diff, branch and checkout in a repository; "
         "GIT_PART=https clones, pushes and pulls over https and http against "
-        "a host git http-backend",
+        "a host git http-backend, GIT_PART=ssh over ssh against a host "
+        "dropbear",
     ),
     "userland": (
         Userland,
@@ -394,6 +399,14 @@ SWITCHES = {
         "Build a nine-file C project with make and ninja at -j1 and -j4 on "
         "the toolchain disk: equal executables, timings, and quotes passed "
         "through system, popen and posix_spawn",
+    ),
+    "ssh": (
+        Ssh,
+        "Run /opt/bin/ssh and /opt/bin/ssh-keygen (./build.sh dropbear) "
+        "against a host dropbear server: command output and exit status, a "
+        "binary stdin round trip, a changed host key, the first-use prompt "
+        "and a key made on the device (only the ssh contract of "
+        "docs/plans/d7-ssh.md, so any implementation can be checked)",
     ),
     "zlib": (
         Zlib,

@@ -48,6 +48,18 @@ TOOL_ALIASES = (
     ("llvm-symbolizer", "llvm-addr2line"),
     ("git-remote-https", "git-remote-http"),
 )
+# The ssh contract (docs/plans/d7-ssh.md): an implementation's files go to
+# /opt/lib/ssh/<impl>/ and its two shims become /opt/bin/ssh and
+# /opt/bin/ssh-keygen. A new implementation adds one entry here: (files of
+# --ssh-dir that stay in the implementation's directory, shim for ssh, shim
+# for ssh-keygen).
+SSH_IMPLS = {
+    "dropbear": (
+        ("dbclient", "dropbearkey"),
+        "ssh-dropbear",
+        "ssh-keygen-dropbear",
+    )
+}
 SDK_LIBRARIES = (
     "libfeatheros_c.a",
     "libfeatheros_cxx.a",
@@ -303,6 +315,18 @@ def parse_arguments():
     )
     parser.add_argument("--swift-triple", default=None)
     parser.add_argument(
+        "--ssh-dir",
+        type=Path,
+        help="directory with the files of the ssh implementation (SSH_IMPLS)",
+    )
+    parser.add_argument(
+        "--ssh-impl",
+        default=os.environ.get("SSH_IMPL", "dropbear"),
+        choices=sorted(SSH_IMPLS),
+        help="the ssh implementation behind /opt/bin/ssh (default $SSH_IMPL "
+        "or dropbear)",
+    )
+    parser.add_argument(
         "--volume-only",
         action="store_true",
         help="write only the ext4 volume, for a partition made elsewhere",
@@ -380,6 +404,7 @@ def find_extra(arguments):
             for path in sorted(Path(headers).glob(pattern)):
                 extra.append((path, target / path.name))
     extra += find_swift_extra(arguments)
+    extra += find_ssh_extra(arguments)
     return extra
 
 
@@ -490,6 +515,23 @@ def find_swift_extra(arguments):
     return extra
 
 
+def find_ssh_extra(arguments):
+    if arguments.ssh_dir is None:
+        return []
+    files, ssh, keygen = SSH_IMPLS[arguments.ssh_impl]
+    directory = Path(arguments.ssh_dir)
+    extra = [
+        (directory / name, Path("lib/ssh") / arguments.ssh_impl / name)
+        for name in files
+    ]
+    extra.append((directory / ssh, Path("bin/ssh")))
+    extra.append((directory / keygen, Path("bin/ssh-keygen")))
+    for path, _ in extra:
+        if not path.is_file():
+            sys.exit(f"create_toolchain_disk.py: {path} is missing")
+    return extra
+
+
 def needed_mib(tools, extra=()):
     """Each file once, plus ext4 overhead (and a block per small file) and a
     margin."""
@@ -518,7 +560,8 @@ def build_tree(source, arguments):
         target = source / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, target)
-        target.chmod(0o644)
+        executable = name.parts[0] == "bin" or name.parts[:2] == ("lib", "ssh")
+        target.chmod(0o755 if executable else 0o644)
     if arguments.dev_ux is not None:
         write_dev_ux(source, arguments.dev_ux, arguments.toolrun_path)
     if arguments.swift_cxx:

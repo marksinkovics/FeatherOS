@@ -30,12 +30,6 @@ struct tm
     int tm_isdst;
 };
 
-struct timespec
-{
-    time_t tv_sec;
-    long tv_nsec;
-};
-
 __BEGIN_DECLS
 
 time_t time(time_t* result);

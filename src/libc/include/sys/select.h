@@ -1,11 +1,8 @@
 #ifndef FEATHEROS_LIBC_SYS_SELECT_H
 #define FEATHEROS_LIBC_SYS_SELECT_H
 
-#include <signal.h>
 #include <sys/cdefs.h>
-#include <sys/time.h>
 #include <sys/types.h>
-#include <time.h>
 
 #define FD_SETSIZE 64
 

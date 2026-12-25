@@ -1,0 +1,13 @@
+diff --git a/src/dbutil.c b/src/dbutil.c
+index a341413..2bf8d51 100644
+--- a/src/dbutil.c
++++ b/src/dbutil.c
+@@ -646,7 +646,7 @@ void setnonblocking(int fd) {
+ 	}
+
+ 	if (fcntl(fd, F_SETFL, fl | O_NONBLOCK) == -1) {
+-		if (errno == ENODEV) {
++		if (errno == ENODEV || errno == EINVAL) {
+ 			/* Some devices (like /dev/null redirected in)
+ 			 * can't be set to non-blocking */
+ 			TRACE(("ignoring ENODEV for setnonblocking"))

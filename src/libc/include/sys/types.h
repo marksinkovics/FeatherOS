@@ -19,4 +19,21 @@ typedef unsigned long fsfilcnt_t;
 typedef long time_t;
 typedef long suseconds_t;
 
+// glibc defines these here (through sys/select.h), so sys/types.h alone gives select and fd_set.
+struct timeval
+{
+    time_t tv_sec;
+    suseconds_t tv_usec;
+};
+
+struct timespec
+{
+    time_t tv_sec;
+    long tv_nsec;
+};
+
+typedef unsigned long sigset_t;
+
+#include <sys/select.h>
+
 #endif

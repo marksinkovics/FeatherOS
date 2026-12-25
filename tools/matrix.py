@@ -62,6 +62,7 @@ TOGGLES = (
     "NINJA_TEST",
     "ZLIB_TEST",
     "GIT_TEST",
+    "SSH_TEST",
     "MAKE_TEST",
     "CMAKE_TEST",
     "CMAKE_C_TEST",
@@ -770,6 +771,9 @@ CASES = [
     *Both(570, "speedtest", NETWORK_TEST=ON, NETWORK_PART="speedtest"),
     # getrandom, /dev/urandom, arc4random and /proc/entropy (D7 stage 1).
     *Both(580, "entropy", NETWORK_TEST=ON, NETWORK_PART="entropy"),
+    # the ssh contract (/opt/bin/ssh, ssh-keygen) against a host dropbear
+    # server (D7 S1).
+    *Both(582, "ssh", SSH_TEST=ON),
     # fetch over https against a host TLS server with a throwaway CA: TLS 1.3
     # and 1.2, a big body, an unknown root, a wrong host name and a downgrade
     # redirect refused (D7 stage 2).
@@ -959,6 +963,8 @@ CASES = [
     # git clone, push and pull over https and http through git-remote-https
     # against a host `git http-backend` with a throwaway CA (D7 stage 3).
     *Both(744, "git_https", GIT_TEST=ON, GIT_PART="https"),
+    # git clone, push and pull over ssh against a host dropbear server (D7 S2).
+    *Both(746, "git_ssh", GIT_TEST=ON, GIT_PART="ssh"),
     # make builds a C program from a Makefile with cc (B1 of the editor plan).
     *Both(804, "make", MAKE_TEST=ON),
     # cmake -G Ninja builds a C++ and a C project on the device (B2).
@@ -1323,6 +1329,7 @@ LLVM_TOOL_ACTIONS = (
     ("NINJA_TEST", "ninja"),
     ("ZLIB_TEST", "zlib"),
     ("GIT_TEST", "git"),
+    ("SSH_TEST", "dropbear"),
     ("MAKE_TEST", "sdk"),
     ("MAKE_TEST", "clang"),
     ("MAKE_TEST", "lld"),
@@ -1392,6 +1399,12 @@ def BuildLlvmTools(cases):
             for case in cases
             for action in ("sdk", "clang", "lld")
             if (case.settings or {}).get("USB_STICK_PART") == "clang"
+        }
+        | {
+            (case.arch, action)
+            for case in cases
+            for action in ("dropbear",)
+            if (case.settings or {}).get("GIT_PART") == "ssh"
         }
     )
     for arch, action in wanted:

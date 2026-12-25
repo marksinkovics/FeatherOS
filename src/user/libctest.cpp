@@ -21,6 +21,7 @@
 #include <math.h>
 #include <netdb.h>
 #include <netinet/in.h>
+#include <netinet/ip.h>
 #include <poll.h>
 #include <pthread.h>
 #include <pwd.h>
@@ -67,6 +68,11 @@
 
 namespace
 {
+
+static_assert(NCCS > VEOL && NCCS > VQUIT && NCCS > VKILL && NCCS > VSTART && NCCS > VSTOP);
+static_assert(ECHOE == 0x20 && ECHOK == 0x40 && NOFLSH == 0x80 && TOSTOP == 0x200);
+static_assert(IGNPAR == 0x200 && IXANY == 0x400 && IXOFF == 0x800 && ONLCR == 2 && PARODD == 8);
+static_assert(IPTOS_LOWDELAY == 0x10 && IPTOS_THROUGHPUT == 0x08);
 
 constexpr char Help[] =
     "usage: libctest one \"two words\"\n"

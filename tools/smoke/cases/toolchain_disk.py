@@ -23,6 +23,7 @@ def BuildDisk(
     swift_cxx=False,
     user_sdk=False,
     dev_ux=None,
+    ssh_dir=None,
 ):
     command = [
         sys.executable,
@@ -55,6 +56,8 @@ def BuildDisk(
         command += ["--user-sdk"]
     if dev_ux is not None:
         command += ["--dev-ux", dev_ux]
+    if ssh_dir is not None:
+        command += ["--ssh-dir", str(ssh_dir)]
     if swift_triple is not None:
         command += ["--swift-triple", swift_triple]
     for program in programs:

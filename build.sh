@@ -105,6 +105,8 @@ _usage() {
     printf 'SDK_TEST=ON builds tests/sdk/hello (C and C++) against build/<arch>/sdk alone (the sdk action) and runs it from the FEATHERTOOLS disk; APP_TEST=ON runs the ELF files of FEATHER_APP_PROGRAMS (a : list) the same way, typing FEATHER_APP_COMMANDS and matching the lines of FEATHER_APP_EXPECT (tools/feather run).\n'
     printf 'GIT_TEST=ON puts git (built by the git action, tools/git/) on the FEATHERTOOLS disk and runs init, config, add, commit, log, status, diff, branch and checkout in a repository on that disk.\n'
     printf 'GIT_PART=https (with GIT_TEST=ON) runs git clone, push and pull over https and http against a host git http-backend instead (git-remote-https).\n'
+    printf 'GIT_PART=ssh (with GIT_TEST=ON) runs git clone, push and pull over ssh against a host dropbear server (the ssh contract of docs/plans/d7-ssh.md).\n'
+    printf 'SSH_TEST=ON puts /opt/bin/ssh and /opt/bin/ssh-keygen (built by the dropbear action) on the FEATHERTOOLS disk and checks the ssh contract against a host dropbear server: command output and exit status, a binary stdin round trip, a changed host key, the first-use prompt and a key made on the device.\n'
     printf 'ZLIB_TEST=ON puts ztest (built by the zlib action, tools/zlib/) on the FEATHERTOOLS disk and runs it: checksum vectors, compress and uncompress, a gzip header round trip, gzopen files and a 1 MiB deflate.\n'
     printf 'SH_TEST=ON runs the sh subset (src/user/sh/) in QEMU: quoting, substitution, control flow, pipes, redirects, functions, a shebang script and /bin/sh.\n'
     printf 'ONDEVICE_REAL_TEST=ON builds wc and calc from src/user on the device with ninja at ONDEVICE_REAL_OPT (default -O1) and compares them with the host-built programs.\n'
@@ -1650,6 +1652,9 @@ smoke_test() {
     if _is_on "${GIT_TEST:-OFF}"; then
         smoke_args+=(--expect-git)
     fi
+    if _is_on "${SSH_TEST:-OFF}"; then
+        smoke_args+=(--expect-ssh)
+    fi
     if _is_on "${MAKE_TEST:-OFF}"; then
         smoke_args+=(--expect-make)
     fi
@@ -2066,6 +2071,9 @@ for action in "${ACTIONS[@]}"; do
             fi
             if _is_on "${GIT_TEST:-OFF}" || _is_on "${CODE_CHECK_TEST:-OFF}"; then
                 git_port
+            fi
+            if _is_on "${SSH_TEST:-OFF}" || [ "${GIT_PART:-}" = ssh ]; then
+                dropbear_port
             fi
             if _is_on "${MAKE_TEST:-OFF}" || _is_on "${USERLAND_TEST:-OFF}" \
                 || _is_on "${PARALLEL_BUILD_TEST:-OFF}"; then

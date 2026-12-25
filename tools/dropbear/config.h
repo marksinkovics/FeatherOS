@@ -11,6 +11,7 @@
 #define HAVE_INTTYPES_H 1
 #define HAVE_LIBGEN_H 1
 #define HAVE_NETINET_IN_H 1
+#define HAVE_NETINET_TCP_H 1
 #define HAVE_SYS_UIO_H 1
 #define HAVE_SYS_RANDOM_H 1
 #define HAVE_UINT8_T 1

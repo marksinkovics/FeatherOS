@@ -10,7 +10,8 @@
 # freestanding headers (/opt/lib/clang/21/include) are copied in too when present.
 #
 # DEV_STICK=1 makes the stick a development stick (TOOLS_MIB defaults to 3072): the tools above
-# plus make, ninja, cmake (with its share/), git and swift-frontend with the full-Swift runtime
+# plus make, ninja, cmake (with its share/), git, ssh and ssh-keygen (SSH_IMPL, default dropbear;
+# the dropbear action builds them) and swift-frontend with the full-Swift runtime
 # (swiftc), the `cc`/`c++`/`swiftc` names in /opt/dev (--dev-ux) and the sample projects of
 # tools/usb_projects/ in /opt/work, owned by uid 1000 (the desktop user).
 #
@@ -276,6 +277,10 @@ if [ "$TOOLS_MIB" -ne 0 ]; then
         mkdir -p "$dev_staging/bin"
         if [ -f "$BUILD_DIR/programs/git-remote-https-x86_64.elf" ]; then
             x86_64-elf-strip -o "$dev_staging/bin/git-remote-https" "$BUILD_DIR/programs/git-remote-https-x86_64.elf"
+        fi
+        # SSH_IMPL (default dropbear) picks the implementation behind /opt/bin/ssh (docs/plans/d7-ssh.md).
+        if [ -f "$BUILD_DIR/dbclient" ]; then
+            tools_args+=(--ssh-dir "$BUILD_DIR" --ssh-impl "${SSH_IMPL:-dropbear}")
         fi
         swiftc_path="${SWIFTC:-$(sed -n 's/^FEATHEROS_SWIFTC:FILEPATH=//p' "$BUILD_DIR/CMakeCache.txt")}"
         [ -n "$swiftc_path" ] || die "DEV_STICK needs FEATHEROS_SWIFTC in $BUILD_DIR/CMakeCache.txt or SWIFTC"

@@ -2,7 +2,7 @@
 # Builds the Dropbear client (dbclient) and dropbearkey for FeatherOS from deps/dropbear (patched by
 # tools/dropbear/dropbear.patch) with its bundled libtomcrypt and libtommath, against the SDK.
 # usage: build_dropbear.sh <arch> <build-dir>
-# <build-dir> is build/<arch>; it must hold sdk/ (the sdk action). Writes dbclient and dropbearkey there, stripped.
+# <build-dir> is build/<arch>; it must hold sdk/ (the sdk action). Writes dbclient, dropbearkey, ssh-dropbear and ssh-keygen-dropbear (the contract shims) there, stripped.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -37,8 +37,8 @@ sh "$SRC/src/ifndef_wrapper.sh" <"$SRC/src/default_options.h" >"$WORK/inc/defaul
 
 cc="$ARCH-elf-gcc"
 flags=(-std=gnu11 -O2 -g0 -ffreestanding -fno-builtin -fno-stack-protector -fpie ${arch_flags:+"$arch_flags"}
-    -w -include "$SCRIPT_DIR/compat/featheros_compat.h" -DHAVE_CONFIG_H -DLOCALOPTIONS_H_EXISTS -DDROPBEAR_CLIENT=1
-    -isystem "$SDK/include/c" -I "$SDK/include" -I "$WORK/inc" -I "$SCRIPT_DIR/compat" -I "$SRC/src"
+    -w -DHAVE_CONFIG_H -DLOCALOPTIONS_H_EXISTS -DDROPBEAR_CLIENT=1
+    -isystem "$SDK/include/c" -I "$SDK/include" -I "$WORK/inc" -I "$SRC/src"
     -I "$SRC/libtomcrypt/src/headers" -I "$SRC/libtommath")
 
 # One object per source, named by path so equal base names in libtomcrypt do not clash.
@@ -101,6 +101,18 @@ link() {
     "$ARCH-elf-strip" --strip-all -o "$OUT/$program.new" "$WORK/$program.elf"
     mv "$OUT/$program.new" "$OUT/$program"
 }
+shim() {
+    local program="$1"
+    shift
+    "$cc" "${flags[@]}" "$@" -c "$SCRIPT_DIR/ssh_shim.c" -o "$WORK/$program.o"
+    "$cc" -O2 -pie -nostdlib -nodefaultlibs -Wl,--no-dynamic-linker -Wl,-z,text \
+        -Wl,-T,"$SDK/lib/linker.ld" -Wl,-e,_start -Wl,--build-id=none -Wl,-z,max-page-size=0x1000 \
+        "$SDK/lib/crt0.o" "$WORK/$program.o" -o "$WORK/$program.elf" "$SDK/lib/libfeatheros_c.a"
+    "$ARCH-elf-strip" --strip-all -o "$OUT/$program.new" "$WORK/$program.elf"
+    mv "$OUT/$program.new" "$OUT/$program"
+}
+shim ssh-dropbear
+shim ssh-keygen-dropbear -DSSH_KEYGEN
 link dbclient "${common[@]}" "${client[@]}"
 link dropbearkey dropbearkey "${common[@]}"
 printf '%s\n' "$stamp" >"$WORK/configured.stamp"

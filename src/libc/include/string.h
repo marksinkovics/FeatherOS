@@ -28,6 +28,10 @@ size_t strcspn(const char* text, const char* reject);
 char* strpbrk(const char* text, const char* accept);
 char* strtok(char* text, const char* separators);
 char* strtok_r(char* text, const char* separators, char** state);
+
+// Also in strings.h; POSIX permits string.h to declare them.
+int strcasecmp(const char* left, const char* right);
+int strncasecmp(const char* left, const char* right, size_t count);
 char* strdup(const char* text);
 char* strndup(const char* text, size_t maximum);
 
