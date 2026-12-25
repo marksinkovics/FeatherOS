@@ -147,6 +147,7 @@ set(SRC
     ${SRCROOT}/security/derive.cpp
     ${SRCROOT}/security/rights.cpp
     ${SRCROOT}/security/signal_rule.cpp
+    ${SRCROOT}/security/trace_rule.cpp
     ${SRCROOT}/security/spawn_request.cpp
     ${SRCROOT}/security/view.cpp
     ${SRCROOT}/splash/log_view.cpp

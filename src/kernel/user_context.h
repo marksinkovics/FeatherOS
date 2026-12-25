@@ -37,6 +37,9 @@ struct UserExecutionContext
     // The first argument of the syscall in progress, written back when a stop interrupted the
     // call and it starts again; a call may change it, as Sleep does to the time left.
     uint64_t restart_argument;
+    // The architecture's register frame while the thread holds in HoldWhileStopped; read and
+    // written by a tracer under the process lock, null otherwise.
+    void* trace_frame = nullptr;
 };
 
 } // namespace FeatherOS

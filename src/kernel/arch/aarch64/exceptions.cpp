@@ -2,6 +2,7 @@
 
 #include "kernel/arch/floating_point.h"
 #include "kernel/arch/serial.h"
+#include "kernel/arch/trace_registers.h"
 #include "kernel/backtrace.h"
 #include "kernel/exception.h"
 #include "kernel/perf.h"
@@ -225,6 +226,16 @@ bool EnterHandler(FeatherOS::UserExecutionContext* user_context, uint64_t* regis
     return true;
 }
 
+// What a tracer reads and writes of a thread held in DeliverSignals. The user stack pointer is
+// SP_EL0, which a context switch saves, so the hold keeps its own copy.
+struct TraceFrame
+{
+    uint64_t* registers;
+    uint64_t* elr;
+    uint64_t* spsr;
+    uint64_t stack_pointer;
+};
+
 // Every return to EL0 passes here: the program takes its next signal, which may end it. A
 // stopped program waits here until it continues. syscall_interrupted means the syscall failed
 // with SyscallErrorInterrupted; if only a stop interrupted it, it starts again.
@@ -237,10 +248,16 @@ void DeliverSignals(FeatherOS::UserExecutionContext* user_context, uint64_t* reg
         return;
     }
     bool took_stop = false;
+    const uint64_t entry_elr = *elr;
     FeatherOS::Signals::Decision decision;
     for (;;)
     {
-        FeatherOS::Process::HoldWhileStopped(user_context);
+        TraceFrame trace_frame = {registers, elr, spsr, UserStackPointer()};
+        if (FeatherOS::Process::HoldWhileStopped(user_context, &trace_frame) &&
+            trace_frame.stack_pointer != UserStackPointer())
+        {
+            SetUserStackPointer(trace_frame.stack_pointer);
+        }
         decision = FeatherOS::Process::TakeSignal(user_context);
         if (decision.kind != FeatherOS::Signals::DecisionKind::Stop)
         {
@@ -248,8 +265,9 @@ void DeliverSignals(FeatherOS::UserExecutionContext* user_context, uint64_t* reg
         }
         took_stop = true;
     }
-    // x8 still holds the syscall number.
-    if (decision.kind == FeatherOS::Signals::DecisionKind::None && took_stop && syscall_interrupted)
+    // x8 still holds the syscall number. A tracer that moved the pc has chosen where it resumes.
+    if (decision.kind == FeatherOS::Signals::DecisionKind::None && took_stop &&
+        syscall_interrupted && *elr == entry_elr)
     {
         registers[0] = user_context->restart_argument;
         *elr -= SyscallInstructionSize;
@@ -404,3 +422,38 @@ extern "C" void FeatherOS_AArch64_ExceptionDispatch(ExceptionContext* context)
 }
 
 } // namespace FeatherOS::Arch::AArch64
+namespace FeatherOS::Arch::Trace
+{
+
+void Capture(const void* frame, User::TraceRegisters* registers)
+{
+    const auto* trace = static_cast<const AArch64::TraceFrame*>(frame);
+    for (uint32_t index = 0; index < 31; ++index)
+    {
+        registers->values[index] = trace->registers[index];
+    }
+    registers->values[User::TraceAArch64Sp] = trace->stack_pointer;
+    registers->values[User::TraceAArch64Pc] = *trace->elr;
+    registers->values[User::TraceAArch64Pstate] = *trace->spsr;
+}
+
+bool Apply(void* frame, const User::TraceRegisters& registers)
+{
+    auto* trace = static_cast<AArch64::TraceFrame*>(frame);
+    if (registers.values[User::TraceAArch64Pc] >= FeatherOS::Process::UserAddressLimit ||
+        registers.values[User::TraceAArch64Sp] >= FeatherOS::Process::UserAddressLimit)
+    {
+        return false;
+    }
+    for (uint32_t index = 0; index < 31; ++index)
+    {
+        trace->registers[index] = registers.values[index];
+    }
+    trace->stack_pointer = registers.values[User::TraceAArch64Sp];
+    *trace->elr = registers.values[User::TraceAArch64Pc];
+    *trace->spsr = (*trace->spsr & ~AArch64::UserPstate) |
+                   (registers.values[User::TraceAArch64Pstate] & AArch64::UserPstate);
+    return true;
+}
+
+} // namespace FeatherOS::Arch::Trace

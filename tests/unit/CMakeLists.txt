@@ -129,6 +129,7 @@ add_executable(featheros_unit_tests
     kernel/security/set_id_spawn_tests.cpp
     kernel/security/set_id_tests.cpp
     kernel/security/signal_tests.cpp
+    kernel/security/trace_tests.cpp
     kernel/security/spawn_request_tests.cpp
     kernel/security/view_tests.cpp
     kernel/sync/volume_mutex_tests.cpp
@@ -1067,6 +1068,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/kernel/security/derive.cpp"
     "${FEATHEROS_ROOT}/src/kernel/security/rights.cpp"
     "${FEATHEROS_ROOT}/src/kernel/security/signal_rule.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/security/trace_rule.cpp"
     "${FEATHEROS_ROOT}/src/kernel/security/spawn_request.cpp"
     "${FEATHEROS_ROOT}/src/kernel/security/view.cpp"
     "${FEATHEROS_ROOT}/src/kernel/splash/log_view.cpp"

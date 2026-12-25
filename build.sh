@@ -133,6 +133,7 @@ _usage() {
     printf 'LLVM_LIBCXX_TEST=ON runs l1test, a program built against LLVM'"'"'s libc++ and libc++abi (tools/llvm/) instead of src/libcxx: containers, threads, futures, atomics and random engines.\n'
     printf 'LOGIN_TEST=ON boots the ext4 root of the test disk with login on tty1 (init.d/login on the disk): wrong passwords refused, the right one gives a user shell, exit gives a new prompt.\n'
     printf 'LOGIN_FALLBACK_TEST=ON leaves /system/init.conf out of the initramfs: init must start /system/login on tty1 and no uid 0 shell.\n'
+    printf 'TRACE_TEST=ON runs tracetest: a traced child stops, registers and memory are read and written, untraceable processes are refused.\n'
     printf 'MIGRATION_TEST=ON boots twice on a root from before owners and modes were enforced: init lists what it would change and applies it after a key.\n'
     printf 'ACCESS_TEST=ON runs uitest with the Tester role against elements under the compositor and advances compositor time.\n'
     printf 'ELEMENTS_TEST=ON runs elements under the compositor and compares its window with guirender elements (needs ./build.sh unit-test first).\n'
@@ -1528,6 +1529,9 @@ smoke_test() {
     fi
     if _is_on "${ACCESS_TEST:-OFF}"; then
         smoke_args+=(--expect-access)
+    fi
+    if _is_on "${TRACE_TEST:-OFF}"; then
+        smoke_args+=(--expect-trace)
     fi
     if _is_on "${MIGRATION_TEST:-OFF}"; then
         smoke_args+=(--expect-migration)

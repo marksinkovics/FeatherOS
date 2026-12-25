@@ -194,7 +194,7 @@ bool CopyFromCurrentUser(UserExecutionContext* context, uint64_t address, void* 
 Signals::Decision TakeSignal(UserExecutionContext* context);
 // Before a thread returns to user mode: waits while its process is stopped, until SIGCONT or
 // SIGKILL. True if the thread waited, which may have run other tasks on this CPU.
-bool HoldWhileStopped(UserExecutionContext* context);
+bool HoldWhileStopped(UserExecutionContext* context, void* frame);
 // Scheduler task entry: runs a loaded program in user mode and returns its exit status.
 uint64_t RunUserProgram(void* program);
 

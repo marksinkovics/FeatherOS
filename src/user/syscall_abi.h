@@ -112,11 +112,84 @@ enum class SyscallNumber : uint64_t
     // (descriptor, FileTimeChange* or 0) -> 0; SetFileTimes' for an open file
     FileSetFileTimes = 96,
     GetRandom = 97, // (buffer, length, flags) -> bytes written (at most MaximumRandomRequest)
+    Trace = 98,     // (request, process_id, TraceBlock*) -> 0
 };
 // The last number above. Whoever adds a syscall moves it: the rights table's static_assert
 // (kernel/security/rights.cpp) and a unit test comparing it with this header refuse a table that
 // does not decide the new number.
-constexpr SyscallNumber LastSyscallNumber = SyscallNumber::GetRandom;
+constexpr SyscallNumber LastSyscallNumber = SyscallNumber::Trace;
+
+// Trace (docs/plans/debugger.md): the parent controls a child it traced. Every request but
+// TraceAttach needs the child traced by the caller; all but TraceAttach and TraceDetach need it
+// stopped (SyscallErrorWouldBlock otherwise). The child stops like a job-control stop: Wait with
+// WaitStopped reports it, with SignalTrap or the stop signal as the status.
+enum class TraceRequest : uint64_t
+{
+    // Stops a running child, which becomes traced; SyscallErrorBusy if it already is.
+    Attach = 1,
+    // Untraces the child and lets it run.
+    Detach = 2,
+    // value: a signal to deliver on resuming, 0 for none.
+    Continue = 3,
+    // thread (0 or 1 for the main thread): buffer is a TraceRegisters.
+    GetRegisters = 4,
+    SetRegisters = 5,
+    // address in the child, buffer in the caller, length at most MaximumTraceTransfer.
+    ReadMemory = 6,
+    WriteMemory = 7,
+};
+
+constexpr uint64_t MaximumTraceTransfer = 4096;
+// SpawnTraced is a bit of the flags of Spawn and SpawnWith: the child is traced by its parent and
+// stops before its first instruction. TraceGetRegisters is then SyscallErrorBusy until the child
+// has run and stopped again; its memory can be read and written.
+constexpr uint64_t SpawnTraced = 1U << 8;
+
+struct TraceBlock
+{
+    uint64_t address;
+    uint64_t buffer;
+    uint64_t length;
+    uint64_t value;
+    uint32_t thread;
+    uint32_t reserved;
+};
+static_assert(sizeof(TraceBlock) == 40, "the kernel and the debugger share TraceBlock");
+
+// One array for both architectures; unused entries are 0 and ignored by SetRegisters.
+constexpr uint32_t TraceRegisterSlots = 34;
+constexpr uint32_t TraceRegisterCountX86_64 = 18;
+constexpr uint32_t TraceRegisterCountAArch64 = 34;
+struct TraceRegisters
+{
+    uint64_t values[TraceRegisterSlots];
+};
+// x86-64: rax, rbx, rcx, rdx, rsi, rdi, rbp, rsp, r8 to r15, rip, rflags.
+enum TraceRegisterX86_64 : uint32_t
+{
+    TraceRax,
+    TraceRbx,
+    TraceRcx,
+    TraceRdx,
+    TraceRsi,
+    TraceRdi,
+    TraceRbp,
+    TraceRsp,
+    TraceR8,
+    TraceR9,
+    TraceR10,
+    TraceR11,
+    TraceR12,
+    TraceR13,
+    TraceR14,
+    TraceR15,
+    TraceRip,
+    TraceRflags,
+};
+// AArch64: x0 to x30 at their numbers, then sp, pc, pstate.
+constexpr uint32_t TraceAArch64Sp = 31;
+constexpr uint32_t TraceAArch64Pc = 32;
+constexpr uint32_t TraceAArch64Pstate = 33;
 
 constexpr uint64_t MaximumRandomRequest = 4096;
 constexpr uint64_t RandomNonBlocking = 1;
@@ -203,7 +276,7 @@ static_assert(sizeof(ViewEntry) == 16, "the kernel and the C library share ViewE
 
 // SpawnWith's request. The bits of flags that follow SpawnBackground, SpawnSessionLeader and
 // SpawnSetGroup (whose group is in bits 32-63) say which fields count; a field whose bit is clear
-// must be 0, as must the bits 8 to 31 of flags (SyscallErrorInvalidArgument). SpawnSetView needs
+// must be 0, as must the bits 9 to 31 of flags (SyscallErrorInvalidArgument). SpawnSetView needs
 // view, the address of view_count (1 to MaximumViewEntries) ViewEntry records whose reserved field
 // is 0 and whose access is 1 to 7; each path is absolute, resolved as the caller (its own error for
 // one the caller cannot name, ENOENT included), and the child's view must lie within the caller's
@@ -1004,6 +1077,7 @@ constexpr int SignalCount = 32;
 constexpr int SignalHangUp = 1;
 constexpr int SignalInterrupt = 2;
 constexpr int SignalQuit = 3;
+constexpr int SignalTrap = 5;
 constexpr int SignalAbort = 6;
 constexpr int SignalKill = 9;
 constexpr int SignalUser1 = 10;

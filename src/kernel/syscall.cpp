@@ -68,6 +68,10 @@ Result Route(const Request& request, const Handlers& handlers, void* context)
     {
         return {Action::Return, handlers.read_uptime(context)};
     }
+    if (request.number == static_cast<uint64_t>(Number::Trace) && handlers.trace != nullptr)
+    {
+        return {Action::Return, handlers.trace(context, arguments[0], arguments[1], arguments[2])};
+    }
     if (request.number == static_cast<uint64_t>(Number::GetRandom) &&
         handlers.get_random != nullptr)
     {

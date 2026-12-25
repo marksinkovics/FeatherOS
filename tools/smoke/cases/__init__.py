@@ -101,6 +101,7 @@ from smoke.cases.timer import Timer
 from smoke.cases.timezone import Timezone
 from smoke.cases.tls import Tls
 from smoke.cases.toolchain import Toolchain
+from smoke.cases.trace import Trace
 from smoke.cases.usb import Usb
 from smoke.cases.usb_hub import UsbHub
 from smoke.cases.usb_keys import UsbFallback, UsbKeys
@@ -153,6 +154,12 @@ SWITCHES = {
         "Run shmtest (shared memory objects mapped by several processes, "
         "faults, killed mappers, exit order and leaks) and unixtest (local "
         "stream sockets)",
+    ),
+    "trace": (
+        Trace,
+        "Run tracetest: a traced child stops, registers and memory are read "
+        "and written through the Trace syscall, and untraceable processes "
+        "are refused",
     ),
     "migration": (
         Migration,

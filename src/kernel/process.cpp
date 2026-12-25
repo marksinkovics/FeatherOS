@@ -4,6 +4,7 @@
 #include "kernel/perf.h"
 #include "kernel/arch/power.h"
 #include "kernel/arch/thread_pointer.h"
+#include "kernel/arch/trace_registers.h"
 #include "kernel/config.h"
 #include "kernel/console.h"
 #include "kernel/cpu.h"
@@ -37,6 +38,7 @@
 #include "kernel/security/derive.h"
 #include "kernel/security/rights.h"
 #include "kernel/security/spawn_request.h"
+#include "kernel/security/trace_rule.h"
 #include "kernel/security/view.h"
 #include "kernel/smp.h"
 #include "kernel/storage/disk.h"
@@ -187,6 +189,10 @@ struct ProcessRecord
     // From a stop signal until SIGCONT; its threads wait on resumed meanwhile.
     bool stopped GUARDED_BY(process_lock);
     int stop_signal GUARDED_BY(process_lock);
+    // The parent that traces this process, or 0 (Trace). SpawnTraced sets trace_start: the process
+    // stops before its first instruction.
+    ProcessId tracer GUARDED_BY(process_lock);
+    bool trace_start GUARDED_BY(process_lock);
     volatile Report report;
     Scheduler::WaitQueue resumed;
     // Waiters that use the record after dropping process_lock. Once it is unlinked, the last of
@@ -966,7 +972,7 @@ void SendSignalLocked(ProcessRecord* process, int signal) REQUIRES(process_lock)
     }
     // SIGCONT continues the process whatever its action, which only decides whether a handler
     // runs as well.
-    if (signal == User::SignalContinue && process->stopped)
+    if (signal == User::SignalContinue && process->stopped && process->tracer == 0)
     {
         SetStoppedLocked(process, false);
         Scheduler::WakeAll(process->resumed);
@@ -1672,7 +1678,7 @@ uint64_t SpawnSyscall(void* context, uint64_t command_line, uint64_t flags, uint
 {
     const auto* process = static_cast<const ProcessRecord*>(context);
     constexpr uint64_t KnownFlags =
-        User::SpawnBackground | User::SpawnSessionLeader | User::SpawnSetGroup;
+        User::SpawnBackground | User::SpawnSessionLeader | User::SpawnSetGroup | User::SpawnTraced;
     const uint64_t low_flags = flags & ((1ULL << User::SpawnGroupShift) - 1);
     if ((low_flags & ~KnownFlags) != 0 ||
         ((low_flags & User::SpawnSetGroup) == 0 && (flags >> User::SpawnGroupShift) != 0))
@@ -2677,6 +2683,228 @@ uint64_t SessionIdSyscall(void* context, uint64_t process_id)
 // target as kill(2): a process ID, 0 for the caller's group, -1 for every process but init and
 // the caller, or -group. Signal 0 only checks that the target exists and may be signaled. The
 // rule is Security::MaySignal (5.6); a target that only holds refused ones is EPERM.
+// The context of a thread of the process: 0 or 1 is the main one.
+UserExecutionContext* TraceContextLocked(ProcessRecord* process, uint32_t thread)
+    REQUIRES(process_lock)
+{
+    if (thread <= 1)
+    {
+        return &process->program.execution_context;
+    }
+    for (ThreadRecord& candidate : process->threads)
+    {
+        if (candidate.id == thread)
+        {
+            return &candidate.context;
+        }
+    }
+    return nullptr;
+}
+
+uint64_t TraceAttach(ProcessRecord* caller, ProcessRecord* child)
+{
+    // Declared before the lock: the last release may free, which no spinlock may hold (I19).
+    const Security::Snapshot mine = TakeCredentials(caller);
+    if (!mine)
+    {
+        return User::SyscallErrorNotPermitted;
+    }
+    Sync::SpinLockGuard guard(process_lock);
+    const Security::Credentials* theirs = child->credentials.Peek();
+    if (theirs == nullptr)
+    {
+        return User::SyscallErrorNotPermitted;
+    }
+    const uint64_t allowed =
+        Security::MayTrace({caller->id, mine->user, mine->rights},
+                           {child->id, child->parent, child->parent == 0, theirs->real_user,
+                            theirs->user, theirs->saved_user, theirs->rights});
+    if (allowed != 0)
+    {
+        return allowed;
+    }
+    if (child->tracer != 0)
+    {
+        return User::SyscallErrorBusy;
+    }
+    child->tracer = caller->id;
+    if (child->stopped)
+    {
+        ReportToParentLocked(child, Report::Stopped);
+    }
+    else
+    {
+        SendSignalLocked(child, User::SignalStop);
+    }
+    return 0;
+}
+
+uint64_t TraceResume(const ProcessRecord* caller, ProcessRecord* child, bool detach,
+                     uint64_t signal)
+{
+    if (!detach && signal != 0 && !Signals::IsValid(static_cast<int>(signal)))
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    Sync::SpinLockGuard guard(process_lock);
+    if (child->tracer != caller->id)
+    {
+        return User::SyscallErrorNotPermitted;
+    }
+    if (!detach && !child->stopped)
+    {
+        return User::SyscallErrorWouldBlock;
+    }
+    if (detach)
+    {
+        child->tracer = 0;
+    }
+    if (child->stopped)
+    {
+        SetStoppedLocked(child, false);
+        Scheduler::WakeAll(child->resumed);
+    }
+    if (signal != 0)
+    {
+        SendSignalLocked(child, static_cast<int>(signal));
+    }
+    return 0;
+}
+
+// The registers exist while the thread holds on its way back to user mode, which can lag the
+// stop by a tick.
+uint64_t TraceRegistersRequest(ProcessRecord* caller, ProcessRecord* child, bool write,
+                               const User::TraceBlock& block)
+{
+    User::TraceRegisters registers = {};
+    if (write ? !CopyFromUser(*caller, block.buffer, &registers, sizeof(registers))
+              : !UserRangeWritable(*caller, block.buffer, sizeof(registers)))
+    {
+        return User::SyscallErrorBadAddress;
+    }
+    const uint64_t deadline = Time::TickCount() + static_cast<uint64_t>(Time::TicksPerSecond());
+    for (;;)
+    {
+        {
+            Sync::SpinLockGuard guard(process_lock);
+            UserExecutionContext* context = TraceContextLocked(child, block.thread);
+            if (child->tracer != caller->id)
+            {
+                return User::SyscallErrorNotPermitted;
+            }
+            if (context == nullptr)
+            {
+                return User::SyscallErrorInvalidArgument;
+            }
+            if (!child->stopped)
+            {
+                return User::SyscallErrorWouldBlock;
+            }
+            if (!context->active)
+            {
+                return User::SyscallErrorBusy;
+            }
+            if (context->trace_frame != nullptr)
+            {
+                if (write)
+                {
+                    return Arch::Trace::Apply(context->trace_frame, registers)
+                               ? 0
+                               : User::SyscallErrorInvalidArgument;
+                }
+                Arch::Trace::Capture(context->trace_frame, &registers);
+                break;
+            }
+        }
+        if (Time::TickCount() >= deadline)
+        {
+            return User::SyscallErrorTimedOut;
+        }
+        Scheduler::SleepUntil(Time::TickCount() + 1);
+    }
+    return CopyToUser(*caller, block.buffer, &registers, sizeof(registers))
+               ? 0
+               : User::SyscallErrorBadAddress;
+}
+
+uint64_t TraceMemoryRequest(ProcessRecord* caller, ProcessRecord* child, bool write,
+                            const User::TraceBlock& block)
+{
+    constexpr size_t Chunk = 512;
+    if (block.length == 0 || block.length > User::MaximumTraceTransfer)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    if (block.address > UINT64_MAX - block.length || block.buffer > UINT64_MAX - block.length)
+    {
+        return User::SyscallErrorBadAddress;
+    }
+    {
+        Sync::SpinLockGuard guard(process_lock);
+        if (child->tracer != caller->id)
+        {
+            return User::SyscallErrorNotPermitted;
+        }
+        if (!child->stopped)
+        {
+            return User::SyscallErrorWouldBlock;
+        }
+    }
+    uint8_t bytes[Chunk];
+    for (uint64_t done = 0; done < block.length; done += Chunk)
+    {
+        const size_t count =
+            static_cast<size_t>(block.length - done < Chunk ? block.length - done : Chunk);
+        const bool copied = write ? CopyFromUser(*caller, block.buffer + done, bytes, count) &&
+                                        CopyToUser(*child, block.address + done, bytes, count)
+                                  : CopyFromUser(*child, block.address + done, bytes, count) &&
+                                        CopyToUser(*caller, block.buffer + done, bytes, count);
+        if (!copied)
+        {
+            return User::SyscallErrorBadAddress;
+        }
+    }
+    return 0;
+}
+
+uint64_t TraceSyscall(void* context, uint64_t request, uint64_t process_id, uint64_t block_address)
+{
+    auto* caller = static_cast<ProcessRecord*>(context);
+    User::TraceBlock block;
+    if (!CopyFromUser(*caller, block_address, &block, sizeof(block)))
+    {
+        return User::SyscallErrorBadAddress;
+    }
+    if (block.reserved != 0)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    ProcessPin pin;
+    ProcessRecord* child = pin.Acquire(process_id, caller->id);
+    if (child == nullptr)
+    {
+        return User::SyscallErrorNotChild;
+    }
+    switch (static_cast<User::TraceRequest>(request))
+    {
+    case User::TraceRequest::Attach:
+        return TraceAttach(caller, child);
+    case User::TraceRequest::Detach:
+        return TraceResume(caller, child, true, 0);
+    case User::TraceRequest::Continue:
+        return TraceResume(caller, child, false, block.value);
+    case User::TraceRequest::GetRegisters:
+        return TraceRegistersRequest(caller, child, false, block);
+    case User::TraceRequest::SetRegisters:
+        return TraceRegistersRequest(caller, child, true, block);
+    case User::TraceRequest::ReadMemory:
+        return TraceMemoryRequest(caller, child, false, block);
+    case User::TraceRequest::WriteMemory:
+        return TraceMemoryRequest(caller, child, true, block);
+    }
+    return User::SyscallErrorInvalidArgument;
+}
+
 uint64_t KillSyscall(void* context, uint64_t target, uint64_t signal)
 {
     auto* caller = static_cast<ProcessRecord*>(context);
@@ -4967,12 +5195,31 @@ constexpr Syscall::Handlers ProcessSyscallHandlers = {
     .file_set_file_times = FileSetFileTimesSyscall,
     .set_file_mask = SetFileMaskSyscall,
     .access = AccessSyscall,
+    .trace = TraceSyscall,
 };
+
+// A process started with SpawnTraced stops, reported to its parent, before its first instruction.
+void HoldTracedStart(ProcessRecord* process)
+{
+    {
+        Sync::SpinLockGuard guard(process_lock);
+        if (!process->trace_start)
+        {
+            return;
+        }
+        process->trace_start = false;
+        SetStoppedLocked(process, true);
+        process->stop_signal = User::SignalTrap;
+        ReportToParentLocked(process, Report::Stopped);
+    }
+    HoldWhileStopped(&process->program.execution_context, nullptr);
+}
 
 // Children never outlive their parent: an exiting process stops and reaps any still running.
 uint64_t RunProcess(void* context)
 {
     auto* process = static_cast<ProcessRecord*>(context);
+    HoldTracedStart(process);
     const uint64_t main_status = RunUserProgram(&process->program);
     // After pthread_exit in the main thread, the process lives on until its last thread ends.
     if (!process->program.execution_context.thread_exit_only)
@@ -5894,6 +6141,37 @@ SpawnStatus Spawn(const char* command_line, const char* environment, ProcessId p
             return SpawnStatus::Refused;
         }
     }
+    if ((flags & User::SpawnTraced) != 0)
+    {
+        // The child's uids and rights as linked, after a set-uid program's bits: a program that
+        // would run with more than its parent is never traced.
+        uint64_t allowed = User::SyscallErrorNotPermitted;
+        {
+            Sync::SpinLockGuard guard(process_lock);
+            const Security::Credentials* theirs = process->credentials.Peek();
+            if (parent_credentials && theirs != nullptr)
+            {
+                allowed = Security::MayTrace(
+                    {parent, parent_credentials->user, parent_credentials->rights},
+                    {process->id, parent, false, theirs->real_user, theirs->user,
+                     theirs->saved_user, theirs->rights});
+            }
+            if (allowed == 0)
+            {
+                process->tracer = parent;
+                process->trace_start = true;
+            }
+        }
+        if (allowed != 0)
+        {
+            if (options != nullptr)
+            {
+                options->error = allowed;
+            }
+            RemoveProcess(process);
+            return SpawnStatus::Refused;
+        }
+    }
     // The parent is the caller, which cannot change its descriptors while it waits here.
     const uint32_t descriptor_bound = options != nullptr && options->request.limit_descriptors
                                           ? options->request.descriptors
@@ -6052,7 +6330,7 @@ Signals::Decision TakeSignal(UserExecutionContext* context)
     return decision;
 }
 
-bool HoldWhileStopped(UserExecutionContext* context)
+bool HoldWhileStopped(UserExecutionContext* context, void* frame)
 {
     if (!context->stopped)
     {
@@ -6060,11 +6338,13 @@ bool HoldWhileStopped(UserExecutionContext* context)
     }
     auto* process = static_cast<ProcessRecord*>(context->syscall_context);
     const uint64_t flags = process_lock.LockIrqSave();
+    context->trace_frame = frame;
     while (context->stopped &&
            (Signals::Deliverable(context->signals) & Signals::Bit(User::SignalKill)) == 0)
     {
         Scheduler::WaitOn(process->resumed, process_lock);
     }
+    context->trace_frame = nullptr;
     process_lock.UnlockIrqRestore(flags);
     return true;
 }

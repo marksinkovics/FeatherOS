@@ -7,7 +7,7 @@ namespace
 {
 
 constexpr uint64_t SpawnFlagBits =
-    User::SpawnBackground | User::SpawnSessionLeader | User::SpawnSetGroup;
+    User::SpawnBackground | User::SpawnSessionLeader | User::SpawnSetGroup | User::SpawnTraced;
 constexpr uint64_t RequestFlagBits = User::SpawnSetIdentity | User::SpawnSetRights |
                                      User::SpawnSetView | User::SpawnLimitDescriptors |
                                      User::SpawnSetDirectory;

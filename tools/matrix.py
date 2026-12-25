@@ -78,6 +78,7 @@ TOGGLES = (
     "BINTOOLS_TEST",
     "CODE_EDITOR_TEST",
     "MIGRATION_TEST",
+    "TRACE_TEST",
     "TIMER_TEST",
     "SCHEDULER_TEST",
     "USER_PREEMPTION_TEST",
@@ -1027,6 +1028,8 @@ CASES = [
     *Both(776, "swift_limits", SWIFT_LIMITS_TEST=ON),
     # An old disk tightened at its first boot (security design T27).
     *Both(884, "migration", MIGRATION_TEST=ON),
+    # The Trace syscall: stop, registers, memory (debugger D0).
+    *Both(892, "trace", TRACE_TEST=ON),
     # The recovery word: a uid 0 shell on tty1 and no services.
     *Both(228, "recovery", RECOVERY_TEST=ON),
     # login on tty1 of a root with a password (security design T25, T29).

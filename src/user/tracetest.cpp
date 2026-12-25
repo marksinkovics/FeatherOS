@@ -1,0 +1,306 @@
+#include "user/syscall.h"
+
+#include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+namespace
+{
+
+using namespace FeatherOS;
+
+int failures = 0;
+int checks = 0;
+
+void Check(bool condition, const char* name)
+{
+    ++checks;
+    if (!condition)
+    {
+        printf("tracetest: FAIL %s\n", name);
+        ++failures;
+    }
+}
+
+volatile uint64_t marker = 0;
+
+[[gnu::noinline]] void Redirected()
+{
+    _exit(7);
+}
+
+int RunChild(const char* mode, int descriptor)
+{
+    if (strcmp(mode, "entry") == 0)
+    {
+        return 3;
+    }
+    const uint64_t addresses[2] = {reinterpret_cast<uint64_t>(&marker),
+                                   reinterpret_cast<uint64_t>(&Redirected)};
+    if (write(descriptor, addresses, sizeof(addresses)) != static_cast<ssize_t>(sizeof(addresses)))
+    {
+        return 1;
+    }
+    while (marker != 42)
+    {
+        User::Sleep(2);
+    }
+    return 5;
+}
+
+uint64_t Trace(User::TraceRequest request, uint64_t process, User::TraceBlock block = {})
+{
+    return User::Trace(request, process, &block);
+}
+
+uint64_t Regs(User::TraceRequest request, uint64_t process, User::TraceRegisters* registers)
+{
+    User::TraceBlock block = {};
+    block.buffer = reinterpret_cast<uint64_t>(registers);
+    return User::Trace(request, process, &block);
+}
+
+uint64_t Memory(User::TraceRequest request, uint64_t process, uint64_t address, void* buffer,
+                uint64_t length)
+{
+    User::TraceBlock block = {};
+    block.address = address;
+    block.buffer = reinterpret_cast<uint64_t>(buffer);
+    block.length = length;
+    return User::Trace(request, process, &block);
+}
+
+bool WaitStopped(uint64_t process, uint64_t* signal)
+{
+    return User::Wait(process, signal, User::WaitStopped) == User::WaitResultStopped;
+}
+
+// Returns the exit status, or UINT64_MAX - 1 when the wait failed.
+uint64_t WaitExit(uint64_t process)
+{
+    uint64_t status = 0;
+    return User::Wait(process, &status, 0) == User::WaitResultExited ? status : UINT64_MAX - 1;
+}
+
+struct LoopChild
+{
+    uint64_t process;
+    uint64_t marker_address;
+    uint64_t redirect_address;
+};
+
+bool StartLoop(LoopChild* child)
+{
+    int descriptors[2];
+    if (pipe(descriptors) != 0)
+    {
+        return false;
+    }
+    char command[48];
+    snprintf(command, sizeof(command), "tracetest child loop %d", descriptors[1]);
+    child->process = User::Spawn(command);
+    uint64_t addresses[2] = {};
+    close(descriptors[1]);
+    const bool started = child->process < User::SyscallErrorBase &&
+                         read(descriptors[0], addresses, sizeof(addresses)) ==
+                             static_cast<ssize_t>(sizeof(addresses));
+    close(descriptors[0]);
+    child->marker_address = addresses[0];
+    child->redirect_address = addresses[1];
+    return started;
+}
+
+#if defined(__x86_64__)
+constexpr uint32_t PcIndex = User::TraceRip;
+constexpr uint32_t SpIndex = User::TraceRsp;
+#else
+constexpr uint32_t PcIndex = User::TraceAArch64Pc;
+constexpr uint32_t SpIndex = User::TraceAArch64Sp;
+#endif
+
+void SpawnedStopped()
+{
+    const uint64_t child = User::Spawn("tracetest child entry 0", User::SpawnTraced);
+    Check(child < User::SyscallErrorBase, "entry: traced spawn");
+    uint64_t signal = 0;
+    Check(WaitStopped(child, &signal) && signal == User::SignalTrap,
+          "entry: stopped with SIGTRAP before its first instruction");
+    User::TraceRegisters registers = {};
+    Check(Regs(User::TraceRequest::GetRegisters, child, &registers) == User::SyscallErrorBusy,
+          "entry: no registers before the first instruction");
+    uint8_t byte = 0;
+    Check(Memory(User::TraceRequest::ReadMemory, child, 0, &byte, 1) ==
+              User::SyscallErrorBadAddress,
+          "entry: page 0 is not mapped");
+    Check(Trace(User::TraceRequest::Continue, child) == 0, "entry: continue");
+    Check(WaitExit(child) == 3, "entry: ran to its exit status");
+}
+
+void MemoryAndRegisters()
+{
+    LoopChild child = {};
+    Check(StartLoop(&child), "loop: started");
+    Check(Trace(User::TraceRequest::Continue, child.process) == User::SyscallErrorNotPermitted,
+          "loop: not traced yet");
+    Check(Trace(User::TraceRequest::Attach, child.process) == 0, "loop: attach");
+    uint64_t signal = 0;
+    Check(WaitStopped(child.process, &signal) && signal == User::SignalStop,
+          "loop: stopped by the attach");
+    Check(Trace(User::TraceRequest::Attach, child.process) == User::SyscallErrorBusy,
+          "loop: attached twice");
+    Check(kill(static_cast<pid_t>(child.process), SIGCONT) == 0, "loop: SIGCONT sent");
+
+    User::TraceRegisters before = {};
+    Check(Regs(User::TraceRequest::GetRegisters, child.process, &before) == 0,
+          "loop: registers read while SIGCONT did not resume it");
+    Check(before.values[PcIndex] != 0 && before.values[PcIndex] < 0x800000000000ULL &&
+              before.values[SpIndex] != 0 && before.values[SpIndex] < 0x800000000000ULL,
+          "loop: pc and sp are user addresses");
+    Check(Regs(User::TraceRequest::SetRegisters, child.process, &before) == 0,
+          "loop: registers written back");
+    User::TraceRegisters after = {};
+    Check(Regs(User::TraceRequest::GetRegisters, child.process, &after) == 0 &&
+              memcmp(&before, &after, sizeof(before)) == 0,
+          "loop: registers unchanged by writing them back");
+    User::TraceRegisters bad = before;
+    bad.values[PcIndex] = 0xFFFF800000000000ULL;
+    Check(Regs(User::TraceRequest::SetRegisters, child.process, &bad) ==
+              User::SyscallErrorInvalidArgument,
+          "loop: a kernel pc is refused");
+
+    uint64_t value = 1;
+    Check(Memory(User::TraceRequest::ReadMemory, child.process, child.marker_address, &value,
+                 sizeof(value)) == 0 &&
+              value == 0,
+          "loop: marker reads 0");
+    value = 42;
+    Check(Memory(User::TraceRequest::WriteMemory, child.process, child.marker_address, &value,
+                 sizeof(value)) == 0,
+          "loop: marker written");
+    value = 0;
+    Check(Memory(User::TraceRequest::ReadMemory, child.process, child.marker_address, &value,
+                 sizeof(value)) == 0 &&
+              value == 42,
+          "loop: marker reads 42");
+    Check(Memory(User::TraceRequest::ReadMemory, child.process, child.marker_address, &value,
+                 User::MaximumTraceTransfer + 1) == User::SyscallErrorInvalidArgument,
+          "loop: transfer above the limit");
+    Check(Trace(User::TraceRequest::Continue, child.process) == 0, "loop: continue");
+    Check(Memory(User::TraceRequest::ReadMemory, child.process, child.marker_address, &value,
+                 sizeof(value)) == User::SyscallErrorWouldBlock,
+          "loop: memory needs a stopped child");
+    Check(WaitExit(child.process) == 5, "loop: saw the written marker and exited 5");
+}
+
+void Redirect()
+{
+    LoopChild child = {};
+    Check(StartLoop(&child), "redirect: started");
+    Check(Trace(User::TraceRequest::Attach, child.process) == 0, "redirect: attach");
+    uint64_t signal = 0;
+    Check(WaitStopped(child.process, &signal), "redirect: stopped");
+    User::TraceRegisters registers = {};
+    Check(Regs(User::TraceRequest::GetRegisters, child.process, &registers) == 0,
+          "redirect: registers read");
+    registers.values[PcIndex] = child.redirect_address;
+#if defined(__x86_64__)
+    registers.values[SpIndex] = (registers.values[SpIndex] & ~15ULL) - 8;
+#else
+    registers.values[SpIndex] &= ~15ULL;
+#endif
+    Check(Regs(User::TraceRequest::SetRegisters, child.process, &registers) == 0,
+          "redirect: pc moved");
+    Check(Trace(User::TraceRequest::Continue, child.process) == 0, "redirect: continue");
+    Check(WaitExit(child.process) == 7, "redirect: ran the function it was sent to");
+}
+
+void DetachAndSignal()
+{
+    LoopChild child = {};
+    Check(StartLoop(&child), "detach: started");
+    Check(Trace(User::TraceRequest::Attach, child.process) == 0, "detach: attach");
+    uint64_t signal = 0;
+    Check(WaitStopped(child.process, &signal), "detach: stopped");
+    Check(Trace(User::TraceRequest::Detach, child.process) == 0, "detach: detach");
+    User::TraceRegisters registers = {};
+    Check(Regs(User::TraceRequest::GetRegisters, child.process, &registers) ==
+              User::SyscallErrorNotPermitted,
+          "detach: untraced again");
+    Check(Trace(User::TraceRequest::Attach, child.process) == 0, "detach: attach again");
+    Check(WaitStopped(child.process, &signal), "detach: stopped again");
+    User::TraceBlock block = {};
+    block.value = User::SignalKill;
+    Check(User::Trace(User::TraceRequest::Continue, child.process, &block) == 0,
+          "detach: continue with SIGKILL");
+    Check(WaitExit(child.process) == User::ExitStatusSignalBase + User::SignalKill,
+          "detach: killed by the signal given on continue");
+}
+
+void Refusals()
+{
+    Check(Trace(User::TraceRequest::Attach, User::ProcessId()) == User::SyscallErrorNotChild,
+          "refuse: itself");
+    Check(Trace(User::TraceRequest::Attach, 1) == User::SyscallErrorNotChild, "refuse: init");
+    Check(Trace(User::TraceRequest::Attach, 1ULL << 40) == User::SyscallErrorNotChild,
+          "refuse: no such process");
+    Check(Trace(static_cast<User::TraceRequest>(99), User::ProcessId()) ==
+              User::SyscallErrorNotChild,
+          "refuse: request on itself");
+    User::TraceBlock block = {};
+    block.reserved = 1;
+    Check(User::Trace(User::TraceRequest::Attach, 1, &block) == User::SyscallErrorInvalidArgument,
+          "refuse: reserved block field");
+    Check(User::Trace(User::TraceRequest::Attach, 1, nullptr) == User::SyscallErrorBadAddress,
+          "refuse: no block");
+
+    if (geteuid() != 0)
+    {
+        return;
+    }
+    User::SpawnRequest request = {};
+    request.flags = User::SpawnSetIdentity;
+    request.user = 1000;
+    request.group = 1000;
+    request.file_mask = 022;
+    int descriptors[2];
+    Check(pipe(descriptors) == 0, "refuse: pipe");
+    char command[48];
+    snprintf(command, sizeof(command), "tracetest child loop %d", descriptors[1]);
+    const uint64_t child = User::SpawnWith(command, &request);
+    Check(child < User::SyscallErrorBase, "refuse: child as user 1000");
+    close(descriptors[1]);
+    Check(Trace(User::TraceRequest::Attach, child) == User::SyscallErrorNotPermitted,
+          "refuse: a child with another uid");
+    request.flags |= User::SpawnTraced;
+    Check(User::SpawnWith("tracetest child entry 0", &request) == User::SyscallErrorNotPermitted,
+          "refuse: a traced spawn with another uid");
+    close(descriptors[0]);
+    Check(kill(static_cast<pid_t>(child), SIGKILL) == 0, "refuse: kill the child");
+    Check(WaitExit(child) == User::ExitStatusSignalBase + User::SignalKill,
+          "refuse: the child was killed");
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    if (argc >= 4 && strcmp(argv[1], "child") == 0)
+    {
+        return RunChild(argv[2], static_cast<int>(strtol(argv[3], nullptr, 10)));
+    }
+    SpawnedStopped();
+    MemoryAndRegisters();
+    Redirect();
+    DetachAndSignal();
+    Refusals();
+    if (failures != 0)
+    {
+        return 1;
+    }
+    printf("tracetest: ok, %d checks of trace stop, registers, memory, signals and refusals\n",
+           checks);
+    return 0;
+}

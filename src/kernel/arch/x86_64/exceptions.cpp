@@ -5,6 +5,7 @@
 
 #include "kernel/arch/floating_point.h"
 #include "kernel/arch/serial.h"
+#include "kernel/arch/trace_registers.h"
 #include "kernel/backtrace.h"
 #include "kernel/exception.h"
 #if defined(FEATHEROS_KERNEL_TESTS)
@@ -439,10 +440,11 @@ void DeliverSignals(ExceptionContext* context, const uint64_t* interrupted_sysca
         return;
     }
     bool took_stop = false;
+    const uint64_t entry_instruction_pointer = context->instruction_pointer;
     FeatherOS::Signals::Decision decision;
     for (;;)
     {
-        FeatherOS::Process::HoldWhileStopped(user_context);
+        FeatherOS::Process::HoldWhileStopped(user_context, context);
         decision = FeatherOS::Process::TakeSignal(user_context);
         if (decision.kind != FeatherOS::Signals::DecisionKind::Stop)
         {
@@ -450,8 +452,9 @@ void DeliverSignals(ExceptionContext* context, const uint64_t* interrupted_sysca
         }
         took_stop = true;
     }
+    // A tracer that moved the program counter has chosen where it resumes.
     if (decision.kind == FeatherOS::Signals::DecisionKind::None && took_stop &&
-        interrupted_syscall != nullptr)
+        interrupted_syscall != nullptr && context->instruction_pointer == entry_instruction_pointer)
     {
         context->rax = *interrupted_syscall;
         context->rdi = user_context->restart_argument;
@@ -639,3 +642,68 @@ extern "C" void FeatherOS_x86_64_ExceptionDispatch(ExceptionContext* context)
 }
 
 } // namespace FeatherOS::Arch::X86_64
+namespace FeatherOS::Arch::Trace
+{
+
+namespace
+{
+
+using X86_64::ExceptionContext;
+
+uint64_t* ContextRegister(ExceptionContext* context, uint32_t index)
+{
+    uint64_t* const registers[] = {
+        &context->rax,
+        &context->rbx,
+        &context->rcx,
+        &context->rdx,
+        &context->rsi,
+        &context->rdi,
+        &context->rbp,
+        &context->user_stack_pointer,
+        &context->r8,
+        &context->r9,
+        &context->r10,
+        &context->r11,
+        &context->r12,
+        &context->r13,
+        &context->r14,
+        &context->r15,
+        &context->instruction_pointer,
+        &context->flags,
+    };
+    return registers[index];
+}
+
+} // namespace
+
+void Capture(const void* frame, User::TraceRegisters* registers)
+{
+    auto* context = const_cast<ExceptionContext*>(static_cast<const ExceptionContext*>(frame));
+    for (uint32_t index = 0; index < User::TraceRegisterCountX86_64; ++index)
+    {
+        registers->values[index] = *ContextRegister(context, index);
+    }
+}
+
+bool Apply(void* frame, const User::TraceRegisters& registers)
+{
+    auto* context = static_cast<ExceptionContext*>(frame);
+    if (registers.values[User::TraceRip] >= FeatherOS::Process::UserAddressLimit ||
+        registers.values[User::TraceRsp] >= FeatherOS::Process::UserAddressLimit)
+    {
+        return false;
+    }
+    for (uint32_t index = 0; index < User::TraceRegisterCountX86_64; ++index)
+    {
+        if (index != User::TraceRflags)
+        {
+            *ContextRegister(context, index) = registers.values[index];
+        }
+    }
+    context->flags = (context->flags & ~X86_64::UserFlags) |
+                     (registers.values[User::TraceRflags] & X86_64::UserFlags);
+    return true;
+}
+
+} // namespace FeatherOS::Arch::Trace

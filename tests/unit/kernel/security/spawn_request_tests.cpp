@@ -45,7 +45,7 @@ Security::Snapshot ParentWith(uint64_t rights, uint32_t user = 1000)
 TEST_CASE("spawn request: the number and the size are the ABI's", "[security][spawn_request]")
 {
     CHECK(static_cast<uint64_t>(User::SyscallNumber::SpawnWith) == 87);
-    CHECK(User::LastSyscallNumber == User::SyscallNumber::GetRandom);
+    CHECK(User::LastSyscallNumber == User::SyscallNumber::Trace);
     CHECK(sizeof(User::SpawnRequest) == 80);
     CHECK(User::DefaultPageLimit == 16384);
     CHECK(User::MaximumPageLimit == 262144);
@@ -78,7 +78,7 @@ TEST_CASE("spawn request: an empty request is a plain Spawn", "[security][spawn_
 TEST_CASE("spawn request: every reserved bit and every field without its flag is refused",
           "[security][spawn_request]")
 {
-    for (unsigned bit = 8; bit < 32; ++bit)
+    for (unsigned bit = 9; bit < 32; ++bit)
     {
         User::SpawnRequest request = Empty();
         request.flags = 1ULL << bit;

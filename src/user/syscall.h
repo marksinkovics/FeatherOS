@@ -191,6 +191,12 @@ inline uint64_t GetRandom(void* buffer, uint64_t length, uint64_t flags)
     return Syscall(SyscallNumber::GetRandom, reinterpret_cast<uint64_t>(buffer), length, flags);
 }
 
+inline uint64_t Trace(TraceRequest request, uint64_t process_id, TraceBlock* block)
+{
+    return Syscall(SyscallNumber::Trace, static_cast<uint64_t>(request), process_id,
+                   reinterpret_cast<uint64_t>(block));
+}
+
 inline uint64_t FileSetFileTimes(uint64_t descriptor, const FileTimeChange* times)
 {
     return Syscall(SyscallNumber::FileSetFileTimes, descriptor, reinterpret_cast<uint64_t>(times));

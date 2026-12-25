@@ -177,6 +177,8 @@ struct Handlers
     uint64_t (*file_set_file_times)(void* context, uint64_t descriptor, uint64_t times) = nullptr;
     uint64_t (*set_file_mask)(void* context, uint64_t mask) = nullptr;
     uint64_t (*access)(void* context, uint64_t path, uint64_t wanted) = nullptr;
+    uint64_t (*trace)(void* context, uint64_t request, uint64_t process_id,
+                      uint64_t block) = nullptr;
 };
 
 Result Dispatch(const Request& request, const Handlers& handlers, void* context);
