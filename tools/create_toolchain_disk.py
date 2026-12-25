@@ -46,6 +46,7 @@ TOOL_ALIASES = (
     ("llvm-objcopy", "llvm-strip"),
     ("llvm-readobj", "llvm-readelf"),
     ("llvm-symbolizer", "llvm-addr2line"),
+    ("git-remote-https", "git-remote-http"),
 )
 SDK_LIBRARIES = (
     "libfeatheros_c.a",

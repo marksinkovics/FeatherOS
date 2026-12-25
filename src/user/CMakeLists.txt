@@ -9,7 +9,7 @@ set(FEATHEROS_PROGRAMS
     memtest:memtest shmtest:shmtest unixtest:unixtest sleep:sleep hardening:hardening aslr:aslr uptime:uptime primes:primes
     filetest:filetest ls:ls cat:cat write:write rm:rm mkdir:mkdir rmdir:rmdir env:env
     fptest:fptest libctest:libctest kill:kill ps:ps top:top keys:keys clear:clear vi:vi threads:threads cp:cp mv:mv touch:touch head:head tail:tail wc:wc
-    grep:grep sort:sort ping:ping dhcp:dhcp net:net host:host nc:nc fetch:fetch speedtest:speedtest httpd:httpd
+    grep:grep sort:sort ping:ping dhcp:dhcp net:net host:host nc:nc fetch:fetch git-remote-https:git_remote_https speedtest:speedtest httpd:httpd
     entropytest:entropytest socktest:socktest ntp:ntp echod:echod script:script stty:stty cppbench:cppbench cxxtest:cxxtest mount:mount
     umount:umount ln:ln readlink:readlink df:df sync:sync fbtest:fbtest fbdemo:fbdemo fbbench:fbbench fontview:fontview
     uicard:uicard hwreport:hwreport lsusb:lsusb mousetest:mousetest dmesg:dmesg eject:eject shutdownrace:shutdownrace
@@ -358,6 +358,8 @@ add_library(featheros_user_support STATIC
     graphics/region.cpp
     graphics/surface.cpp
     graphics/tile_sheet.cpp
+    git_pktline.cpp
+    git_remote_support.cpp
     http_download.cpp
     http_message.cpp
     image/bmp_decode.cpp

@@ -954,6 +954,9 @@ CASES = [
     *Both(740, "zlib", ZLIB_TEST=ON),
     # git runs local operations on a repository on the toolchain disk (D4).
     *Both(742, "git", GIT_TEST=ON),
+    # git clone, push and pull over https and http through git-remote-https
+    # against a host `git http-backend` with a throwaway CA (D7 stage 3).
+    *Both(744, "git_https", GIT_TEST=ON, GIT_PART="https"),
     # make builds a C program from a Makefile with cc (B1 of the editor plan).
     *Both(804, "make", MAKE_TEST=ON),
     # cmake -G Ninja builds a C++ and a C project on the device (B2).
@@ -1187,6 +1190,7 @@ def Environment(arch, build_type, settings=None, out_dir=None):
         "SCREEN_GRANTED",
         "SCALE",
         "WM_PART",
+        "GIT_PART",
         "SCREEN_RESIZE_TOP",
         "SHELL_UI_PART",
         "POLISH_PART",

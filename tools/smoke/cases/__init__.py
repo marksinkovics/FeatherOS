@@ -28,6 +28,7 @@ from smoke.cases.exfat import ExFat
 from smoke.cases.fat32 import Fat32
 from smoke.cases.fonts import Fonts
 from smoke.cases.git import Git
+from smoke.cases.git_https import GitHttps
 from smoke.cases.graphics import Graphics
 from smoke.cases.headroom import Headroom
 from smoke.cases.interrupt import Interrupt
@@ -108,6 +109,13 @@ from smoke.cases.user_preemption import UserPreemption
 from smoke.cases.userland import Userland
 from smoke.cases.wm import Wm
 from smoke.cases.zlib import Zlib
+
+
+def GitCase(args):
+    part = os.environ.get("GIT_PART", "")
+    if part not in ("", "https"):
+        raise ValueError(f"GIT_PART={part} is not https")
+    return GitHttps(args) if part else Git(args)
 
 
 def NetworkCase(args):
@@ -343,9 +351,11 @@ SWITCHES = {
         "nothing to do",
     ),
     "git": (
-        Git,
+        GitCase,
         "Run git (./build.sh git) from the toolchain disk: init, config, add, "
-        "commit, log, status, diff, branch and checkout in a repository",
+        "commit, log, status, diff, branch and checkout in a repository; "
+        "GIT_PART=https clones, pushes and pulls over https and http against "
+        "a host git http-backend",
     ),
     "userland": (
         Userland,

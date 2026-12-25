@@ -264,6 +264,11 @@ if [ "$TOOLS_MIB" -ne 0 ]; then
             [ -f "$BUILD_DIR/$program" ] || die "DEV_STICK needs $BUILD_DIR/$program (./build.sh --arch x86_64 $program)"
             tools_args+=(--program "$BUILD_DIR/$program")
         done
+        # git runs a remote helper only from a file with the executable bit, so it goes on the disk.
+        mkdir -p "$dev_staging/bin"
+        if [ -f "$BUILD_DIR/programs/git-remote-https-x86_64.elf" ]; then
+            x86_64-elf-strip -o "$dev_staging/bin/git-remote-https" "$BUILD_DIR/programs/git-remote-https-x86_64.elf"
+        fi
         swiftc_path="${SWIFTC:-$(sed -n 's/^FEATHEROS_SWIFTC:FILEPATH=//p' "$BUILD_DIR/CMakeCache.txt")}"
         [ -n "$swiftc_path" ] || die "DEV_STICK needs FEATHEROS_SWIFTC in $BUILD_DIR/CMakeCache.txt or SWIFTC"
         swift_usr="$(cd "$(dirname "$swiftc_path")/.." && pwd -P)"
