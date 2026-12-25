@@ -105,7 +105,7 @@ if [ "$partition_mib" -lt 64 ]; then
 fi
 # A fixed ESP size keeps the layout the same across rebuilds, so write_usb_stick.sh --update works.
 esp_min="${ESP_MIB:-0}"
-if [ "$esp_min" -eq 0 ] && [ -n "${DEV_STICK:-}" ]; then
+if [ "$esp_min" -eq 0 ] && [ "$DEV_STICK" = 1 ]; then
     esp_min=256
 fi
 if [ "$partition_mib" -lt "$esp_min" ]; then
