@@ -28,6 +28,7 @@ from smoke.cases.entropy import Entropy
 from smoke.cases.exception import CpuException
 from smoke.cases.exfat import ExFat
 from smoke.cases.fat32 import Fat32
+from smoke.cases.fdb import Fdb
 from smoke.cases.fonts import Fonts
 from smoke.cases.git import Git
 from smoke.cases.git_https import GitHttps
@@ -155,6 +156,11 @@ SWITCHES = {
         "Run shmtest (shared memory objects mapped by several processes, "
         "faults, killed mappers, exit order and leaks) and unixtest (local "
         "stream sockets)",
+    ),
+    "fdb": (
+        Fdb,
+        "Run fdb on fdbtarget: a breakpoint, backtrace, registers, memory, "
+        "single step, finish and the exit status",
     ),
     "trace": (
         Trace,

@@ -1,0 +1,320 @@
+#include <catch2/catch_test_macros.hpp>
+
+#include "user/debug/debugger.h"
+#include "user/debug/elf_symbols.h"
+
+#include <cstring>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace
+{
+
+using namespace FeatherOS::Debug;
+namespace User = FeatherOS::User;
+
+constexpr uint64_t Base = 0x10000;
+
+template <typename T> void Put(std::vector<uint8_t>* out, size_t offset, T value)
+{
+    std::memcpy(out->data() + offset, &value, sizeof(T));
+}
+
+std::vector<uint8_t> MakeElf(const std::vector<std::pair<std::string, uint64_t>>& functions)
+{
+    std::string strings(1, '\0');
+    std::vector<uint8_t> symtab(24);
+    for (const auto& [name, address] : functions)
+    {
+        std::vector<uint8_t> entry(24);
+        Put<uint32_t>(&entry, 0, static_cast<uint32_t>(strings.size()));
+        entry[4] = 0x12; // GLOBAL FUNC
+        Put<uint16_t>(&entry, 6, 1);
+        Put<uint64_t>(&entry, 8, address);
+        Put<uint64_t>(&entry, 16, 0x20);
+        symtab.insert(symtab.end(), entry.begin(), entry.end());
+        strings += name;
+        strings.push_back('\0');
+    }
+    std::vector<uint8_t> image(64);
+    image[0] = 0x7F;
+    image[1] = 'E';
+    image[2] = 'L';
+    image[3] = 'F';
+    image[4] = 2;
+    image[5] = 1;
+    const size_t symtab_offset = image.size();
+    image.insert(image.end(), symtab.begin(), symtab.end());
+    const size_t strtab_offset = image.size();
+    image.insert(image.end(), strings.begin(), strings.end());
+    while (image.size() % 8 != 0)
+    {
+        image.push_back(0);
+    }
+    const size_t sections = image.size();
+    image.resize(sections + 3 * 64);
+    Put<uint64_t>(&image, 40, sections);
+    Put<uint16_t>(&image, 58, 64);
+    Put<uint16_t>(&image, 60, 3);
+    const size_t symtab_header = sections + 64;
+    Put<uint32_t>(&image, symtab_header + 4, 2);
+    Put<uint64_t>(&image, symtab_header + 24, symtab_offset);
+    Put<uint64_t>(&image, symtab_header + 32, symtab.size());
+    Put<uint32_t>(&image, symtab_header + 40, 2);
+    Put<uint64_t>(&image, symtab_header + 56, 24);
+    const size_t strtab_header = sections + 128;
+    Put<uint32_t>(&image, strtab_header + 4, 3);
+    Put<uint64_t>(&image, strtab_header + 24, strtab_offset);
+    Put<uint64_t>(&image, strtab_header + 32, strings.size());
+    return image;
+}
+
+// Runs a scripted list of program counters: each Continue stops at the next one whose byte holds
+// a breakpoint, each Step moves to the next one.
+class FakeTracee : public Tracee
+{
+public:
+    explicit FakeTracee(const ArchInfo& arch) : arch_(arch) {}
+
+    bool Start(const std::string&) override
+    {
+        started = true;
+        return true;
+    }
+    uint64_t ImageBase() override { return Base; }
+    bool GetRegisters(User::TraceRegisters* registers) override
+    {
+        *registers = {};
+        registers->values[arch_.pc] = Pc();
+        registers->values[arch_.sp] = 0x7000;
+        registers->values[arch_.fp] = 0x7100;
+        if (arch_.link != NoRegister)
+        {
+            registers->values[arch_.link] = link_value;
+        }
+        return true;
+    }
+    bool SetRegisters(const User::TraceRegisters&) override { return true; }
+    bool ReadMemory(uint64_t address, void* buffer, size_t length) override
+    {
+        auto* out = static_cast<uint8_t*>(buffer);
+        for (size_t i = 0; i < length; ++i)
+        {
+            const auto found = memory.find(address + i);
+            out[i] = found == memory.end() ? 0x90 : found->second;
+        }
+        return true;
+    }
+    bool WriteMemory(uint64_t address, const void* buffer, size_t length, bool force) override
+    {
+        if (!force)
+        {
+            return false;
+        }
+        for (size_t i = 0; i < length; ++i)
+        {
+            memory[address + i] = static_cast<const uint8_t*>(buffer)[i];
+        }
+        writes++;
+        return true;
+    }
+    bool Continue() override
+    {
+        continued++;
+        for (index++; index < script.size(); index++)
+        {
+            if (memory.count(script[index]) != 0 && memory[script[index]] == arch_.breakpoint[0])
+            {
+                pending = {StopKind::Trap, User::SignalTrap};
+                return true;
+            }
+        }
+        pending = {StopKind::Exited, 5};
+        return true;
+    }
+    bool Step() override
+    {
+        stepped++;
+        index++;
+        pending = index < script.size() ? StopEvent{StopKind::Trap, User::SignalTrap}
+                                        : StopEvent{StopKind::Exited, 5};
+        return true;
+    }
+    StopEvent Wait() override { return pending; }
+    void Kill() override {}
+
+    uint64_t Pc() const { return index < script.size() ? script[index] : 0; }
+
+    std::vector<uint64_t> script;
+    std::map<uint64_t, uint8_t> memory;
+    size_t index = 0;
+    uint64_t link_value = 0;
+    bool started = false;
+    int writes = 0;
+    int continued = 0;
+    int stepped = 0;
+    StopEvent pending = {StopKind::Trap, 0};
+
+private:
+    const ArchInfo& arch_;
+};
+
+std::string All(const std::vector<std::string>& lines)
+{
+    std::string text;
+    for (const auto& line : lines)
+    {
+        text += line + "\n";
+    }
+    return text;
+}
+
+} // namespace
+
+TEST_CASE("debugger: the symbol table reads function symbols from a .symtab", "[debugger]")
+{
+    const auto image = MakeElf({{"alpha", 0x100}, {"beta", 0x200}});
+    SymbolTable table;
+    REQUIRE(table.Load(image.data(), image.size()));
+    CHECK(table.Count() == 2);
+    REQUIRE(table.Find("beta") != nullptr);
+    CHECK(table.Find("beta")->address == 0x200);
+    CHECK(table.Find("gamma") == nullptr);
+    REQUIRE(table.Lookup(0x110) != nullptr);
+    CHECK(table.Lookup(0x110)->name == "alpha");
+}
+
+TEST_CASE("debugger: a file that is not ELF64 does not load", "[debugger]")
+{
+    SymbolTable table;
+    const uint8_t junk[16] = {1, 2, 3};
+    CHECK_FALSE(table.Load(junk, sizeof(junk)));
+    auto image = MakeElf({{"alpha", 0x100}});
+    CHECK_FALSE(table.Load(image.data(), 40));
+}
+
+TEST_CASE("debugger: a breakpoint stops the program, then continue runs to the exit", "[debugger]")
+{
+    const auto image = MakeElf({{"alpha", 0x100}, {"beta", 0x200}});
+    SymbolTable table;
+    REQUIRE(table.Load(image.data(), image.size()));
+    for (const ArchInfo* arch : {&ArchX86_64(), &ArchAArch64()})
+    {
+        FakeTracee tracee(*arch);
+        tracee.script = {Base + 0x50, Base + 0x100, Base + 0x104, Base + 0x200};
+        tracee.index = 0;
+        std::vector<std::string> lines;
+        Debugger debugger(tracee, *arch, table, [&](const std::string& s) { lines.push_back(s); });
+        debugger.SetCommandLine("prog");
+        REQUIRE(debugger.Execute("break alpha"));
+        REQUIRE(debugger.Execute("run"));
+        CHECK(All(lines).find("Breakpoint 1, 0x10100 <alpha>") != std::string::npos);
+        REQUIRE(debugger.Breakpoints().size() == 1);
+        CHECK(debugger.Breakpoints()[0].hits == 1);
+
+        uint8_t seen = 0;
+        REQUIRE(debugger.ReadMemory(Base + 0x100, &seen, 1));
+        CHECK(seen == 0x90);
+        CHECK(tracee.memory[Base + 0x100] == arch->breakpoint[0]);
+
+        lines.clear();
+        REQUIRE(debugger.Execute("continue"));
+        CHECK(All(lines).find("Program exited with status 5.") != std::string::npos);
+        CHECK_FALSE(debugger.Running());
+    }
+}
+
+TEST_CASE("debugger: continuing from a breakpoint steps over it first", "[debugger]")
+{
+    const auto image = MakeElf({{"alpha", 0x100}});
+    SymbolTable table;
+    REQUIRE(table.Load(image.data(), image.size()));
+    FakeTracee tracee(ArchX86_64());
+    tracee.script = {Base + 0x50, Base + 0x100, Base + 0x104, Base + 0x100};
+    tracee.index = 0;
+    std::vector<std::string> lines;
+    Debugger debugger(tracee, ArchX86_64(), table, [&](const std::string& s) { lines.push_back(s); });
+    debugger.Execute("break alpha");
+    debugger.Execute("run");
+    REQUIRE(debugger.Breakpoints()[0].hits == 1);
+    tracee.stepped = 0;
+    debugger.Execute("continue");
+    CHECK(tracee.stepped == 1);
+    CHECK(debugger.Breakpoints()[0].hits == 2);
+}
+
+TEST_CASE("debugger: delete removes the breakpoint instruction", "[debugger]")
+{
+    const auto image = MakeElf({{"alpha", 0x100}, {"beta", 0x200}});
+    SymbolTable table;
+    REQUIRE(table.Load(image.data(), image.size()));
+    FakeTracee tracee(ArchX86_64());
+    tracee.script = {Base + 0x50, Base + 0x100, Base + 0x200};
+    tracee.index = 0;
+    std::vector<std::string> lines;
+    Debugger debugger(tracee, ArchX86_64(), table, [&](const std::string& s) { lines.push_back(s); });
+    debugger.Execute("break alpha");
+    debugger.Execute("break beta");
+    debugger.Execute("run");
+    REQUIRE(tracee.memory[Base + 0x100] == 0xCC);
+    debugger.Execute("delete 1");
+    CHECK(tracee.memory[Base + 0x100] != 0xCC);
+    CHECK(debugger.Breakpoints().size() == 1);
+    lines.clear();
+    debugger.Execute("delete 9");
+    CHECK_FALSE(lines.empty());
+}
+
+TEST_CASE("debugger: unknown symbols and commands are reported", "[debugger]")
+{
+    const auto image = MakeElf({{"alpha", 0x100}});
+    SymbolTable table;
+    REQUIRE(table.Load(image.data(), image.size()));
+    FakeTracee tracee(ArchX86_64());
+    std::vector<std::string> lines;
+    Debugger debugger(tracee, ArchX86_64(), table, [&](const std::string& s) { lines.push_back(s); });
+    debugger.Execute("break nothing");
+    CHECK(All(lines).find("No symbol \"nothing\"") != std::string::npos);
+    CHECK(debugger.Breakpoints().empty());
+    CHECK_FALSE(debugger.Execute("quit"));
+}
+
+TEST_CASE("debugger: single step reports the new program counter", "[debugger]")
+{
+    const auto image = MakeElf({{"alpha", 0x100}});
+    SymbolTable table;
+    REQUIRE(table.Load(image.data(), image.size()));
+    FakeTracee tracee(ArchAArch64());
+    tracee.script = {Base + 0x50, Base + 0x100, Base + 0x104};
+    tracee.index = 0;
+    std::vector<std::string> lines;
+    Debugger debugger(tracee, ArchAArch64(), table, [&](const std::string& s) { lines.push_back(s); });
+    debugger.Execute("break alpha");
+    debugger.Execute("run");
+    lines.clear();
+    debugger.Execute("step");
+    CHECK(All(lines).find("Stopped at 0x10104 <alpha+4>") != std::string::npos);
+}
+
+TEST_CASE("debugger: an AArch64 leaf function's caller comes from x30", "[debugger]")
+{
+    const auto image = MakeElf({{"leaf", 0x100}});
+    SymbolTable table;
+    REQUIRE(table.Load(image.data(), image.size()));
+    FakeTracee tracee(ArchAArch64());
+    tracee.script = {Base + 0x50, Base + 0x104};
+    tracee.link_value = Base + 0x50;
+    const uint32_t sub_sp[2] = {0xD10043FF, 0xB9000FE0};
+    for (size_t i = 0; i < sizeof(sub_sp); ++i)
+    {
+        tracee.memory[Base + 0x100 + i] = reinterpret_cast<const uint8_t*>(sub_sp)[i];
+    }
+    Debugger debugger(tracee, ArchAArch64(), table, [](const std::string&) {});
+    debugger.Execute("break 0x10104");
+    debugger.Execute("run");
+    const std::vector<uint64_t> frames = debugger.Backtrace();
+    REQUIRE(frames.size() >= 2);
+    CHECK(frames[0] == Base + 0x104);
+    CHECK(frames[1] == Base + 0x50);
+}

@@ -137,7 +137,15 @@ enum class TraceRequest : uint64_t
     // address in the child, buffer in the caller, length at most MaximumTraceTransfer.
     ReadMemory = 6,
     WriteMemory = 7,
+    // Like Continue, and the thread (0 or 1 for the main one) stops with SignalTrap after one
+    // instruction. SyscallErrorBusy before the thread has a register frame.
+    Step = 8,
+    // The program's load bias (0 for a fixed-address image) as the return value.
+    ImageBase = 9,
 };
+
+// value of WriteMemory: also write pages the program maps read-only (its text), for breakpoints.
+constexpr uint64_t TraceForce = 1;
 
 constexpr uint64_t MaximumTraceTransfer = 4096;
 // SpawnTraced is a bit of the flags of Spawn and SpawnWith: the child is traced by its parent and

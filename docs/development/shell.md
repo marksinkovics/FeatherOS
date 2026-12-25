@@ -132,6 +132,10 @@ Not supported: descriptors above 2 in redirects, `<&n` and `>&n` other than 0-2,
 
 With the toolchain disk mounted at `/opt`, the shell's `PATH` is `/bin:/sbin:/system:/opt/dev:/opt/bin`. `/opt/dev` holds launchers (`cc`, `c++`, `clang`, `clang++`, `ld.lld`, `ld`, `ar`, `ninja`, `swiftc`, ...) that run the real tool in `/opt/bin` with its page limit (`/bin/toolrun`, `src/user/toolrun.cpp`; table `/opt/dev/toolrun.conf`), so `cc hello.c -o hello` needs no `withpages`. Design, limits and the image-size options: `docs/plans/dev-ux.md`.
 
+## fdb
+
+`fdb <program> [args]` debugs a program as its child (`Trace`, `docs/plans/debugger.md`). Prompt `(fdb) `; commands: `run`, `break <symbol|0xaddr>`, `delete [n]`, `continue`, `step` (one instruction), `finish`, `bt`, `regs`, `x/<n><b|h|w|g><x|d|u> <addr>` (`$sp` and `$pc` work), `info breakpoints`, `help`, `quit`. Function names come from the target's `.symtab` (a stripped program shows addresses only). `fdbtarget` is a small test program with a few functions.
+
 ## ssh (D7 S1, S2)
 
 `ssh` and `ssh-keygen` on the toolchain disk (`/opt/bin`) follow the contract in `docs/plans/d7-ssh.md` ("ssh contract"): the OpenSSH client subset git needs (`ssh [-p port] [-4|-6] [-i key] [-o K=V]... [-l user] [-T] [-y] [user@]host command...`; the exit status of the remote command, binary-safe stdin and stdout, an unknown host key asked on `/dev/tty` and saved to `~/.ssh/known_hosts`, a changed key refused, keys at `~/.ssh/id_ed25519`, no config file) and `ssh-keygen -t ed25519 -f file -N ""`. Nothing else is promised, so git and the tests do not know which implementation is behind them.

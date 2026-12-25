@@ -239,8 +239,8 @@ struct TraceFrame
 // Every return to EL0 passes here: the program takes its next signal, which may end it. A
 // stopped program waits here until it continues. syscall_interrupted means the syscall failed
 // with SyscallErrorInterrupted; if only a stop interrupted it, it starts again.
-void DeliverSignals(FeatherOS::UserExecutionContext* user_context, uint64_t* registers,
-                    uint64_t* elr, uint64_t* spsr, bool syscall_interrupted = false)
+void DeliverPendingSignals(FeatherOS::UserExecutionContext* user_context, uint64_t* registers,
+                           uint64_t* elr, uint64_t* spsr, bool syscall_interrupted)
 {
     if ((*spsr & 0xF) != 0 || user_context == nullptr || !user_context->active ||
         user_context->exit_requested)
@@ -282,6 +282,28 @@ void DeliverSignals(FeatherOS::UserExecutionContext* user_context, uint64_t* reg
     {
         TerminateForSignal(user_context, FeatherOS::User::SignalSegmentationFault, registers, elr,
                            spsr);
+    }
+}
+
+// MDSCR_EL1 is per CPU, so a thread that does not step must not inherit another's step enable.
+void SetSoftwareStep(bool enable)
+{
+    uint64_t mdscr;
+    asm volatile("mrs %0, mdscr_el1" : "=r"(mdscr));
+    const uint64_t wanted = enable ? (mdscr | 1) : (mdscr & ~1ULL);
+    if (wanted != mdscr)
+    {
+        asm volatile("msr oslar_el1, xzr\n msr mdscr_el1, %0\n isb" : : "r"(wanted));
+    }
+}
+
+void DeliverSignals(FeatherOS::UserExecutionContext* user_context, uint64_t* registers,
+                    uint64_t* elr, uint64_t* spsr, bool syscall_interrupted = false)
+{
+    DeliverPendingSignals(user_context, registers, elr, spsr, syscall_interrupted);
+    if ((*spsr & 0xF) == 0 && user_context != nullptr)
+    {
+        SetSoftwareStep(user_context->trace_step);
     }
 }
 
@@ -376,6 +398,21 @@ extern "C" void FeatherOS_AArch64_ExceptionDispatch(ExceptionContext* context)
         ReturnToKernel(user_context, &context->registers[0], &context->elr, &context->spsr);
         return;
     }
+    if (user_context != nullptr && user_context->active && from_el0 && exception_class == 0x32 &&
+        !user_context->trace_step)
+    {
+        // Stale step enable left on this CPU by another thread's step: the instruction did not
+        // run, so retrying it with the enable cleared is all there is to do.
+        SetSoftwareStep(false);
+        return;
+    }
+    if (user_context != nullptr && user_context->active && from_el0 &&
+        (exception_class == 0x3C || exception_class == 0x32) &&
+        FeatherOS::Process::TraceTrap(user_context))
+    {
+        DeliverSignals(user_context, context->registers, &context->elr, &context->spsr);
+        return;
+    }
     if (user_context != nullptr && user_context->active && from_el0)
     {
         // A synchronous exception in EL0 terminates the program instead of the kernel.
@@ -435,6 +472,13 @@ void Capture(const void* frame, User::TraceRegisters* registers)
     registers->values[User::TraceAArch64Sp] = trace->stack_pointer;
     registers->values[User::TraceAArch64Pc] = *trace->elr;
     registers->values[User::TraceAArch64Pstate] = *trace->spsr;
+}
+
+void SetStep(void* frame, bool step)
+{
+    auto* trace = static_cast<AArch64::TraceFrame*>(frame);
+    constexpr uint64_t PstateSs = 1ULL << 21;
+    *trace->spsr = step ? (*trace->spsr | PstateSs) : (*trace->spsr & ~PstateSs);
 }
 
 bool Apply(void* frame, const User::TraceRegisters& registers)

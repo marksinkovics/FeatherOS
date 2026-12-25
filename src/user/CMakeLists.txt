@@ -10,7 +10,7 @@ set(FEATHEROS_PROGRAMS
     filetest:filetest ls:ls cat:cat write:write rm:rm mkdir:mkdir rmdir:rmdir env:env
     fptest:fptest libctest:libctest kill:kill ps:ps top:top keys:keys clear:clear vi:vi threads:threads cp:cp mv:mv touch:touch head:head tail:tail wc:wc
     grep:grep sort:sort ping:ping dhcp:dhcp net:net host:host nc:nc fetch:fetch git-remote-https:git_remote_https speedtest:speedtest httpd:httpd
-    entropytest:entropytest tracetest:tracetest socktest:socktest ntp:ntp echod:echod script:script stty:stty cppbench:cppbench cxxtest:cxxtest mount:mount
+    entropytest:entropytest tracetest:tracetest fdb:fdb fdbtarget:fdbtarget socktest:socktest ntp:ntp echod:echod script:script stty:stty cppbench:cppbench cxxtest:cxxtest mount:mount
     umount:umount ln:ln readlink:readlink df:df sync:sync fbtest:fbtest fbdemo:fbdemo fbbench:fbbench fontview:fontview
     uicard:uicard hwreport:hwreport lsusb:lsusb mousetest:mousetest dmesg:dmesg eject:eject shutdownrace:shutdownrace
     compositor:desktop/compositor/compositor wintest:wintest sleeptest:sleeptest elements:elements dragtest:dragtest
@@ -100,6 +100,9 @@ endif ()
 
 add_library(featheros_user_support STATIC
     account_names.cpp
+    debug/debugger.cpp
+    debug/elf_symbols.cpp
+    debug/system_tracee.cpp
     power_button.cpp
     admin_actions.cpp
     apps/files/copy.cpp
@@ -548,6 +551,8 @@ if (CMAKE_BUILD_TYPE STREQUAL "Debug")
     set_source_files_properties(${FEATHEROS_DESKTOP_PAINTING_SOURCES}
         PROPERTIES COMPILE_OPTIONS "-O2")
 endif ()
+
+set_source_files_properties(fdbtarget.cpp PROPERTIES COMPILE_OPTIONS "-fno-omit-frame-pointer")
 
 function(featheros_link_program name source)
     set(target user_${name})

@@ -139,6 +139,7 @@ add_executable(featheros_unit_tests
     support/scheduler_stubs.cpp
     support/terminal_device.cpp
     support/legacy_term.cpp
+    user/debugger_tests.cpp
     user/power_button_tests.cpp
     user/probe_protocol_tests.cpp
     user/vt/vt_bounds_tests.cpp
@@ -836,6 +837,8 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/dhcp_message.cpp"
     "${FEATHEROS_ROOT}/src/user/admin_actions.cpp"
     "${FEATHEROS_ROOT}/src/user/zone_list.cpp"
+    "${FEATHEROS_ROOT}/src/user/debug/debugger.cpp"
+    "${FEATHEROS_ROOT}/src/user/debug/elf_symbols.cpp"
     "${FEATHEROS_ROOT}/src/user/auth/account_files.cpp"
     "${FEATHEROS_ROOT}/src/user/auth/accounts.cpp"
     "${FEATHEROS_ROOT}/src/user/auth/attempts.cpp"

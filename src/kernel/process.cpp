@@ -1345,6 +1345,19 @@ volatile uint8_t* ResolveUserPage(void* context, uint64_t page_address,
     return write && !writable ? nullptr : PhysicalBytes(physical_address);
 }
 
+// Resolves a page for a read even when it is read-only, which a forced trace write then writes.
+volatile uint8_t* ResolveUserPageForced(void* context, uint64_t page_address,
+                                        bool) NO_THREAD_SAFETY_ANALYSIS
+{
+    return ResolveUserPage(context, page_address, false);
+}
+
+Memory::UserCopy::Target ForcedCopyTarget(const ProcessRecord& process)
+{
+    return {&process.program.memory_lock, const_cast<UserProgram*>(&process.program),
+            ResolveUserPageForced, PopulateUserPage};
+}
+
 Memory::UserCopy::Target CopyTarget(const ProcessRecord& process)
 {
     return {&process.program.memory_lock, const_cast<UserProgram*>(&process.program),
@@ -2740,7 +2753,7 @@ uint64_t TraceAttach(ProcessRecord* caller, ProcessRecord* child)
 }
 
 uint64_t TraceResume(const ProcessRecord* caller, ProcessRecord* child, bool detach,
-                     uint64_t signal)
+                     uint64_t signal, bool step = false, uint32_t thread = 0)
 {
     if (!detach && signal != 0 && !Signals::IsValid(static_cast<int>(signal)))
     {
@@ -2754,6 +2767,20 @@ uint64_t TraceResume(const ProcessRecord* caller, ProcessRecord* child, bool det
     if (!detach && !child->stopped)
     {
         return User::SyscallErrorWouldBlock;
+    }
+    if (step)
+    {
+        UserExecutionContext* context = TraceContextLocked(child, thread);
+        if (context == nullptr)
+        {
+            return User::SyscallErrorInvalidArgument;
+        }
+        if (context->trace_frame == nullptr)
+        {
+            return User::SyscallErrorBusy;
+        }
+        Arch::Trace::SetStep(context->trace_frame, true);
+        context->trace_step = true;
     }
     if (detach)
     {
@@ -2827,10 +2854,23 @@ uint64_t TraceRegistersRequest(ProcessRecord* caller, ProcessRecord* child, bool
                : User::SyscallErrorBadAddress;
 }
 
+uint64_t TraceImageBase(const ProcessRecord* caller, const ProcessRecord* child)
+{
+    {
+        Sync::SpinLockGuard guard(process_lock);
+        if (child->tracer != caller->id)
+        {
+            return User::SyscallErrorNotPermitted;
+        }
+    }
+    return UserImageBase(&child->program.execution_context);
+}
+
 uint64_t TraceMemoryRequest(ProcessRecord* caller, ProcessRecord* child, bool write,
                             const User::TraceBlock& block)
 {
     constexpr size_t Chunk = 512;
+    const bool force = write && (block.value & User::TraceForce) != 0;
     if (block.length == 0 || block.length > User::MaximumTraceTransfer)
     {
         return User::SyscallErrorInvalidArgument;
@@ -2855,10 +2895,15 @@ uint64_t TraceMemoryRequest(ProcessRecord* caller, ProcessRecord* child, bool wr
     {
         const size_t count =
             static_cast<size_t>(block.length - done < Chunk ? block.length - done : Chunk);
-        const bool copied = write ? CopyFromUser(*caller, block.buffer + done, bytes, count) &&
-                                        CopyToUser(*child, block.address + done, bytes, count)
-                                  : CopyFromUser(*child, block.address + done, bytes, count) &&
-                                        CopyToUser(*caller, block.buffer + done, bytes, count);
+        // A forced write reaches read-only pages, for a breakpoint in text; every page of a
+        // program is a private frame, filled from its ELF on first touch.
+        const bool copied =
+            write ? CopyFromUser(*caller, block.buffer + done, bytes, count) &&
+                        (force ? Memory::UserCopy::CopyOut(ForcedCopyTarget(*child),
+                                                           block.address + done, bytes, count)
+                               : CopyToUser(*child, block.address + done, bytes, count))
+                  : CopyFromUser(*child, block.address + done, bytes, count) &&
+                        CopyToUser(*caller, block.buffer + done, bytes, count);
         if (!copied)
         {
             return User::SyscallErrorBadAddress;
@@ -2893,6 +2938,10 @@ uint64_t TraceSyscall(void* context, uint64_t request, uint64_t process_id, uint
         return TraceResume(caller, child, true, 0);
     case User::TraceRequest::Continue:
         return TraceResume(caller, child, false, block.value);
+    case User::TraceRequest::Step:
+        return TraceResume(caller, child, false, block.value, true, block.thread);
+    case User::TraceRequest::ImageBase:
+        return TraceImageBase(caller, child);
     case User::TraceRequest::GetRegisters:
         return TraceRegistersRequest(caller, child, false, block);
     case User::TraceRequest::SetRegisters:
@@ -6328,6 +6377,24 @@ Signals::Decision TakeSignal(UserExecutionContext* context)
     }
     process_lock.UnlockIrqRestore(flags);
     return decision;
+}
+
+bool TraceTrap(UserExecutionContext* context)
+{
+    auto* process = static_cast<ProcessRecord*>(context->syscall_context);
+    Sync::SpinLockGuard guard(process_lock);
+    if (process->tracer == 0)
+    {
+        return false;
+    }
+    context->trace_step = false;
+    if (!process->stopped)
+    {
+        SetStoppedLocked(process, true);
+        process->stop_signal = User::SignalTrap;
+        ReportToParentLocked(process, Report::Stopped);
+    }
+    return true;
 }
 
 bool HoldWhileStopped(UserExecutionContext* context, void* frame)

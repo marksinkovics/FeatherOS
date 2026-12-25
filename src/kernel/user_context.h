@@ -40,6 +40,8 @@ struct UserExecutionContext
     // The architecture's register frame while the thread holds in HoldWhileStopped; read and
     // written by a tracer under the process lock, null otherwise.
     void* trace_frame = nullptr;
+    // Set while a tracer has this thread single-stepping; cleared by the stop the step ends in.
+    bool trace_step = false;
 };
 
 } // namespace FeatherOS

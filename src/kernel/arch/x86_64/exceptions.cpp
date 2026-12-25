@@ -264,6 +264,8 @@ void InitializeExceptions()
     SetEntry(LocalApic::SpuriousVector, reinterpret_cast<uintptr_t>(x86_64_spurious_interrupt),
              0x08, 0);
     SetEntry(128, reinterpret_cast<uintptr_t>(x86_64_syscall_stub), 0x08, 0, 0xEE);
+    // int3 from user mode is a trap a tracer may ask for; without a tracer it ends the program.
+    SetEntry(3, reinterpret_cast<uintptr_t>(x86_64_exception_stub_table[3]), 0x08, 0, 0xEE);
     LoadIdt();
 }
 
@@ -587,6 +589,19 @@ extern "C" void FeatherOS_x86_64_ExceptionDispatch(ExceptionContext* context)
         user_context->exit_requested = true;
         return;
     }
+    if ((context->vector == 1 || context->vector == 3) && (context->code_segment & 3) == 3 &&
+        user_context != nullptr && user_context->active &&
+        FeatherOS::Process::TraceTrap(user_context))
+    {
+        // The program counter is left at the int3, as on AArch64 at the BRK.
+        context->flags &= ~TrapFlag;
+        if (context->vector == 3)
+        {
+            context->instruction_pointer -= 1;
+        }
+        DeliverSignals(context);
+        return;
+    }
     if (context->vector < 32 && (context->code_segment & 3) == 3 && user_context != nullptr &&
         user_context->active)
     {
@@ -684,6 +699,13 @@ void Capture(const void* frame, User::TraceRegisters* registers)
     {
         registers->values[index] = *ContextRegister(context, index);
     }
+}
+
+void SetStep(void* frame, bool step)
+{
+    auto* context = static_cast<ExceptionContext*>(frame);
+    context->flags =
+        step ? (context->flags | X86_64::TrapFlag) : (context->flags & ~X86_64::TrapFlag);
 }
 
 bool Apply(void* frame, const User::TraceRegisters& registers)

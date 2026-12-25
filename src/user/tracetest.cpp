@@ -38,6 +38,15 @@ int RunChild(const char* mode, int descriptor)
     {
         return 3;
     }
+    if (strcmp(mode, "trap") == 0)
+    {
+#if defined(__x86_64__)
+        asm volatile("int3");
+#else
+        asm volatile("brk #0");
+#endif
+        return 0;
+    }
     const uint64_t addresses[2] = {reinterpret_cast<uint64_t>(&marker),
                                    reinterpret_cast<uint64_t>(&Redirected)};
     if (write(descriptor, addresses, sizeof(addresses)) != static_cast<ssize_t>(sizeof(addresses)))
@@ -137,6 +146,82 @@ void SpawnedStopped()
           "entry: page 0 is not mapped");
     Check(Trace(User::TraceRequest::Continue, child) == 0, "entry: continue");
     Check(WaitExit(child) == 3, "entry: ran to its exit status");
+}
+
+#if defined(__x86_64__)
+uint8_t BreakInstruction[] = {0xCC};
+#else
+uint8_t BreakInstruction[] = {0x00, 0x00, 0x20, 0xD4};
+#endif
+
+void Breakpoints()
+{
+    LoopChild child = {};
+    Check(StartLoop(&child), "bp: started");
+    Check(Trace(User::TraceRequest::Attach, child.process) == 0, "bp: attach");
+    uint64_t signal = 0;
+    Check(WaitStopped(child.process, &signal), "bp: stopped");
+    User::TraceBlock block = {};
+    const uint64_t base = User::Trace(User::TraceRequest::ImageBase, child.process, &block);
+    Check(base != 0 && base < child.redirect_address, "bp: image base below the code");
+    const uint64_t address = child.redirect_address;
+    uint8_t original[sizeof(BreakInstruction)] = {};
+    Check(Memory(User::TraceRequest::ReadMemory, child.process, address, original,
+                 sizeof(original)) == 0,
+          "bp: text read");
+    Check(Memory(User::TraceRequest::WriteMemory, child.process, address, BreakInstruction,
+                 sizeof(BreakInstruction)) == User::SyscallErrorBadAddress,
+          "bp: text is read-only without TraceForce");
+    block = {};
+    block.address = address;
+    block.buffer = reinterpret_cast<uint64_t>(BreakInstruction);
+    block.length = sizeof(BreakInstruction);
+    block.value = User::TraceForce;
+    Check(User::Trace(User::TraceRequest::WriteMemory, child.process, &block) == 0,
+          "bp: breakpoint written with TraceForce");
+    User::TraceRegisters registers = {};
+    Check(Regs(User::TraceRequest::GetRegisters, child.process, &registers) == 0, "bp: registers");
+    registers.values[PcIndex] = address;
+#if defined(__x86_64__)
+    registers.values[SpIndex] = (registers.values[SpIndex] & ~15ULL) - 8;
+#else
+    registers.values[SpIndex] &= ~15ULL;
+#endif
+    Check(Regs(User::TraceRequest::SetRegisters, child.process, &registers) == 0,
+          "bp: pc moved to the function");
+    Check(Trace(User::TraceRequest::Continue, child.process) == 0, "bp: continue");
+    Check(WaitStopped(child.process, &signal) && signal == User::SignalTrap,
+          "bp: stopped with SIGTRAP");
+    User::TraceRegisters hit = {};
+    Check(Regs(User::TraceRequest::GetRegisters, child.process, &hit) == 0 &&
+              hit.values[PcIndex] == address,
+          "bp: the program counter is at the breakpoint");
+    block.buffer = reinterpret_cast<uint64_t>(original);
+    Check(User::Trace(User::TraceRequest::WriteMemory, child.process, &block) == 0,
+          "bp: original instruction restored");
+    Check(Trace(User::TraceRequest::Step, child.process) == 0, "bp: step");
+    Check(WaitStopped(child.process, &signal) && signal == User::SignalTrap, "bp: step stopped");
+    User::TraceRegisters stepped = {};
+    Check(Regs(User::TraceRequest::GetRegisters, child.process, &stepped) == 0 &&
+              stepped.values[PcIndex] > address && stepped.values[PcIndex] <= address + 16,
+          "bp: one instruction ran");
+    Check(Trace(User::TraceRequest::Continue, child.process) == 0, "bp: continue to the end");
+    Check(WaitExit(child.process) == 7, "bp: ran the function to its exit");
+
+    const uint64_t untraced = User::Spawn("tracetest child trap 0");
+    Check(WaitExit(untraced) == User::ExitStatusFault,
+          "bp: a trap without a tracer ends the program");
+}
+
+void StepFromStart()
+{
+    const uint64_t child = User::Spawn("tracetest child entry 0", User::SpawnTraced);
+    uint64_t signal = 0;
+    Check(WaitStopped(child, &signal), "step start: stopped");
+    Check(Trace(User::TraceRequest::Step, child) == User::SyscallErrorBusy,
+          "step start: no step before the first instruction");
+    Check(Trace(User::TraceRequest::Continue, child) == 0, "step start: continue");
+    Check(WaitExit(child) == 3, "step start: exit");
 }
 
 void MemoryAndRegisters()
@@ -292,6 +377,8 @@ int main(int argc, char** argv)
         return RunChild(argv[2], static_cast<int>(strtol(argv[3], nullptr, 10)));
     }
     SpawnedStopped();
+    Breakpoints();
+    StepFromStart();
     MemoryAndRegisters();
     Redirect();
     DetachAndSignal();

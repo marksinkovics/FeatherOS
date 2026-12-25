@@ -284,6 +284,11 @@ if [ "$TOOLS_MIB" -ne 0 ]; then
         if [ -f "$BUILD_DIR/programs/git-remote-https-x86_64.elf" ]; then
             x86_64-elf-strip -o "$dev_staging/bin/git-remote-https" "$BUILD_DIR/programs/git-remote-https-x86_64.elf"
         fi
+        # fdb reads function names from the target's symbol table, so fdbtarget keeps it.
+        if [ -f "$BUILD_DIR/programs/fdb-x86_64.elf" ]; then
+            x86_64-elf-strip -o "$dev_staging/bin/fdb" "$BUILD_DIR/programs/fdb-x86_64.elf"
+            cp "$BUILD_DIR/programs/fdbtarget-x86_64.elf" "$dev_staging/bin/fdbtarget"
+        fi
         # SSH_IMPL (default dropbear) picks the implementation behind /opt/bin/ssh (docs/plans/d7-ssh.md).
         if [ -f "$BUILD_DIR/dbclient" ]; then
             tools_args+=(--ssh-dir "$BUILD_DIR" --ssh-impl "${SSH_IMPL:-dropbear}")

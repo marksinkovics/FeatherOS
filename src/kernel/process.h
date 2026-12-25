@@ -195,6 +195,9 @@ Signals::Decision TakeSignal(UserExecutionContext* context);
 // Before a thread returns to user mode: waits while its process is stopped, until SIGCONT or
 // SIGKILL. True if the thread waited, which may have run other tasks on this CPU.
 bool HoldWhileStopped(UserExecutionContext* context, void* frame);
+// A breakpoint or single-step trap from user mode: if the process is traced, stops it (the
+// caller then holds in HoldWhileStopped) and returns true; false means the trap is a fault.
+bool TraceTrap(UserExecutionContext* context);
 // Scheduler task entry: runs a loaded program in user mode and returns its exit status.
 uint64_t RunUserProgram(void* program);
 

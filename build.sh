@@ -134,6 +134,7 @@ _usage() {
     printf 'LLVM_LIBCXX_TEST=ON runs l1test, a program built against LLVM'"'"'s libc++ and libc++abi (tools/llvm/) instead of src/libcxx: containers, threads, futures, atomics and random engines.\n'
     printf 'LOGIN_TEST=ON boots the ext4 root of the test disk with login on tty1 (init.d/login on the disk): wrong passwords refused, the right one gives a user shell, exit gives a new prompt.\n'
     printf 'LOGIN_FALLBACK_TEST=ON leaves /system/init.conf out of the initramfs: init must start /system/login on tty1 and no uid 0 shell.\n'
+    printf 'FDB_TEST=ON runs fdb on fdbtarget: a breakpoint, backtrace, registers, memory, single step, finish and the exit status.\n'
     printf 'TRACE_TEST=ON runs tracetest: a traced child stops, registers and memory are read and written, untraceable processes are refused.\n'
     printf 'MIGRATION_TEST=ON boots twice on a root from before owners and modes were enforced: init lists what it would change and applies it after a key.\n'
     printf 'ACCESS_TEST=ON runs uitest with the Tester role against elements under the compositor and advances compositor time.\n'
@@ -1121,7 +1122,12 @@ _image_inputs() {
     local program
     for program in "${programs[@]}"; do
         local name="${program##*/}"
-        "$ARCH-elf-strip" --strip-all -o "$system_dir/${name%-"$ARCH".elf}" "$program"
+        if [ "$name" = "fdbtarget-$ARCH.elf" ]; then
+            # fdb reads function names from the program's own symbol table; its smoke test needs them.
+            cp "$program" "$system_dir/${name%-"$ARCH".elf}"
+        else
+            "$ARCH-elf-strip" --strip-all -o "$system_dir/${name%-"$ARCH".elf}" "$program"
+        fi
         cp "$system_dir/${name%-"$ARCH".elf}" "$disk_programs_dir/bin/"
     done
     for program in init mount umount eject sync net dhcp service; do
@@ -1526,6 +1532,9 @@ smoke_test() {
     fi
     if _is_on "${TRACE_TEST:-OFF}"; then
         smoke_args+=(--expect-trace)
+    fi
+    if _is_on "${FDB_TEST:-OFF}"; then
+        smoke_args+=(--expect-fdb)
     fi
     if _is_on "${MIGRATION_TEST:-OFF}"; then
         smoke_args+=(--expect-migration)
