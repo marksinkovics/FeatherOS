@@ -1,9 +1,14 @@
 import json
+import os
 import socket
 
 from smoke.boot import QEMU_CPU_COUNT
 
 NETDEV = "featheros_net"
+
+
+def QemuMemory():
+    return os.environ.get("QEMU_MEMORY") or "2G"
 
 
 def DiskArguments(args, case):
@@ -60,7 +65,7 @@ def Command(qemu, args, case):
                 "-cpu",
                 args.cpu or "cortex-a72",
                 "-m",
-                "2G",
+                QemuMemory(),
                 "-smp",
                 str(QEMU_CPU_COUNT),
                 "-global",
@@ -77,7 +82,14 @@ def Command(qemu, args, case):
             command.extend(["-device", "virtio-keyboard-device"])
     else:
         command.extend(
-            ["-m", "2G", "-smp", str(QEMU_CPU_COUNT), "-boot", "order=d"]
+            [
+                "-m",
+                QemuMemory(),
+                "-smp",
+                str(QEMU_CPU_COUNT),
+                "-boot",
+                "order=d",
+            ]
         )
         if virtio_gpu:
             # No VGA, so the kernel's backend gives the screen.

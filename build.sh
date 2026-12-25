@@ -78,6 +78,7 @@ _usage() {
     printf 'SESSION=desktop|text puts session=desktop on the kernel command line, so init reads /system/init.desktop.conf (the desktop on tty1,\n'
     printf 'login on tty2 to tty4). The default is desktop for iso, run, debug and all, text where a test runs (as SPLASH); text writes nothing.\n'
     printf 'SECURITY_TEST=ON runs sectest, whose checks start as user 1000 with SpawnWith (refused operations, narrowing rights, descriptor limits, process IDs), and viewtest, whose children are confined to a view (file calls, SpawnWith errors, a link race, a passed descriptor, /proc/<pid>/view).\n'
+    printf 'MEMFILL_TEST=ON runs memfill as uid 0: children map and fill 896 MiB each until three quarters of the memory is in use, then require every frame back; QEMU_MEMORY=16G (default 2G) sets the guest memory.\n'
     printf 'HEADROOM_TEST=ON runs sectest headroom as uid 0: 4 MiB of recursion on the main stack, 512 MiB of heap under a page limit that needs Identity, a heap just under the 1 GiB ceiling given back, an 8 KiB environment and a 16 KiB command line.\n'
     printf 'SWIFT_EMBEDDED_TEST=ON compiles an Embedded Swift file on the device with swift-frontend, links it with ld.lld and runs it (needs the lld and swift-frontend actions).\n'
     printf 'SWIFT_FULL_TEST=ON the same with a full (not Embedded) Swift hello file.\n'
@@ -1464,6 +1465,9 @@ smoke_test() {
     fi
     if _is_on "${SECURITY_TEST:-OFF}"; then
         smoke_args+=(--expect-security)
+    fi
+    if _is_on "${MEMFILL_TEST:-OFF}"; then
+        smoke_args+=(--expect-memfill)
     fi
     if _is_on "${HEADROOM_TEST:-OFF}"; then
         smoke_args+=(--expect-headroom)

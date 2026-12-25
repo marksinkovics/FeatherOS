@@ -17,6 +17,10 @@ LONGEST_ESCAPE = 32
 QEMU_CPU_COUNT = 4
 
 
+def QemuMemory():
+    return os.environ.get("QEMU_MEMORY") or "2G"
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Run FeatherOS in QEMU with a saved serial log."
@@ -76,7 +80,7 @@ def main():
                 "-cpu",
                 "cortex-a72",
                 "-m",
-                "2G",
+                QemuMemory(),
                 "-smp",
                 str(QEMU_CPU_COUNT),
                 "-global",
@@ -91,7 +95,14 @@ def main():
         )
     else:
         command.extend(
-            ["-m", "2G", "-smp", str(QEMU_CPU_COUNT), "-boot", "order=d"]
+            [
+                "-m",
+                QemuMemory(),
+                "-smp",
+                str(QEMU_CPU_COUNT),
+                "-boot",
+                "order=d",
+            ]
         )
         if virtio_gpu:
             command.extend(["-vga", "none", "-device", "virtio-gpu-pci"])

@@ -41,6 +41,7 @@ from smoke.cases.llvm_libcxx import LlvmLibcxx
 from smoke.cases.llvmtools import LlvmTools
 from smoke.cases.login import Login, LoginFallback
 from smoke.cases.make import Make
+from smoke.cases.memfill import Memfill
 from smoke.cases.memory import Memory
 from smoke.cases.migration import Migration
 from smoke.cases.network import Network
@@ -149,6 +150,11 @@ SWITCHES = {
         "Run sectest, which starts its checks as user 1000 with SpawnWith: "
         "refused operations, narrowing rights, descriptor limits and process "
         "IDs",
+    ),
+    "memfill": (
+        Memfill,
+        "Run memfill as uid 0 under QEMU_MEMORY: children fill 896 MiB each "
+        "until three quarters of memory is in use, then give every frame back",
     ),
     "headroom": (
         Headroom,

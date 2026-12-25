@@ -65,3 +65,31 @@ TEST_CASE("memory map rejects invalid spans and total-size overflow")
     FeatherOS::Memory::Summary summary{};
     REQUIRE_FALSE(FeatherOS::Memory::GetSummary(&summary));
 }
+TEST_CASE("memory map totals a 16 GiB machine with regions above 4 GiB")
+{
+    constexpr uint64_t GiB = 1ULL << 30;
+    limine_memmap_entry entries[3]{};
+    entries[0].base = 0x100000;
+    entries[0].length = 3 * GiB;
+    entries[0].type = LIMINE_MEMMAP_USABLE;
+    entries[1].base = 4 * GiB;
+    entries[1].length = 12 * GiB;
+    entries[1].type = LIMINE_MEMMAP_USABLE;
+    entries[2].base = 16 * GiB;
+    entries[2].length = 256ULL << 20;
+    entries[2].type = LIMINE_MEMMAP_RESERVED;
+    limine_memmap_entry* entry_pointers[] = {&entries[0], &entries[1], &entries[2]};
+    limine_memmap_response response{};
+    response.entry_count = 3;
+    response.entries = entry_pointers;
+
+    REQUIRE(FeatherOS::Memory::InitializeMemoryMapFromResponse(&response));
+    FeatherOS::Memory::Summary summary{};
+    REQUIRE(FeatherOS::Memory::GetSummary(&summary));
+    REQUIRE(summary.usable_bytes == 15 * GiB);
+    REQUIRE(summary.reserved_bytes == 256ULL << 20);
+    FeatherOS::Memory::Region region{};
+    REQUIRE(FeatherOS::Memory::GetRegion(1, &region));
+    REQUIRE(region.base == 4 * GiB);
+    REQUIRE(region.length == 12 * GiB);
+}

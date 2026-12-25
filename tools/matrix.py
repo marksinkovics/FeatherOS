@@ -23,6 +23,7 @@ TOGGLES = (
     "IPC_TEST",
     "SECURITY_TEST",
     "HEADROOM_TEST",
+    "MEMFILL_TEST",
     "TOOLCHAIN_TEST",
     "SDK_TEST",
     "SDK_GUI_TEST",
@@ -153,6 +154,7 @@ WEIGHTS = {
     "SCREEN_RESIZE_TEST": 1,
     "IPC_TEST": 2,
     "SECURITY_TEST": 2,
+    "MEMFILL_TEST": 4,
     "LOGIN_TEST": 2,
     "LOGIN_FALLBACK_TEST": 2,
 }
@@ -915,6 +917,8 @@ CASES = [
     # A deep main stack, large page limits, an 8 KiB environment and a 16 KiB
     # command line, as uid 0.
     *Both(234, "headroom", HEADROOM_TEST=ON),
+    # Children fill three quarters of 16 GiB, as uid 0, and give it all back.
+    *Both(834, "memfill_16g", MEMFILL_TEST=ON, QEMU_MEMORY="16G"),
     # A second ext4 disk (FEATHERTOOLS) mounted at /opt (R3 plan).
     *Both(602, "toolchain", TOOLCHAIN_TEST=ON),
     # l1test against LLVM libc++ (tools/llvm/).
@@ -1154,6 +1158,7 @@ def Environment(arch, build_type, settings=None, out_dir=None):
     for key in (
         "POWER_TEST",
         "QEMU_CPU",
+        "QEMU_MEMORY",
         "DISK_LAYOUT",
         "OUT_DIR",
         "KERNEL_ROOT",

@@ -40,7 +40,8 @@ constexpr size_t ByteLimit = 1024 * 1024;
 constexpr int RegionLimit = 256;
 constexpr size_t PageBytes = 4096;
 constexpr size_t ObjectPages = 16000;
-constexpr int ObjectChildren = 40;
+// Below the 128-process limit; 120 holders reach half the frames of a machine up to about 7 GiB.
+constexpr int ObjectChildren = 120;
 constexpr int WaitSteps = 200;
 constexpr long MemoryToleranceKb = 16384;
 
@@ -303,6 +304,16 @@ void ReleaseObjects()
     object_count = 0;
 }
 
+uint64_t HalfFramePages()
+{
+    return static_cast<uint64_t>(MemoryKb("MemTotal")) / 4 / 2;
+}
+
+bool ObjectLimitReachable()
+{
+    return HalfFramePages() + 2 * ObjectPages <= ObjectChildren * ObjectPages;
+}
+
 int FillObjects(int limit)
 {
     int made = 0;
@@ -331,17 +342,18 @@ int FillObjects(int limit)
         Require(limit < 0, "an object was refused before the limit");
         return made;
     }
-    Require(limit >= 0, "no object was refused");
+    Require(limit >= 0 || !ObjectLimitReachable(), "no object was refused");
     return made;
 }
 
 void CheckObjectPages(int made)
 {
-    const uint64_t half = static_cast<uint64_t>(MemoryKb("MemTotal")) / 4 / 2;
+    const uint64_t half = HalfFramePages();
     const Account account = ReadAccount(TestUser);
     Require(made >= 8, "fewer than 8 object holders fit under the limit");
     Require(account.pages <= half, "the user holds more pages than half the frames");
-    Require(account.pages + 2 * ObjectPages > half, "the refusal came well below half the frames");
+    Require(!ObjectLimitReachable() || account.pages + 2 * ObjectPages > half,
+            "the refusal came well below half the frames");
 }
 
 void FillProcesses()
