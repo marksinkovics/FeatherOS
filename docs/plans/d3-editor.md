@@ -140,6 +140,8 @@ Departures: the search runs in time slices on the UI thread, not in a second thr
 2. `feather.build` as our own minimal project format, with CMake imported later as a second path. Recommended: yes; the alternative is to wait for CMake before the editor builds anything beyond a hand-written `build.ninja`.
 3. `clangd` later, not in this milestone. Recommended: yes.
 
+Project folder: File > Open Folder... (Super+Shift+O) opens a folders-only file dialog (`Window::ShowFolderDialog`, in-process only, never via the portal) and sets the tree root and the build folder, so build and run resolve there. A file opened through Open or on the command line from outside the current folder moves the folder to its project root (`Editor::FolderForFile` in `editor/project_root.*`: the nearest directory up to `/` with `build.ninja`, `Makefile`, `feather.build`, `CMakeLists.txt` or `.git`, else the file's directory); a file inside the folder, jumps to diagnostics and session restore never move it. Without a backend the chip reads `nothing to build in <folder>`. The session file already stored `folder`.
+
 ## Risks
 
 - `TextArea` may not scale to a code view; a new control is the larger E1 (L becomes XL).

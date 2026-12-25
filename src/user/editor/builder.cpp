@@ -63,7 +63,7 @@ BuildPlan DetectBackend(const std::string& folder, const ExistsFn& exists)
     }
     else
     {
-        plan.note = "nothing to build";
+        plan.note = "nothing to build in " + folder;
     }
     return plan;
 }

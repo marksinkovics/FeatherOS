@@ -189,6 +189,9 @@ public:
                         std::function<void(std::unique_ptr<Document>)> done);
     void ShowSaveDialog(const FileDialogOptions& options,
                         std::function<void(std::unique_ptr<Document>)> done);
+    // The callback gets the chosen folder's path, empty for Cancel.
+    void ShowFolderDialog(const FileDialogOptions& options,
+                          std::function<void(const std::string&)> done);
     bool DialogOpen() const;
     size_t DialogsWaiting() const;
     // The open dialog, for tests; null with none.

@@ -121,7 +121,7 @@ TEST_CASE("build session: nothing to build", "[editor][build]")
     session.SetFolder(folder);
     CHECK_FALSE(session.Start(false, 0));
     CHECK(session.GetState() == BuildSession::State::Failed);
-    CHECK(session.Output() == "nothing to build\n");
+    CHECK(session.Output() == "nothing to build in " + folder + "\n");
     rmdir(folder.c_str());
 }
 

@@ -47,6 +47,12 @@ void ForgetFileDialogPlace();
 void ShowFileDialog(Window& window, const FileDialogOptions& options, bool save,
                     std::function<void(std::unique_ptr<Document>)> done);
 
+// Choose a folder: `done` gets its path, or an empty string on Cancel. It lists folders only and
+// reads the system's file system (`options.files` may be set); it never goes through the portal,
+// so a sandboxed process gets an empty answer.
+void ShowFolderDialog(Window& window, const FileDialogOptions& options,
+                      std::function<void(const std::string&)> done);
+
 } // namespace FeatherOS::UI
 
 #endif

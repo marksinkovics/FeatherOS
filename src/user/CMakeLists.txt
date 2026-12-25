@@ -108,6 +108,7 @@ add_library(featheros_user_support STATIC
     editor/search.cpp
     editor/diagnostics.cpp
     editor/builder.cpp
+    editor/project_root.cpp
     editor/process_run.cpp
     editor/build_session.cpp
     editor/background_command.cpp

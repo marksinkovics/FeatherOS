@@ -1,5 +1,6 @@
 #include "view.h"
 
+#include "user/editor/project_root.h"
 #include "user/ui/directory_lister.h"
 #include "user/ui/event.h"
 #include "user/ui/file_dialog.h"
@@ -560,6 +561,7 @@ void View::Build()
         m_window.AddShortcut(KeyS, command, [this] { SaveActive(); });
         m_window.AddShortcut(KeyS, command | shift, [this] { ChooseName({}); });
         m_window.AddShortcut(KeyO, command, [this] { OpenDialog(); });
+        m_window.AddShortcut(KeyO, command | shift, [this] { OpenFolderDialog(); });
         m_window.AddShortcut(KeyT, command, [this] { NewTab(); });
         m_window.AddShortcut(KeyN, command, [this] { NewTab(); });
         m_window.AddShortcut(KeyW, command, [this] { CloseActive(); });
@@ -588,6 +590,7 @@ void View::BuildMenus()
     UI::MenuModel* file = m_menus.AddMenu("File");
     file->AddItem("New Tab", [this] { NewTab(); }).shortcut = "Super+T";
     file->AddItem("Open...", [this] { OpenDialog(); }).shortcut = "Super+O";
+    file->AddItem("Open Folder...", [this] { OpenFolderDialog(); }).shortcut = "Super+Shift+O";
     file->AddItem("Save", [this] { SaveActive(); }).shortcut = "Super+S";
     file->AddItem("Save As...", [this] { ChooseName({}); }).shortcut = "Super+Shift+S";
     file->AddSeparator();
@@ -696,7 +699,7 @@ void View::Start(const std::vector<std::string>& paths, const std::string& sessi
         }
         else if (OpenPath(path) && folder.empty())
         {
-            folder = ParentOf(m_tabs.back()->path);
+            folder = Editor::FolderForFile(m_tabs.back()->path, "", PathExists);
         }
     }
     for (size_t index = 0; index < restore.size() && index < SessionTabLimit; ++index)
@@ -812,6 +815,19 @@ bool View::OpenPath(const std::string& given)
     return true;
 }
 
+void View::FollowFile(const std::string& path)
+{
+    if (m_folder.empty() || path.empty())
+    {
+        return;
+    }
+    const std::string folder = Editor::FolderForFile(path, m_folder, PathExists);
+    if (folder != m_folder)
+    {
+        SetFolder(folder);
+    }
+}
+
 void View::Adopt(std::unique_ptr<UI::Document> document)
 {
     std::string error;
@@ -826,10 +842,13 @@ void View::Adopt(std::unique_ptr<UI::Document> document)
         if (!tab->path.empty() && m_tabs[index]->path == tab->path)
         {
             Activate(index);
+            FollowFile(tab->path);
             return;
         }
     }
+    const std::string path = tab->path;
     Place(std::move(tab));
+    FollowFile(path);
 }
 
 void View::Place(std::unique_ptr<Tab> tab)
@@ -1060,6 +1079,21 @@ void View::OpenDialog()
                                     Adopt(std::move(document));
                                 }
                             });
+}
+
+void View::OpenFolderDialog()
+{
+    UI::FileDialogOptions options;
+    options.title = "Open Folder";
+    options.folder = m_folder;
+    m_window.ShowFolderDialog(options,
+                              [this](const std::string& path)
+                              {
+                                  if (!path.empty())
+                                  {
+                                      SetFolder(path);
+                                  }
+                              });
 }
 
 void View::Remove(size_t index)

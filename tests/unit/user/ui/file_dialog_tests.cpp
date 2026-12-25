@@ -481,3 +481,33 @@ TEST_CASE("Tab leaves the list for the buttons and stays in the dialog", "[docum
         CHECK(up == &rig.Dialog());
     }
 }
+
+TEST_CASE("the folder dialog lists folders only and Choose gives the shown folder",
+          "[document-dialog]")
+{
+    Rig rig;
+    std::vector<std::string> answers;
+    rig.window.ShowFolderDialog(rig.Options(),
+                                [&](const std::string& path) { answers.push_back(path); });
+    rig.Listed();
+    CHECK(rig.Rows() == std::vector<std::string>{"docs"});
+    rig.Choose(0);
+    CHECK(rig.Field("Path").Text() == "/home/docs");
+    CHECK(answers.empty());
+    Press(rig.Dialog().Find(UI::Role::Button, "Choose"));
+    REQUIRE(answers.size() == 1);
+    CHECK(answers[0] == "/home/docs");
+    CHECK_FALSE(rig.window.DialogOpen());
+}
+
+TEST_CASE("the folder dialog answers empty on Cancel", "[document-dialog]")
+{
+    Rig rig;
+    std::vector<std::string> answers;
+    rig.window.ShowFolderDialog(rig.Options(),
+                                [&](const std::string& path) { answers.push_back(path); });
+    rig.Listed();
+    Press(rig.Dialog().Find(UI::Role::Button, "Cancel"));
+    REQUIRE(answers.size() == 1);
+    CHECK(answers[0].empty());
+}

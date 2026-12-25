@@ -188,7 +188,7 @@ TEST_CASE("builder: backend detection order", "[editor][builder]")
     CHECK(p.Chip() == "CMake not available yet");
     p = plan({});
     CHECK(p.backend == Backend::None);
-    CHECK(p.Chip() == "nothing to build");
+    CHECK(p.Chip() == "nothing to build in /p");
 }
 
 TEST_CASE("builder: run target", "[editor][builder]")

@@ -10,6 +10,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <chrono>
@@ -325,4 +326,46 @@ TEST_CASE("code: saving runs the check, marks the file and lists the problem", "
     Settled(rig, [&] { return !rig.view->CheckActive(); });
     CHECK(runs == 3);
     Cleanup(folder);
+}
+
+TEST_CASE("code: a file opened outside the folder moves the folder to its project", "[code]")
+{
+    const std::string root = Folder();
+    const std::string project = root + "/proj";
+    const std::string other = root + "/other";
+    mkdir(project.c_str(), 0755);
+    mkdir((project + "/src").c_str(), 0755);
+    mkdir(other.c_str(), 0755);
+    Write(project + "/Makefile", "all:\n");
+    Write(project + "/src/a.c", "int a;\n");
+    Write(project + "/b.c", "int b;\n");
+    Write(other + "/c.txt", "c\n");
+    Rig rig;
+    rig.Start({});
+    rig.view->SetFolder(root + "/elsewhere");
+    rig.view->Adopt(UI::DocumentFactory::FromPath(project + "/src/a.c", false));
+    CHECK(rig.view->FolderPath() == project);
+
+    rig.view->Adopt(UI::DocumentFactory::FromPath(project + "/b.c", false));
+    CHECK(rig.view->FolderPath() == project);
+
+    rig.view->Adopt(UI::DocumentFactory::FromPath(other + "/c.txt", false));
+    CHECK(rig.view->FolderPath() == other);
+
+    rig.view->SetFolder(project);
+    rig.view->Adopt(UI::DocumentFactory::FromPath(project + "/src/a.c", false));
+    CHECK(rig.view->FolderPath() == project);
+    system(("rm -rf '" + root + "'").c_str());
+}
+
+TEST_CASE("code: a file given on the command line sets the folder to its project", "[code]")
+{
+    const std::string root = Folder();
+    mkdir((root + "/src").c_str(), 0755);
+    Write(root + "/CMakeLists.txt", "");
+    Write(root + "/src/a.c", "int a;\n");
+    Rig rig;
+    rig.Start({root + "/src/a.c"});
+    CHECK(rig.view->FolderPath() == root);
+    system(("rm -rf '" + root + "'").c_str());
 }

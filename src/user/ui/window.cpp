@@ -186,6 +186,12 @@ void Window::ShowSaveDialog(const FileDialogOptions& options,
     ShowFileDialog(*this, options, true, std::move(done));
 }
 
+void Window::ShowFolderDialog(const FileDialogOptions& options,
+                              std::function<void(const std::string&)> done)
+{
+    UI::ShowFolderDialog(*this, options, std::move(done));
+}
+
 bool Window::DialogOpen() const
 {
     return m_dialogs->Open();

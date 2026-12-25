@@ -138,8 +138,10 @@ class FileDialog : public std::enable_shared_from_this<FileDialog>
 {
 public:
     FileDialog(Window& window, const FileDialogOptions& options, bool save,
-               std::function<void(std::unique_ptr<Document>)> done)
+               std::function<void(std::unique_ptr<Document>)> done,
+               std::function<void(const std::string&)> folder_done = nullptr)
         : m_window(window), m_options(options), m_save(save), m_done(std::move(done)),
+          m_folder_done(std::move(folder_done)),
           m_files(options.files != nullptr ? *options.files : SystemDocumentFiles())
     {
         if (m_options.home.empty())
@@ -149,7 +151,7 @@ public:
         }
         if (m_options.title.empty())
         {
-            m_options.title = save ? "Save" : "Open";
+            m_options.title = m_folder_done ? "Open Folder" : save ? "Save" : "Open";
         }
     }
 
@@ -210,8 +212,10 @@ public:
 
         std::vector<DialogButton> buttons;
         buttons.push_back({"Cancel", ButtonKind::Default, [self] { self->Finish(nullptr); }});
-        buttons.push_back(
-            {m_save ? "Save" : "Open", ButtonKind::Primary, [self] { self->Chosen(); }});
+        buttons.push_back({m_save          ? "Save"
+                           : m_folder_done ? "Choose"
+                                           : "Open",
+                           ButtonKind::Primary, [self] { self->Chosen(); }});
         DialogContent content;
         content.widget = std::move(pane);
         content.size = {DialogWidth, DialogHeight};
@@ -345,6 +349,10 @@ private:
             {
                 m_list->AddItem(text, GlyphId::Folder);
             }
+            else if (m_folder_done)
+            {
+                continue;
+            }
             else
             {
                 if (!m_options.extensions.empty() &&
@@ -369,6 +377,11 @@ private:
         else if (m_lister->More())
         {
             SetStatus("This folder has more names than are shown.");
+        }
+        else if (m_folder_done)
+        {
+            SetStatus("Choose picks this folder: " +
+                      DisplayFileName(m_folder, 4 * FileDialogNameBytes));
         }
         else if (m_shown.empty())
         {
@@ -419,6 +432,10 @@ private:
         {
             SetStatus("That cannot be opened.");
         }
+        else if (m_folder_done)
+        {
+            SetStatus("That is a file, not a folder.");
+        }
         else if (m_save)
         {
             m_name->SetText(DisplayFileName(entry.name, FileDialogSaveNameBytes));
@@ -437,6 +454,10 @@ private:
         if (m_lister == nullptr)
         {
             return false;
+        }
+        if (m_folder_done)
+        {
+            return true;
         }
         if (m_save)
         {
@@ -488,6 +509,19 @@ private:
     void Chosen()
     {
         std::string name;
+        if (m_folder_done)
+        {
+            const std::string chosen = m_folder;
+            Place() = chosen;
+            m_lister.reset();
+            StopTimer();
+            m_list = nullptr;
+            m_path = nullptr;
+            m_status = nullptr;
+            m_ok = nullptr;
+            FinishFolder(chosen);
+            return;
+        }
         if (m_save)
         {
             name = NameTyped();
@@ -537,8 +571,24 @@ private:
             [self] { self->Finish(nullptr); });
     }
 
+    void FinishFolder(const std::string& path)
+    {
+        StopTimer();
+        std::function<void(const std::string&)> done = std::move(m_folder_done);
+        m_folder_done = nullptr;
+        if (done)
+        {
+            done(path);
+        }
+    }
+
     void Finish(std::unique_ptr<Document> document)
     {
+        if (m_folder_done)
+        {
+            FinishFolder("");
+            return;
+        }
         StopTimer();
         std::function<void(std::unique_ptr<Document>)> done = std::move(m_done);
         m_done = nullptr;
@@ -576,6 +626,7 @@ private:
     FileDialogOptions m_options;
     bool m_save;
     std::function<void(std::unique_ptr<Document>)> m_done;
+    std::function<void(const std::string&)> m_folder_done;
     DocumentFiles& m_files;
     std::string m_folder;
     std::string m_picked;
@@ -644,6 +695,19 @@ void ShowFileDialog(Window& window, const FileDialogOptions& options, bool save,
     }
 #endif
     std::make_shared<FileDialog>(window, options, save, std::move(done))->Show();
+}
+
+void ShowFolderDialog(Window& window, const FileDialogOptions& options,
+                      std::function<void(const std::string&)> done)
+{
+#ifndef FEATHEROS_DOCUMENT_HOST_USER
+    if (options.files == nullptr && UsesPortal())
+    {
+        done("");
+        return;
+    }
+#endif
+    std::make_shared<FileDialog>(window, options, false, nullptr, std::move(done))->Show();
 }
 
 } // namespace FeatherOS::UI

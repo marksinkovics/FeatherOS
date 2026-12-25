@@ -165,6 +165,8 @@ private:
     void Guard(size_t index, const std::function<void()>& proceed);
     void ChooseName(const std::function<void()>& proceed);
     void OpenDialog();
+    void OpenFolderDialog();
+    void FollowFile(const std::string& path);
     void Remove(size_t index);
     void CloseAll();
     bool AnyDirty() const;
