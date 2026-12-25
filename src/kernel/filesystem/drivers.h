@@ -53,6 +53,9 @@ bool SourceOnEjectedDisk(const char* source);
 const char* SourceOf(const Driver* driver);
 // The source of the first open volume whose label is exactly label, or null.
 const char* SourceWithLabel(std::string_view label);
+// Writes "source=label " for every open volume with a label (dead ones marked) into out, cut at
+// capacity; returns the length. For the warning when a LABEL= mount finds nothing.
+size_t DescribeLabels(char* out, size_t capacity);
 // After the VFS removed driver's mount: a dead volume's slot is freed.
 void Unmounted(Driver* driver);
 // The boot disk's partitions that may hold a filesystem, in Partition::Find's order, at most

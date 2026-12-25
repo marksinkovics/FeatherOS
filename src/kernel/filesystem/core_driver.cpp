@@ -332,6 +332,18 @@ bool CoreDriver::Summarize(const FeatherDisk::BlockDevice& disk, Summary* summar
     return true;
 }
 
+bool CoreDriver::SummarizeAny(Summary* summary) const
+{
+    Sync::SpinLockGuard guard(identity_lock);
+    if (identity.disk == nullptr)
+    {
+        return false;
+    }
+    *summary = {identity.range.first_sector, identity.range.sector_count, identity.range.number,
+                identity.type_name, identity.label};
+    return true;
+}
+
 bool CoreDriver::HasLabel(std::string_view label) const
 {
     Sync::SpinLockGuard guard(identity_lock);

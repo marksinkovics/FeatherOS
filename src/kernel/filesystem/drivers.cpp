@@ -958,12 +958,53 @@ const char* SourceWithLabel(std::string_view label)
 {
     for (CoreDriver& volume : volume_drivers)
     {
-        if (volume.HasLabel(label))
+        // A dead or ejecting volume cannot be mounted, and one without a name must not hide a
+        // later volume with the same label.
+        if (volume.HasLabel(label) && !volume.Dead() && !volume.Ejecting())
         {
-            return SourceOf(&volume);
+            const char* const source = SourceOf(&volume);
+            if (source != nullptr)
+            {
+                return source;
+            }
         }
     }
     return nullptr;
+}
+
+size_t DescribeLabels(char* out, size_t capacity)
+{
+    if (capacity == 0)
+    {
+        return 0;
+    }
+    size_t used = 0;
+    out[0] = '\0';
+    for (CoreDriver& volume : volume_drivers)
+    {
+        const char* const source = SourceOf(&volume);
+        CoreDriver::Summary summary;
+        if (source == nullptr || !volume.SummarizeAny(&summary) || summary.label.length == 0)
+        {
+            continue;
+        }
+        char label[(FeatherDisk::MaximumLabelLength * 4) + 2];
+        EscapeLabel(summary.label.View(), label, sizeof(label));
+        char entry[Drivers::MaximumSourceLength + sizeof(label) + 8];
+        if (!String::FormatTo(entry, sizeof(entry), "{}={}{} ", source, label,
+                              volume.Dead() ? "(dead)" : ""))
+        {
+            continue;
+        }
+        const size_t length = std::char_traits<char>::length(entry);
+        if (used + length + 1 > capacity)
+        {
+            break;
+        }
+        std::copy(entry, entry + length + 1, out + used);
+        used += length;
+    }
+    return used;
 }
 
 void AttachStorage()

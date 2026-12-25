@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <string_view>
 
 namespace FeatherOS::VFS
@@ -52,6 +53,8 @@ constexpr BuiltIn BuiltIns[] = {
 constinit Sync::SpinLock mount_lock;
 constinit MountTable mounts GUARDED_BY(mount_lock);
 constinit TypeRegistry types GUARDED_BY(mount_lock);
+constinit KLogger logger;
+constexpr uint32_t MaximumMissLines = 4;
 
 static_assert(TypeRegistry::Capacity >= sizeof(BuiltIns) / sizeof(BuiltIns[0]) +
                                             Filesystem::Drivers::MaximumVolumes +
@@ -751,9 +754,21 @@ MountResult Mount(const char* type, const char* source, const char* point,
     constexpr std::string_view LabelPrefix = "LABEL=";
     if (std::string_view(source).starts_with(LabelPrefix))
     {
+        const char* const wanted = source + LabelPrefix.size();
         source = Filesystem::Drivers::SourceWithLabel(source + LabelPrefix.size());
         if (source == nullptr)
         {
+            // init's mount waits by retrying, so only the first few misses are worth a line.
+            static std::atomic<uint32_t> misses{0};
+            char labels[200];
+            Filesystem::Drivers::DescribeLabels(labels, sizeof(labels));
+            char line[sizeof(labels) + 64];
+            if (misses.fetch_add(1, std::memory_order_relaxed) < MaximumMissLines &&
+                String::FormatTo(line, sizeof(line), "Mount: no volume labelled {}; open: {}",
+                                 wanted, labels))
+            {
+                logger.Warning(line);
+            }
             return MountResult::NotFound;
         }
     }
@@ -762,6 +777,15 @@ MountResult Mount(const char* type, const char* source, const char* point,
     {
         Sync::SpinLockGuard guard(mount_lock);
         first = FindMountableLocked(type, source, point, &driver);
+    }
+    if (first == MountResult::Busy)
+    {
+        char line[128];
+        if (String::FormatTo(line, sizeof(line),
+                             "Mount: {} on {}: the volume or the point is taken", source, point))
+        {
+            logger.Warning(line);
+        }
     }
     if (first != MountResult::Done)
     {
@@ -837,8 +861,6 @@ MountResult Unmount(const char* point)
 
 namespace
 {
-
-constinit KLogger logger;
 
 struct DiskMounts
 {

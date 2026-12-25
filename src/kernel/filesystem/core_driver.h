@@ -71,6 +71,8 @@ public:
     };
     // The volume held on disk; false for any other; not under the volume lock.
     bool Summarize(const FeatherDisk::BlockDevice& disk, Summary* summary) const;
+    // The same for whichever disk the volume is open on; false while it is empty.
+    bool SummarizeAny(Summary* summary) const;
     // Whether the volume is open and its label is exactly label; not under the volume lock.
     bool HasLabel(std::string_view label) const;
     // The disk is gone: from now on every operation fails with EIO before reaching the core and
