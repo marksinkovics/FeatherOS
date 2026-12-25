@@ -103,6 +103,14 @@ partition_mib=$(((file_bytes * 11 / 10 + 1048575) / 1048576 + 8))
 if [ "$partition_mib" -lt 64 ]; then
     partition_mib=64
 fi
+# A fixed ESP size keeps the layout the same across rebuilds, so write_usb_stick.sh --update works.
+esp_min="${ESP_MIB:-0}"
+if [ "$esp_min" -eq 0 ] && [ -n "${DEV_STICK:-}" ]; then
+    esp_min=256
+fi
+if [ "$partition_mib" -lt "$esp_min" ]; then
+    partition_mib=$esp_min
+fi
 partition_sectors=$((partition_mib * 2048))
 log_sectors=$((LOG_MIB * 2048))
 log_first=$((2048 + partition_sectors))
