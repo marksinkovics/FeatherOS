@@ -31,15 +31,20 @@ SECTIONS
         *(.rela.dyn .rela.*)
     } :rodata
 
-    /* libunwind's bare-metal path reads these; no .eh_frame_hdr, so it searches the table
-       linearly. */
+    /* libunwind's bare-metal path reads these. */
     .eh_frame : {
         __eh_frame_start = .;
         KEEP(*(.eh_frame))
         __eh_frame_end = .;
     } :rodata
-    PROVIDE_HIDDEN(__eh_frame_hdr_start = 0);
-    PROVIDE_HIDDEN(__eh_frame_hdr_end = 0);
+    /* Plain assignments inside the section: lld only emits load-time relocations for GOT slots
+       of symbols it sees as section-relative while scanning, which a ternary is not. Without
+       --eh-frame-hdr the section is empty and libunwind ignores a zero-length index. */
+    .eh_frame_hdr : {
+        __eh_frame_hdr_start = .;
+        KEEP(*(.eh_frame_hdr))
+        __eh_frame_hdr_end = .;
+    } :rodata
 
     .dynsym : {
         *(.dynsym)

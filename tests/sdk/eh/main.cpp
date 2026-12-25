@@ -362,6 +362,17 @@ int main(int argc, char** argv)
     timespec start{};
     timespec stop{};
     clock_gettime(CLOCK_MONOTONIC, &start);
+    try
+    {
+        Deep(3);
+    }
+    catch (const AppError&)
+    {
+    }
+    clock_gettime(CLOCK_MONOTONIC, &stop);
+    printf("eh-test: first throw took %lld us\n",
+           (stop.tv_sec - start.tv_sec) * 1000000LL + (stop.tv_nsec - start.tv_nsec) / 1000);
+    clock_gettime(CLOCK_MONOTONIC, &start);
     constexpr int Throws = 200;
     for (int round = 0; round < Throws; ++round)
     {

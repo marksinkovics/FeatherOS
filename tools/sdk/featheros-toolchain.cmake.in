@@ -50,7 +50,7 @@ set(CMAKE_CXX_FLAGS_RELEASE_INIT "-O2")
 # desktop toolkit and the programs' shared code, libfeatheros_cxx.a the C++ library's compiled
 # part; the linker takes from them only what a program uses. libfeatheros_eh.a must come before
 # libfeatheros_cxx.a: it carries its own exception.o, which then satisfies std::terminate.
-set(FEATHEROS_SDK_LINK "-pie -Wl,--no-dynamic-linker -Wl,-z,text -Wl,-T,${FEATHEROS_SDK_ROOT}/lib/linker.ld -Wl,-e,_start -Wl,--build-id=none -Wl,-z,max-page-size=0x1000")
+set(FEATHEROS_SDK_LINK "-pie -Wl,--no-dynamic-linker -Wl,-z,text -Wl,--eh-frame-hdr -Wl,-T,${FEATHEROS_SDK_ROOT}/lib/linker.ld -Wl,-e,_start -Wl,--build-id=none -Wl,-z,max-page-size=0x1000")
 set(FEATHEROS_SDK_LIBS "${FEATHEROS_SDK_ROOT}/lib/libfeatheros_user.a ${FEATHEROS_SDK_EH_LIB} ${FEATHEROS_SDK_ROOT}/lib/libfeatheros_cxx.a ${FEATHEROS_SDK_EH_LIB} ${FEATHEROS_SDK_ROOT}/lib/libfeatheros_cxx.a ${FEATHEROS_SDK_ROOT}/lib/libfeatheros_c.a")
 foreach (language C CXX)
     set(CMAKE_${language}_LINK_EXECUTABLE

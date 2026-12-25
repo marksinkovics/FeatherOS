@@ -27,7 +27,7 @@ Not run: the programs only compile and link on the host; the device run is the `
 ## Not done
 
 - `<ranges>`, wide streams, `std::locale` facets.
-- `.eh_frame_hdr` and a binary-searched FDE table: a throw still costs a linear FDE search (about 15 ms at -O0); not measured again.
+- `.eh_frame_hdr`: done, see `l3-eh.md`.
 - `operator new` still returns null without exceptions' runtime; the throwing variant is the one in `libfeatheros_eh.a`.
 - The on-device `clang++` configuration (`clang++.cfg`) is unchanged; programs pass `-fexceptions -frtti` and link `libfeatheros_eh.a` explicitly, as `cxx_eh_device` does.
 - The corpus has not run on the device.

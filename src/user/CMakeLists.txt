@@ -555,7 +555,7 @@ function(featheros_link_program name source)
     target_compile_options(${target} PRIVATE ${FEATHEROS_USER_FLAGS})
     target_include_directories(${target} PRIVATE ${SRCROOT})
     target_link_options(${target} PRIVATE ${FEATHEROS_USER_FLAGS}
-        -Wl,-pie -Wl,--no-dynamic-linker -Wl,-z,text -Wl,-T,${USER_LINKER_SCRIPT}
+        -Wl,-pie -Wl,--no-dynamic-linker -Wl,-z,text -Wl,--eh-frame-hdr -Wl,-T,${USER_LINKER_SCRIPT}
         -Wl,-e,_start -Wl,--build-id=none -Wl,-z,max-page-size=0x1000)
     target_link_libraries(${target} PRIVATE ${ARGN} featheros_user_support featheros_cxx featheros_c)
     set_target_properties(${target} PROPERTIES
@@ -729,7 +729,7 @@ function(featheros_add_full_swift_program entry)
     set(program ${CMAKE_BINARY_DIR}/programs/${name}-${ARCH}.elf)
     add_custom_command(
         OUTPUT ${program}
-        COMMAND ${FEATHEROS_SWIFT_LLD} -pie --no-dynamic-linker -z text -T ${USER_LINKER_SCRIPT}
+        COMMAND ${FEATHEROS_SWIFT_LLD} -pie --no-dynamic-linker -z text --eh-frame-hdr -T ${USER_LINKER_SCRIPT}
             -e _start --build-id=none -z max-page-size=0x1000 --gc-sections
             ${FEATHEROS_SWIFT_FULL_LINK_FLAGS}
             ${object} ${cxx_objects} $<TARGET_OBJECTS:featheros_crt0>

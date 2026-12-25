@@ -28,7 +28,9 @@ def Response(level):
     text = text.replace("-fno-exceptions -fno-rtti", "-fexceptions -frtti")
     head, tail = LINK_RESPONSE_FILE.split("/opt/lib/libfeatheros_cxx.a\n")
     link = (
-        head.replace("/opt/work/hello", "/opt/work/eh")
+        head.replace("/opt/work/hello", "/opt/work/eh").replace(
+            "-z text\n", "-z text --eh-frame-hdr\n", 1
+        )
         + "/opt/lib/libfeatheros_eh.a\n/opt/lib/libfeatheros_cxx.a\n"
         + tail
     )
@@ -37,7 +39,7 @@ def Response(level):
 
 class ClangxxEh(ClangxxBase):
     image_name = "clangxx-eh.img"
-    version = "clangxx-eh-disk-v2"
+    version = "clangxx-eh-disk-v5"
     pages_variable = "CLANGXX_EH_PAGES"
     link_pages_variable = "CLANGXX_EH_LINK_PAGES"
     default_pages = PAGES

@@ -135,6 +135,7 @@ DEV_UX_COMMON = """-O1
 -Wl,-pie
 -Wl,--no-dynamic-linker
 -Wl,-z,text
+-Wl,--eh-frame-hdr
 -Wl,-e,_start
 -Wl,--build-id=none
 -Wl,-z,max-page-size=0x1000
