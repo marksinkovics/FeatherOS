@@ -2,7 +2,11 @@
 
 **Status:** proposal, 2026-12-17, revised the same day. Nothing is scheduled or decided. Sizes: S (about one session), M (two to four), L (five or more), as in `docs/plans/gui-plan.md`; they are estimates.
 
-## Where it stands (2026-12-18)
+## Where it stands (2026-12-24)
+
+All of the following lives on `feat/on-device-dev`, not on `main`. Built since 2026-12-18: H2/H3 (SDK, `feather`), L2, L3, L4 stages 0-4, D1, D2, D4 (zlib, git), D5, D8, R4, B1 make, B2 CMake 3.31, binary tools, userland audit tools, the `code` editor E0-E5, D7 stages 1-2 (entropy, TLS, `fetch` https), lazy ELF loading, parallel builds; records in `docs/status.md` and the plans named there. Full matrix 464/470 on the first run, the 6 failures passed alone (flakes 199, 22, 313, 473 on aarch64; 860, 879 on x86-64). Not verified: hardware, `tools/weekly.sh` on the branch. Open: debugger/ptrace, `clangd`, git over https/ssh, D7 SSH, E3 `feather.build`, Swift limits (770/771, 774/775 placeholders), `<ranges>`, `.eh_frame_hdr`, H1 installable apps. The sections below are the original proposal (2026-12-18).
+
+### Original state (2026-12-18)
 
 - **Done, on branch `feat/on-device-prep`** (worktree `../FeatherOS-ondevice`, cut from `main` at e4738e24, four commits, not merged): R1 (per-spawn page limit up to 1 GiB, needs the Identity right, `posix_spawnattr_setpagelimit_np`), 8 MiB stack region per thread, 16 KiB environment and command line with 128 arguments, libc stubs (`wait4`, `getrusage`, `gethostname`, `fcntl` locks, `sigaltstack`, `SA_SIGINFO`, `<dlfcn.h>`, `mprotect` as `ENOSYS`, `RLIMIT_*`, `<endian.h>`, popcount), and the smoke case `HEADROOM_TEST` (matrix 226, 227; number 226 is also `226_x86_64_shell_ui_1080p`, renumber before merging). The commit messages are in `git log` there.
 - **Verified:** lint, 6769 unit tests, SECURITY and HEADROOM on both architectures. **Not verified:** the full matrix, SHELL (x86-64 SHELL `dmesg` failed on `main` since 16145bf2 because `FIRST_LINES` lacked the `EC: not used` line; `tools/smoke/cases/shell/dmesg.py` now has the lines per architecture, uncommitted on `main`, not yet run), the Release build, large page limits as a non-root user (capped at half of physical frames). Commits 1 to 3 were not built alone.
