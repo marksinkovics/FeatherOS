@@ -11,6 +11,7 @@ An app built with the SDK can be installed without rebuilding the system image: 
 - `.app` files are read from one folder, `--apps DIR` (default `/system/apps`), by the desktop (`desktop_main.cpp`), the shell (`shell_main.cpp`, `desktop/shell/shell_app.h`), the portal (`desktop/portal/portal_main.cpp`), Settings (Privacy pane) and Task Manager (`D::Session::DirectorySource`). Each takes a single folder.
 - `confined=yes` is the default in the shipped `.app` files; the portal grants confined apps folders and Full Disk Access (`docs/design/folder-grants.md`).
 - The wire protocol has `Wire::Version` (16, `user/desktop/wire/messages.h`); the client checks the welcome (`connection.cpp`) and the compositor answers `BadVersion`. So the version check the plan asks for exists on both sides; what is missing is an app's declared minimum.
+- The SDK and the dev stick carry the C++ toolkit (`include/user/ui`, `lib/libfeatheros_user.a`), so a window app builds on the device with `c++ -DARCH_x86_64 -fno-exceptions -fno-rtti main.cpp /opt/lib/libfeatheros_user.a`: `tools/usb_projects/hello-ui-cpp`. The Swift one, `hello-ui-swift`, calls `swift-frontend` and `ld.lld` through response files because `swiftc` has no C++ interoperability option. Both only run under the desktop; the stick's compositor has no `uitest` role (test builds only), so QEMU drives them in matrix 622, 756 and 772. Missing for a comfortable C++ UI app: a CMake package (`find_package(FeatherOS)`) that sets the flags and the library, and `swiftc` flags for interoperability.
 
 ## Proposal
 

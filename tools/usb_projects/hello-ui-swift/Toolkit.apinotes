@@ -1,0 +1,33 @@
+---
+Name: Toolkit
+Namespaces:
+- Name: FeatherOS
+  Namespaces:
+  - Name: UI
+    Tags:
+    - Name: Application
+      SwiftImportAs: reference
+      SwiftRetainOp: immortal
+      SwiftReleaseOp: immortal
+    - Name: Window
+      SwiftImportAs: reference
+      SwiftRetainOp: immortal
+      SwiftReleaseOp: immortal
+    - Name: Widget
+      SwiftImportAs: reference
+      SwiftRetainOp: immortal
+      SwiftReleaseOp: immortal
+  - Name: Desktop
+    Tags:
+    - Name: Peer
+      SwiftImportAs: reference
+      SwiftRetainOp: immortal
+      SwiftReleaseOp: immortal
+    - Name: SocketPeer
+      SwiftImportAs: reference
+      SwiftRetainOp: immortal
+      SwiftReleaseOp: immortal
+    - Name: Connection
+      SwiftImportAs: reference
+      SwiftRetainOp: immortal
+      SwiftReleaseOp: immortal

@@ -1,0 +1,4 @@
+rule cxx
+  command = c++ -DARCH_x86_64 -fno-exceptions -fno-rtti $in /opt/lib/libfeatheros_user.a -o $out
+
+build hello: cxx main.cpp

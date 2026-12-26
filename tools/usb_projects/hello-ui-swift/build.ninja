@@ -1,0 +1,8 @@
+rule compile
+  command = swift-frontend @compile.rsp
+
+rule link
+  command = ld.lld @link.rsp
+
+build hello.o: compile main.swift | toolkit.h module.modulemap Toolkit.apinotes compile.rsp
+build hello: link hello.o | link.rsp

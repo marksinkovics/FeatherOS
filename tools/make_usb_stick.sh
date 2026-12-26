@@ -12,8 +12,9 @@
 # DEV_STICK=1 makes the stick a development stick (TOOLS_MIB defaults to 3072): the tools above
 # plus make, ninja, cmake (with its share/), git, ssh and ssh-keygen (SSH_IMPL, default dropbear;
 # the dropbear action builds them) and swift-frontend with the full-Swift runtime
-# (swiftc), the `cc`/`c++`/`swiftc` names in /opt/dev (--dev-ux) and the sample projects of
-# tools/usb_projects/ in /opt/work, owned by uid 1000 (the desktop user). CLANGD=1 adds clangd
+# (swiftc), the `cc`/`c++`/`swiftc` names in /opt/dev (--dev-ux), the toolkit headers and
+# libfeatheros_user.a, and the sample projects of tools/usb_projects/ in /opt/work, owned by uid
+# 1000 (the desktop user). CLANGD=1 adds clangd
 # (about 50 MB, /opt/bin/clangd; ./build.sh --arch x86_64 clangd), which the code app starts for
 # diagnostics when the file exists; without it the code app falls back to the check on save.
 #
@@ -301,6 +302,11 @@ if [ "$TOOLS_MIB" -ne 0 ]; then
             --swift-embedded-module "$BUILD_DIR/src/user/swift_stdlib/module"
             --swift-full-dir "$BUILD_DIR/src/user/swift_runtime"
             --swift-toolchain "$swift_usr" --swift-cxx)
+        # The toolkit (headers and libfeatheros_user.a, debug info stripped) for hello-ui-cpp and hello-ui-swift.
+        if [ -f "$BUILD_DIR/sdk/lib/libfeatheros_user.a" ]; then
+            tools_args+=(--sdk-toolkit)
+            command -v x86_64-elf-strip >/dev/null && tools_args+=(--strip-tool "$(command -v x86_64-elf-strip)")
+        fi
     fi
     python3 "$SCRIPT_DIR/create_toolchain_disk.py" "$tools_volume" --size-mib "$TOOLS_MIB" \
         ${tools_args[@]+"${tools_args[@]}"} --volume-only --version "${TOOLS_VERSION:-toolchain-disk-v1}"

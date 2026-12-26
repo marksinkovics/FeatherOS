@@ -1,0 +1,15 @@
+--mmap-output-file -pie --no-dynamic-linker -z text
+-T /opt/lib/linker.ld -e _start --gc-sections
+--build-id=none -z max-page-size=0x1000 --no-dependent-libraries
+-o hello hello.o /opt/lib/crt0.o
+/opt/lib/swift-full/stdlib_public_runtime_SwiftRT-ELF-WASM.o
+/opt/lib/swift-full/Swift.o /opt/lib/swift-full/SwiftOnoneSupport.o
+--start-group
+/opt/lib/swift-full/libfeatheros_swift_full_cxx.a
+/opt/lib/swift-full/libfeatheros_swift_full_cxx_stdlib.a
+/opt/lib/libfeatheros_user.a
+/opt/lib/swift-full/libfeatheros_swift_full_string_processing.a
+/opt/lib/swift-full/libfeatheros_swift_full_concurrency.a
+/opt/lib/swift-full/libfeatheros_swift_runtime.a
+/opt/lib/libfeatheros_cxx.a /opt/lib/libfeatheros_c.a
+--end-group

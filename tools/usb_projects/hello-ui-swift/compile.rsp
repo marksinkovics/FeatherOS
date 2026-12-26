@@ -1,0 +1,11 @@
+-frontend -c main.swift -o hello.o -target x86_64-unknown-none-elf
+-resource-dir /opt/lib/swift -wmo -runtime-compatibility-version none
+-disable-stack-protector -module-name hello -Onone
+-I /opt/swift -I /opt/lib/swift/full
+-Xcc -I/opt/include -Xcc -ffreestanding -Xcc -D__featheros__ -Xcc -DARCH_x86_64
+-Xcc -nostdinc++ -Xcc -isystem/opt/include/c++ -I /opt/swift-cxx
+-Xcc -fmodule-map-file=/opt/lib/swift/embedded/libcxxshim.modulemap
+-cxx-interoperability-mode=default -Xcc -std=gnu++23 -Xcc -fno-exceptions
+-Xcc -fno-rtti -I .
+-disable-autolink-library swiftCxx -disable-autolink-library swiftCxxStdlib
+-module-cache-path /opt/work/.swift-module-cache

@@ -174,7 +174,7 @@ tools/write_usb_stick.sh --list
 tools/write_usb_stick.sh --image build/x86_64/featheros-usb.img diskN
 ```
 
-`DEV_STICK=1` sets `TOOLS_MIB=3072` and puts on `/opt` (the FEATHERTOOLS partition, which keeps what you write across reboots): clang and `c++`, ld.lld, the SDK and libc++, llvm-ar/mc and the binary tools, make, ninja, cmake, git, swift-frontend with the full-Swift modules and runtime (`swiftc`), and `/opt/work/hello-cpp` and `/opt/work/hello-swift` from `tools/usb_projects/`, owned by uid 1000. `write_usb_stick.sh` verifies by reading the stick back (a few minutes for 3.3 GiB); `--no-verify` skips that (the image's hash is computed while `dd` writes, so the read-back is the only wait left; unmeasured on a real stick).
+`DEV_STICK=1` sets `TOOLS_MIB=3072` and puts on `/opt` (the FEATHERTOOLS partition, which keeps what you write across reboots): clang and `c++`, ld.lld, the SDK and libc++, llvm-ar/mc and the binary tools, make, ninja, cmake, git, swift-frontend with the full-Swift modules and runtime (`swiftc`), the toolkit (`/opt/include/user`, `/opt/lib/libfeatheros_user.a`, debug info stripped), and `/opt/work/hello-cpp`, `hello-swift`, `hello-cmake`, `hello-ui-cpp` and `hello-ui-swift` from `tools/usb_projects/`, owned by uid 1000. `write_usb_stick.sh` verifies by reading the stick back (a few minutes for 3.3 GiB); `--no-verify` skips that (the image's hash is computed while `dd` writes, so the read-back is the only wait left; unmeasured on a real stick).
 
 Update instead of a full flash, in seconds:
 
@@ -189,7 +189,9 @@ On the laptop, in order:
 1. Boot the default (desktop) entry. If USB, the keyboard or the screen fail, try the words of `docs/hardware.md` section 3 (`usb=poll`, `ps2=off`, `usb=off`, `usbhid=report`) or the text entry; `SCREEN=1366x768` at build time if `auto` shows nothing.
 2. Open `code` (Quill, Super+Space), open `/opt/work/hello-cpp/main.cpp`, press Build, then Run: prints `hello from FeatherOS C++` and `sum of squares 1..10 = 385`.
 3. The same with `/opt/work/hello-swift/main.swift`: the Swift build takes about a minute and prints `hello from FeatherOS Swift`.
-4. In a terminal: `cd /opt/work/hello-cpp; make; ./hello`, `cc`, `c++`, `swiftc main.swift -o hello`, `git init`, `ninja`, `cmake -G Ninja -S . -B build`.
-5. `sudo hwreport --save` writes the logs to the FEATHERLOG partition; send `logs/`.
+4. CMake: open the folder `/opt/work/hello-cmake` (File > Open Folder) or `app/main.cpp`, Build (configures `build/`, then ninja), Run starts `build/hello_cmake`: `hello from FeatherOS CMake`, three `... area N` lines (9, 10, 8), `total area 27`, `largest strip`. Clean removes `build/`. In a terminal: `cmake -G Ninja -S . -B build && ninja -C build && ./build/hello_cmake`.
+5. Windows: open `/opt/work/hello-ui-cpp/main.cpp` (a few minutes to build) and `/opt/work/hello-ui-swift/main.swift` (several minutes, up to about 400 MB), Build, Run. A window opens with the label `Hello from FeatherOS C++` or `... Swift` and a Click button; each click shows `Clicked N times`. In a text console `./hello` says it cannot connect to the compositor. The Swift project calls `swift-frontend @compile.rsp` and `ld.lld @link.rsp` itself (`swiftc` has no C++ interoperability), and names the x86-64 target.
+6. In a terminal: `cd /opt/work/hello-cpp; make; ./hello`, `cc`, `c++`, `swiftc main.swift -o hello`, `git init`, `ninja`, `cmake -G Ninja -S . -B build`.
+7. `sudo hwreport --save` writes the logs to the FEATHERLOG partition; send `logs/`.
 
-QEMU check: `USB_STICK_TEST=ON X86_UEFI=ON USB_STICK_PART=dev QEMU_MEMORY=4G ./build.sh --arch x86_64 test`.
+QEMU check: `USB_STICK_TEST=ON X86_UEFI=ON USB_STICK_PART=dev QEMU_MEMORY=4G ./build.sh --arch x86_64 test` (builds all five projects; runs hello-cpp, hello-swift and hello-cmake; the two window projects are built and started without a desktop, where they say they found no compositor: the stick's compositor has no `uitest` role, so the windows are only tested by matrix 622, 756 and 772).

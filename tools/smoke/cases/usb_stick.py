@@ -592,6 +592,12 @@ class UsbStickClang(UsbStick):
 
 
 DEV_DONE = "stick-dev-done"
+# The stick's compositor is not a test build (no uitest role), so the window
+# programs run without a desktop and say that they found no compositor.
+UI_PROJECTS = (
+    ("hello-ui-cpp", "hello-ui-cpp: cannot connect to the compositor"),
+    ("hello-ui-swift", "hello-ui-swift: no compositor"),
+)
 DEV_INPUT = "\n".join(
     [
         "sleep 2",
@@ -609,6 +615,18 @@ DEV_INPUT = "\n".join(
         "cmake -G Ninja -S . -B build",
         "ninja -C build",
         "./build/hello",
+        "cd /opt/work/hello-cmake",
+        "cmake -G Ninja -S . -B build",
+        "ninja -C build",
+        "./build/hello_cmake",
+        "cd /opt/work/hello-ui-cpp",
+        "make",
+        "cd /opt/work/hello-ui-swift",
+        "ninja",
+        "cd /opt/work/hello-ui-cpp",
+        "./hello",
+        "cd /opt/work/hello-ui-swift",
+        "./hello",
         f"echo {DEV_DONE}",
         "",
     ]
@@ -617,19 +635,24 @@ DEV_EXPECTED = (
     "hello from FeatherOS C++",
     "hello from FeatherOS Swift",
     "sum of squares 1..10 = 385",
+    "hello from FeatherOS CMake",
+    "total area 27",
+    "largest strip",
 )
 
 
 class UsbStickDev(UsbStick):
-    """DEV_STICK=1: the stick with the whole toolchain and the two sample
-    projects; make builds both and ninja and cmake build the C++ one, on the
-    device."""
+    """DEV_STICK=1: the stick with the whole toolchain and the sample
+    projects; make builds hello-cpp and hello-swift, ninja and cmake build
+    the C++ one, cmake builds hello-cmake, and the two window projects are
+    built (they only start: no desktop), on the device."""
 
     timeout = 3600
     build_environment = {"DEV_STICK": "1", "TOOLS_VERSION": "stick-dev-v1"}
     passed = (
         "booted from the stick and built and ran hello-cpp (make, ninja, "
-        "cmake) and hello-swift (make) on its tools partition"
+        "cmake), hello-swift (make), hello-cmake, and built the two window "
+        "projects on its tools partition"
     )
 
     def Script(self, session):
@@ -657,6 +680,9 @@ class UsbStickDev(UsbStick):
                 return f"the session lacks '{text}'{result.limit_note}"
         if output.count("\nhello from FeatherOS C++") < 3:
             return f"hello-cpp did not run three times{result.limit_note}"
+        for _, message in UI_PROJECTS:
+            if f"\n{message}" not in output:
+                return f"the session lacks '{message}'{result.limit_note}"
         self.image.unlink(missing_ok=True)
         self.pristine.unlink(missing_ok=True)
         return None
