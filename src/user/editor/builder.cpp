@@ -36,17 +36,23 @@ std::string BuildPlan::Chip() const
     return Runnable() ? name + " . " + file : note;
 }
 
-BuildPlan DetectBackend(const std::string& folder, const ExistsFn& exists)
+BuildPlan DetectBackend(const std::string& folder, const ExistsFn& exists, const NewerFn& newer)
 {
     BuildPlan plan;
     auto has = [&](const char* name) { return exists(folder + "/" + name); };
     if (has("build.ninja"))
     {
-        plan = {Backend::Ninja, "ninja", "build.ninja", {"ninja", "-C", folder}, {}};
+        plan.backend = Backend::Ninja;
+        plan.name = "ninja";
+        plan.file = "build.ninja";
+        plan.argv = {"ninja", "-C", folder};
     }
     else if (has("Makefile"))
     {
-        plan = {Backend::Make, "make", "Makefile", {"make", "-C", folder}, {}};
+        plan.backend = Backend::Make;
+        plan.name = "make";
+        plan.file = "Makefile";
+        plan.argv = {"make", "-C", folder};
     }
     else if (has("feather.build"))
     {
@@ -57,9 +63,18 @@ BuildPlan DetectBackend(const std::string& folder, const ExistsFn& exists)
     }
     else if (has("CMakeLists.txt"))
     {
+        const std::string build = folder + "/build";
         plan.backend = Backend::CMake;
+        plan.name = "cmake";
         plan.file = "CMakeLists.txt";
-        plan.note = "CMake not available yet";
+        plan.argv = {"ninja", "-C", build};
+        plan.directory = build;
+        plan.clean_path = build;
+        const bool configured = exists(build + "/build.ninja");
+        if (!configured || (newer && newer(folder + "/CMakeLists.txt", build + "/build.ninja")))
+        {
+            plan.prepare = {"cmake", "-G", "Ninja", "-S", folder, "-B", build};
+        }
     }
     else
     {
@@ -103,6 +118,28 @@ RunTarget ResolveRunTarget(const std::string& folder, const ReadFn& read, const 
         {
             target.argv = {ResolvePath(folder, name)};
             return target;
+        }
+    }
+    if (read(folder + "/build/build.ninja", &text))
+    {
+        // `build app: CXX_EXECUTABLE_LINKER__app_Debug objects...`
+        size_t at = 0;
+        while ((at = text.find("_EXECUTABLE_LINKER__", at)) != std::string::npos)
+        {
+            const size_t begin = text.rfind('\n', at);
+            const size_t line = begin == std::string::npos ? 0 : begin + 1;
+            const size_t colon = text.find(':', line);
+            at += 1;
+            if (text.compare(line, 6, "build ") != 0 || colon == std::string::npos || colon > at)
+            {
+                continue;
+            }
+            const std::string name = Trim(text.substr(line + 6, colon - line - 6));
+            if (!name.empty() && name.find(' ') == std::string::npos)
+            {
+                target.argv = {ResolvePath(folder + "/build", name)};
+                return target;
+            }
         }
     }
     target.error = "no run target: create .code/run";

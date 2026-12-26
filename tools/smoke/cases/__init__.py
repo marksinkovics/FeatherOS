@@ -15,6 +15,7 @@ from smoke.cases.clangxx_opt import ClangxxOpt, ClangxxReal
 from smoke.cases.cmake import Cmake, CmakeC
 from smoke.cases.code_build import CodeBuild
 from smoke.cases.code_check import CodeCheck
+from smoke.cases.code_cmake import CodeCmake
 from smoke.cases.code_editor import CodeEditor
 from smoke.cases.code_lsp import CodeLsp
 from smoke.cases.compositor import Compositor
@@ -447,6 +448,11 @@ SWITCHES = {
         CodeBuild,
         "Build a C project from the code editor on the device, read the "
         "error in Problems, fix it, build again and run the program",
+    ),
+    "code-cmake": (
+        CodeCmake,
+        "Run a CMake project from the code editor on the device: configure "
+        "with cmake -G Ninja, build with ninja, run the first executable",
     ),
     "code-check": (
         CodeCheck,

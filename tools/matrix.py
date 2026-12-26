@@ -75,6 +75,7 @@ TOGGLES = (
     "CODE_BUILD_TEST",
     "CODE_CHECK_TEST",
     "CODE_LSP_TEST",
+    "CODE_CMAKE_TEST",
     "DEV_UX_TEST",
     "BINTOOLS_TEST",
     "CODE_EDITOR_TEST",
@@ -985,6 +986,8 @@ CASES = [
     *Both(800, "code_editor", CODE_EDITOR_TEST=ON),
     *Both(802, "code_build", CODE_BUILD_TEST=ON),
     # code editor: check on save, search, bookmarks, git panel (E4, E5).
+    # code editor: CMake configure, build and run of a project (hello-cpp).
+    *Both(894, "code_cmake", CODE_CMAKE_TEST=ON),
     *Both(808, "code_check", CODE_CHECK_TEST=ON),
     # clang from that disk (L2).
     *Both(612, "clang", CLANG_TEST=ON),
@@ -1353,6 +1356,12 @@ LLVM_TOOL_ACTIONS = (
     ("CMAKE_TEST", "llvm-tools"),
     ("CMAKE_TEST", "ninja"),
     ("CMAKE_TEST", "cmake"),
+    ("CODE_CMAKE_TEST", "sdk"),
+    ("CODE_CMAKE_TEST", "clang"),
+    ("CODE_CMAKE_TEST", "lld"),
+    ("CODE_CMAKE_TEST", "llvm-tools"),
+    ("CODE_CMAKE_TEST", "ninja"),
+    ("CODE_CMAKE_TEST", "cmake"),
     ("CMAKE_C_TEST", "sdk"),
     ("CMAKE_C_TEST", "clang"),
     ("CMAKE_C_TEST", "lld"),

@@ -82,6 +82,7 @@ public:
     // Saves the changed files, then builds, and with `run` runs the project's target after it.
     bool StartBuild(bool run);
     void StopBuild();
+    void CleanBuild();
     Editor::BuildSession& Builds();
     UI::CodeView& Output();
     UI::ListView& Problems();

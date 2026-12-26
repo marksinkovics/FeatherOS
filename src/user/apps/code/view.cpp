@@ -68,22 +68,12 @@ bool PathExists(const std::string& path)
     return stat(path.c_str(), &status) == 0;
 }
 
-bool ReadSmall(const std::string& path, std::string* text)
+bool IsNewer(const std::string& path, const std::string& other)
 {
-    const int file = open(path.c_str(), O_RDONLY);
-    if (file < 0)
-    {
-        return false;
-    }
-    char buffer[512];
-    const ssize_t got = read(file, buffer, sizeof(buffer));
-    close(file);
-    if (got < 0)
-    {
-        return false;
-    }
-    text->assign(buffer, static_cast<size_t>(got));
-    return true;
+    struct stat first;
+    struct stat second;
+    return stat(path.c_str(), &first) == 0 && stat(other.c_str(), &second) == 0 &&
+           first.st_mtime > second.st_mtime;
 }
 
 bool ReadAll(const std::string& path, std::string* text)
@@ -181,7 +171,7 @@ std::string DefaultSessionFile()
 View::View(UI::Window& window, std::function<void()> finish,
            std::function<void(const std::string&)> set_title)
     : m_window(window), m_finish(std::move(finish)), m_set_title(std::move(set_title)),
-      m_tree(ListFolder), m_builds(PathExists, ReadSmall), m_lsp(ReadAll, PathExists),
+      m_tree(ListFolder), m_builds(PathExists, ReadAll, IsNewer), m_lsp(ReadAll, PathExists),
       m_search(ListEntries, ReadAll), m_git_command(Editor::GitStatusCommand())
 {
     m_lsp.SetDiagnosticsHandler(
@@ -627,6 +617,7 @@ void View::BuildMenus()
     build->AddItem("Build", [this] { StartBuild(false); }).shortcut = "Super+B";
     build->AddItem("Run", [this] { StartBuild(true); }).shortcut = "Super+R";
     build->AddItem("Stop", [this] { StopBuild(); }).shortcut = "Super+.";
+    build->AddItem("Clean", [this] { CleanBuild(); });
     UI::MenuModel* view = m_menus.AddMenu("View");
     view->AddItem("Toggle Build Panel", [this] { ToggleBuildPanel(); }).shortcut = "Super+J";
 }
@@ -1320,6 +1311,21 @@ bool View::StartBuild(bool run)
     UpdateBuildPanel();
     CountMarks();
     return started;
+}
+
+void View::CleanBuild()
+{
+    if (m_builds.Active())
+    {
+        return;
+    }
+    m_problem_source = ProblemSource::Build;
+    m_shown_problems = SIZE_MAX;
+    m_shown_output = SIZE_MAX;
+    ShowBuildTab(0);
+    m_builds.Clean(NowMs());
+    m_marked_generation = m_builds.Generation();
+    UpdateBuildPanel();
 }
 
 void View::StopBuild()

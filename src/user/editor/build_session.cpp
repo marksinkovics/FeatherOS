@@ -1,6 +1,9 @@
 #include "build_session.h"
 
+#include <dirent.h>
+#include <errno.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace FeatherOS::Editor
@@ -16,15 +19,15 @@ std::string Seconds(uint64_t ms)
 
 } // namespace
 
-BuildSession::BuildSession(ExistsFn exists, ReadFn read)
-    : m_exists(std::move(exists)), m_read(std::move(read))
+BuildSession::BuildSession(ExistsFn exists, ReadFn read, NewerFn newer)
+    : m_exists(std::move(exists)), m_read(std::move(read)), m_newer(std::move(newer))
 {
 }
 
 void BuildSession::SetFolder(const std::string& folder)
 {
     m_folder = folder;
-    m_plan = DetectBackend(folder, m_exists);
+    m_plan = DetectBackend(folder, m_exists, m_newer);
 }
 
 const std::string& BuildSession::Folder() const
@@ -49,13 +52,8 @@ void BuildSession::Say(const std::string& line, LineKind kind)
     m_diagnostic_of.push_back(SIZE_MAX);
 }
 
-bool BuildSession::Start(bool then_run, uint64_t now_ms)
+void BuildSession::Reset(uint64_t now_ms)
 {
-    if (Active())
-    {
-        return false;
-    }
-    m_plan = DetectBackend(m_folder, m_exists);
     ++m_generation;
     m_output.clear();
     m_partial.clear();
@@ -65,27 +63,110 @@ bool BuildSession::Start(bool then_run, uint64_t now_ms)
     m_errors = m_warnings = m_done = m_total = 0;
     m_truncated = false;
     m_started = m_ended = now_ms;
+}
+
+bool BuildSession::Start(bool then_run, uint64_t now_ms)
+{
+    if (Active())
+    {
+        return false;
+    }
+    m_plan = DetectBackend(m_folder, m_exists, m_newer);
+    Reset(now_ms);
     m_then_run = then_run;
+    m_preparing = !m_plan.prepare.empty();
     if (!m_plan.Runnable())
     {
         Say(m_plan.note, LineKind::Failed);
         m_state = State::Failed;
         return false;
     }
+    return BeginBuild(now_ms);
+}
+
+bool BuildSession::BeginBuild(uint64_t now_ms)
+{
+    const std::vector<std::string>& argv = m_preparing ? m_plan.prepare : m_plan.argv;
     std::string error;
     std::string command;
-    for (const std::string& word : m_plan.argv)
+    for (const std::string& word : argv)
     {
         command += (command.empty() ? "" : " ") + word;
     }
     Say("$ " + command, LineKind::Plain);
-    if (!m_process.Start(m_plan.argv, m_folder, ToolEnvironment(), &error))
+    if (!m_process.Start(argv, m_folder, ToolEnvironment(), &error))
     {
-        Say(error, LineKind::Failed);
-        m_state = State::Failed;
+        Finish(State::Failed, error, now_ms);
         return false;
     }
     m_state = State::Building;
+    return true;
+}
+
+namespace
+{
+
+bool RemoveTree(const std::string& path)
+{
+    struct stat status;
+    if (lstat(path.c_str(), &status) != 0)
+    {
+        return errno == ENOENT;
+    }
+    if (!S_ISDIR(status.st_mode))
+    {
+        return unlink(path.c_str()) == 0;
+    }
+    DIR* dir = opendir(path.c_str());
+    if (dir == nullptr)
+    {
+        return false;
+    }
+    std::vector<std::string> names;
+    while (const dirent* entry = readdir(dir))
+    {
+        const std::string name = entry->d_name;
+        if (name != "." && name != "..")
+        {
+            names.push_back(name);
+        }
+    }
+    closedir(dir);
+    bool ok = true;
+    for (const std::string& name : names)
+    {
+        std::string child = path;
+        child += '/';
+        child += name;
+        ok = RemoveTree(child) && ok;
+    }
+    return rmdir(path.c_str()) == 0 && ok;
+}
+
+} // namespace
+
+bool BuildSession::Clean(uint64_t now_ms)
+{
+    if (Active())
+    {
+        return false;
+    }
+    m_plan = DetectBackend(m_folder, m_exists, m_newer);
+    Reset(now_ms);
+    m_then_run = false;
+    if (m_plan.clean_path.empty() || !m_exists(m_plan.clean_path))
+    {
+        Say("nothing to clean in " + m_folder, LineKind::Failed);
+        m_state = State::Failed;
+        return false;
+    }
+    Say("$ rm -r " + m_plan.clean_path, LineKind::Plain);
+    if (!RemoveTree(m_plan.clean_path))
+    {
+        Finish(State::Failed, "Clean failed: " + m_plan.clean_path, now_ms);
+        return false;
+    }
+    Finish(State::Succeeded, "Cleaned " + m_plan.clean_path, now_ms);
     return true;
 }
 
@@ -174,7 +255,7 @@ void BuildSession::Line(const std::string& line)
     m_kinds.push_back(kind);
     Diagnostic diagnostic;
     size_t index = SIZE_MAX;
-    if (ParseDiagnostic(line, m_folder, &diagnostic))
+    if (ParseDiagnostic(line, m_plan.directory.empty() ? m_folder : m_plan.directory, &diagnostic))
     {
         if (diagnostic.severity == Severity::Error)
         {
@@ -228,13 +309,20 @@ bool BuildSession::Tick(uint64_t now_ms)
         m_partial.clear();
     }
     const int status = m_process.ExitStatus();
+    if (m_state == State::Building && m_preparing && status == 0)
+    {
+        m_preparing = false;
+        BeginBuild(now_ms);
+        return true;
+    }
     if (m_state == State::Building)
     {
         if (status != 0)
         {
             Finish(State::Failed,
-                   "Build failed" + (status > 0 ? " (exit " + std::to_string(status) + ")" : "") +
-                       " in " + Seconds(now_ms - m_started),
+                   (m_preparing ? "Configure failed" : "Build failed") +
+                       (status > 0 ? " (exit " + std::to_string(status) + ")" : "") + " in " +
+                       Seconds(now_ms - m_started),
                    now_ms);
         }
         else if (m_then_run)

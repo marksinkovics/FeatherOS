@@ -32,7 +32,7 @@ public:
 
     static constexpr size_t OutputLimit = 1 << 20;
 
-    BuildSession(ExistsFn exists, ReadFn read);
+    BuildSession(ExistsFn exists, ReadFn read, NewerFn newer = {});
     BuildSession(const BuildSession&) = delete;
     BuildSession& operator=(const BuildSession&) = delete;
 
@@ -44,6 +44,8 @@ public:
     // False when nothing was started; `Output` then ends with the reason.
     bool Start(bool then_run, uint64_t now_ms);
     void Stop(uint64_t now_ms);
+    // Removes the plan's build folder; false when there is none or it could not be removed.
+    bool Clean(uint64_t now_ms);
     // Reads the child's output; true when anything shown changed.
     bool Tick(uint64_t now_ms);
 
@@ -70,14 +72,18 @@ private:
     void Say(const std::string& line, LineKind kind);
     void Finish(State state, const std::string& line, uint64_t now_ms);
     bool BeginRun(uint64_t now_ms);
+    bool BeginBuild(uint64_t now_ms);
+    void Reset(uint64_t now_ms);
 
     ExistsFn m_exists;
     ReadFn m_read;
+    NewerFn m_newer;
     std::string m_folder;
     BuildPlan m_plan;
     ProcessRun m_process;
     State m_state = State::Idle;
     bool m_then_run = false;
+    bool m_preparing = false;
     std::string m_output;
     std::string m_partial;
     std::vector<LineKind> m_kinds;

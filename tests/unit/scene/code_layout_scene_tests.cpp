@@ -40,6 +40,7 @@ std::string Project(bool with_makefile = false)
     else
     {
         std::ofstream(root + "/CMakeLists.txt") << "project(p)\n";
+        std::ofstream(root + "/feather.build") << "";
     }
     return root;
 }
@@ -151,6 +152,7 @@ void CheckLayout(int32_t scale)
         rig.Key("Left");
         CHECK_FALSE(scene.Exists("code/ListItem:util.c"));
         rig.Key("End");
+        rig.Key("Up");
         rig.Key("Up");
         rig.Key("Up");
         rig.Key("Enter");
@@ -395,9 +397,9 @@ void CheckBuild(int32_t scale)
 void CheckNoBackend(int32_t scale)
 {
     Rig rig(scale);
-    CHECK(rig.scene.Exists("code/Label:CMake not available yet"));
+    CHECK(rig.scene.Exists("code/Label:feather.build generator not available yet"));
     rig.Click("code/Button:Build");
-    CHECK(rig.view->Output().GetDocument()->Text() == "CMake not available yet\n");
+    CHECK(rig.view->Output().GetDocument()->Text() == "feather.build generator not available yet\n");
     CHECK_FALSE(rig.view->Builds().Active());
 }
 

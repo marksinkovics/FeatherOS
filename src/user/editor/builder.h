@@ -26,6 +26,12 @@ struct BuildPlan
     std::string file;
     // Empty when the backend cannot build yet; `note` then says why.
     std::vector<std::string> argv;
+    // Runs before `argv` when not empty (the CMake configure step).
+    std::vector<std::string> prepare;
+    // The folder the build tool's relative paths start from; empty means the project folder.
+    std::string directory;
+    // The folder a clean removes; empty when there is nothing to clean.
+    std::string clean_path;
     std::string note;
 
     bool Runnable() const;
@@ -36,8 +42,13 @@ struct BuildPlan
 using ExistsFn = std::function<bool(const std::string& path)>;
 using ReadFn = std::function<bool(const std::string& path, std::string* text)>;
 
-// build.ninja, then Makefile, feather.build, CMakeLists.txt.
-BuildPlan DetectBackend(const std::string& folder, const ExistsFn& exists);
+// True when `path` was modified after `other`.
+using NewerFn = std::function<bool(const std::string& path, const std::string& other)>;
+
+// build.ninja, then Makefile, feather.build, CMakeLists.txt. A CMake project configures into
+// `build/` when that has no build.ninja or `newer` says CMakeLists.txt is newer than it.
+BuildPlan DetectBackend(const std::string& folder, const ExistsFn& exists,
+                        const NewerFn& newer = {});
 
 struct RunTarget
 {
@@ -45,8 +56,9 @@ struct RunTarget
     std::string error;
 };
 
-// `.code/run` (one command line, split at blanks) or else the one executable named by
-// `.code/target`, both relative to `folder`.
+// `.code/run` (one command line, split at blanks), else the one executable named by
+// `.code/target`, both relative to `folder`, else the first executable target in a CMake
+// project's `build/build.ninja`.
 RunTarget ResolveRunTarget(const std::string& folder, const ReadFn& read, const ExistsFn& exists);
 
 } // namespace FeatherOS::Editor

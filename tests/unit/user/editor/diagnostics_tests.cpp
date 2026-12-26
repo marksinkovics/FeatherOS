@@ -185,10 +185,61 @@ TEST_CASE("builder: backend detection order", "[editor][builder]")
     CHECK_FALSE(p.Runnable());
     p = plan({"/p/CMakeLists.txt"});
     CHECK(p.backend == Backend::CMake);
-    CHECK(p.Chip() == "CMake not available yet");
+    CHECK(p.Runnable());
+    CHECK(p.Chip() == "cmake . CMakeLists.txt");
+    CHECK(p.prepare ==
+          std::vector<std::string>{"cmake", "-G", "Ninja", "-S", "/p", "-B", "/p/build"});
+    CHECK(p.argv == std::vector<std::string>{"ninja", "-C", "/p/build"});
+    CHECK(p.directory == "/p/build");
+    CHECK(p.clean_path == "/p/build");
     p = plan({});
     CHECK(p.backend == Backend::None);
     CHECK(p.Chip() == "nothing to build in /p");
+}
+
+TEST_CASE("builder: cmake configures once and again when CMakeLists.txt is newer",
+          "[editor][builder]")
+{
+    const std::set<std::string> files{"/p/CMakeLists.txt", "/p/build/build.ninja"};
+    auto exists = [&](const std::string& path) { return files.count(path) != 0; };
+    bool newer = false;
+    auto is_newer = [&](const std::string& path, const std::string& other)
+    {
+        CHECK(path == "/p/CMakeLists.txt");
+        CHECK(other == "/p/build/build.ninja");
+        return newer;
+    };
+    BuildPlan p = DetectBackend("/p", exists, is_newer);
+    CHECK(p.prepare.empty());
+    CHECK(p.argv == std::vector<std::string>{"ninja", "-C", "/p/build"});
+    newer = true;
+    p = DetectBackend("/p", exists, is_newer);
+    CHECK_FALSE(p.prepare.empty());
+    CHECK(DetectBackend("/p", exists).prepare.empty());
+}
+
+TEST_CASE("builder: run target of a cmake project", "[editor][builder]")
+{
+    std::map<std::string, std::string> files;
+    auto read = [&](const std::string& path, std::string* text)
+    {
+        const auto it = files.find(path);
+        if (it == files.end())
+        {
+            return false;
+        }
+        *text = it->second;
+        return true;
+    };
+    auto exists = [&](const std::string& path) { return files.count(path) != 0; };
+    files["/p/build/build.ninja"] =
+        "build libutil.a: CXX_STATIC_LIBRARY_LINKER__util_Debug util.o\n"
+        "build tools/gen: CXX_EXECUTABLE_LINKER__gen_Debug gen.o\n"
+        "build app: CXX_EXECUTABLE_LINKER__app_Debug main.o | libutil.a\n";
+    CHECK(ResolveRunTarget("/p", read, exists).argv ==
+          std::vector<std::string>{"/p/build/tools/gen"});
+    files["/p/.code/run"] = "build/app\n";
+    CHECK(ResolveRunTarget("/p", read, exists).argv == std::vector<std::string>{"/p/build/app"});
 }
 
 TEST_CASE("builder: run target", "[editor][builder]")

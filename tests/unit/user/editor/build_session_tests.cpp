@@ -211,3 +211,59 @@ TEST_CASE("build session: stop kills the build", "[editor][build]")
     unlink((folder + "/Makefile").c_str());
     rmdir(folder.c_str());
 }
+
+namespace
+{
+
+void Script(const std::string& path, const std::string& text)
+{
+    Write(path, text);
+    chmod(path.c_str(), 0755);
+}
+
+} // namespace
+
+TEST_CASE("build session: cmake configures, builds, reports and cleans", "[editor][build]")
+{
+    const std::string folder = TempFolder();
+    const std::string bin = folder + "/bin";
+    mkdir(bin.c_str(), 0755);
+    Script(bin + "/cmake",
+           "#!/bin/sh\nmkdir -p \"$6\" && echo configured >> \"$6/log\" && "
+           "printf 'build app: CXX_EXECUTABLE_LINKER__app_Debug a.o\\n' > \"$6/build.ninja\"\n");
+    Script(bin + "/ninja",
+           "#!/bin/sh\necho '../main.cpp:4:2: error: oops'\nexit 1\n");
+    Write(folder + "/CMakeLists.txt", "project(x)\n");
+    const std::string path = getenv("PATH") != nullptr ? getenv("PATH") : "/usr/bin:/bin";
+    setenv("PATH", (bin + ":" + path).c_str(), 1);
+
+    BuildSession session(Exists, Read);
+    session.SetFolder(folder);
+    CHECK(session.Plan().Chip() == "cmake . CMakeLists.txt");
+    REQUIRE(session.Start(false, 0));
+    Pump(session);
+    CHECK(session.GetState() == BuildSession::State::Failed);
+    CHECK(session.Output().find("-G Ninja -S " + folder + " -B " + folder + "/build") !=
+          std::string::npos);
+    CHECK(session.Output().find("$ ninja -C " + folder + "/build") != std::string::npos);
+    REQUIRE(session.Diagnostics().size() == 1);
+    CHECK(session.Diagnostics()[0].file == folder + "/main.cpp");
+    CHECK(session.Diagnostics()[0].line == 4);
+    CHECK(Exists(folder + "/build/build.ninja"));
+
+    REQUIRE(session.Start(false, 0));
+    CHECK(session.Output().find("cmake") == std::string::npos);
+    Pump(session);
+
+    REQUIRE(session.Clean(0));
+    CHECK_FALSE(Exists(folder + "/build"));
+    CHECK(session.GetState() == BuildSession::State::Succeeded);
+    CHECK_FALSE(session.Clean(0));
+
+    setenv("PATH", path.c_str(), 1);
+    unlink((bin + "/cmake").c_str());
+    unlink((bin + "/ninja").c_str());
+    rmdir(bin.c_str());
+    unlink((folder + "/CMakeLists.txt").c_str());
+    rmdir(folder.c_str());
+}
