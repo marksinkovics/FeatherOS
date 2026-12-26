@@ -65,7 +65,7 @@ void BuildSession::Reset(uint64_t now_ms)
     m_started = m_ended = now_ms;
 }
 
-bool BuildSession::Start(bool then_run, uint64_t now_ms)
+bool BuildSession::Start(bool then_run, uint64_t now_ms, std::vector<std::string> run_prefix)
 {
     if (Active())
     {
@@ -74,6 +74,7 @@ bool BuildSession::Start(bool then_run, uint64_t now_ms)
     m_plan = DetectBackend(m_folder, m_exists, m_newer);
     Reset(now_ms);
     m_then_run = then_run;
+    m_run_prefix = std::move(run_prefix);
     m_cleaning = false;
     m_preparing = !m_plan.prepare.empty();
     if (!m_plan.Runnable())
@@ -200,12 +201,14 @@ bool BuildSession::BeginRun(uint64_t now_ms)
     }
     std::string error;
     std::string command;
-    for (const std::string& word : target.argv)
+    std::vector<std::string> argv = m_run_prefix;
+    argv.insert(argv.end(), target.argv.begin(), target.argv.end());
+    for (const std::string& word : argv)
     {
         command += (command.empty() ? "" : " ") + word;
     }
     Say("$ " + command, LineKind::Plain);
-    if (!m_process.Start(target.argv, m_folder, ToolEnvironment(), &error))
+    if (!m_process.Start(argv, m_folder, ToolEnvironment(), &error))
     {
         Finish(State::Failed, error, now_ms);
         return false;

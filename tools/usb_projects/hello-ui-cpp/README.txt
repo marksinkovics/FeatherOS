@@ -9,5 +9,5 @@ opens on the desktop; the compile takes a few minutes.
 Build in the terminal:
   cd /opt/work/hello-ui-cpp
   make              (or: ninja)
-  ./hello           (needs the desktop session; from a text console it says
+  ./build/hello     (needs the desktop session; from a text console it says
                      "cannot connect to the compositor")

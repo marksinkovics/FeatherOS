@@ -897,3 +897,12 @@ TEST_CASE("transport StatusRefusesForceQuit reads the uids and rights of the pro
     CHECK(StatusRefusesForceQuit(status("1000\t1000\t1000", "0x 4").c_str()));
     CHECK_FALSE(StatusRefusesForceQuit(status("1000\t1000\t1000", "0x0").c_str()));
 }
+
+TEST_CASE("transport ParentFromStatus reads the PPid line", "[transport]")
+{
+    CHECK(ParentFromStatus("Name:\tx\nPid:\t7\nPPid:\t42\nPgid:\t7\n") == 42);
+    CHECK(ParentFromStatus("PPid:\t5\n") == 5);
+    CHECK(ParentFromStatus("Name:\tx\n") == 0);
+    CHECK(ParentFromStatus("Name:\tPPid:\t9\n") == 0);
+    CHECK(ParentFromStatus("PPid:\n") == 0);
+}

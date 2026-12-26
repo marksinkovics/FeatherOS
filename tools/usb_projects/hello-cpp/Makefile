@@ -1,9 +1,10 @@
 CXX = c++
 
-hello: main.cpp
-	$(CXX) main.cpp -o hello
+build/hello: main.cpp
+	mkdir -p build
+	$(CXX) -g -O0 main.cpp -o build/hello
 
 clean:
-	rm -f hello
+	rm -rf build/hello
 
 .PHONY: clean

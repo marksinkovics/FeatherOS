@@ -416,3 +416,24 @@ TEST_CASE("debugger: break file:line, list, info line and print use the DWARF", 
     CHECK(All(lines).find("#0  0x") == 0);
     CHECK(All(lines).find("at fixture.c:" + std::to_string(line)) != std::string::npos);
 }
+
+TEST_CASE("debugger: a command script runs line by line and stops at quit", "[debugger]")
+{
+    const auto image = MakeElf({{"alpha", 0x100}, {"beta", 0x200}});
+    SymbolTable table;
+    REQUIRE(table.Load(image.data(), image.size()));
+    FakeTracee tracee(ArchX86_64());
+    tracee.script = {Base + 0x50, Base + 0x100, Base + 0x104, Base + 0x200};
+    tracee.index = 0;
+    std::vector<std::string> lines;
+    Debugger debugger(tracee, ArchX86_64(), table, [&](const std::string& s) { lines.push_back(s); });
+    debugger.SetCommandLine("prog");
+    REQUIRE(debugger.ExecuteScript("# stop in alpha\n\nbreak alpha\nrun\n"));
+    const std::string text = All(lines);
+    CHECK(text.find("(fdb) break alpha\n") != std::string::npos);
+    CHECK(text.find("# stop") == std::string::npos);
+    CHECK(text.find("Breakpoint 1, 0x10100 <alpha>") != std::string::npos);
+    CHECK(debugger.Running());
+    CHECK_FALSE(debugger.ExecuteScript("quit\nbreak beta\n"));
+    CHECK(All(lines).find("break beta") == std::string::npos);
+}

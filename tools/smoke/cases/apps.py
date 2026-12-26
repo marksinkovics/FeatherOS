@@ -92,6 +92,7 @@ PARTS = (
     "files-drag",
     "portal",
     "portalnotes",
+    "codefolder",
     "deliver",
     "filesnew",
     "fileslist",
@@ -388,6 +389,24 @@ PORTALDROP_SECONDS = 60
 
 # S8-3: Notes, confined by its shipped entry, opens the same file through the
 # portal, takes new text and saves it back through the grant.
+# Code opened from the desktop session, as the owner starts it: the welcome
+# card's Open Folder shows the folder chooser and Choose opens the folder.
+CODEFOLDER_SCRIPT_PATH = "/tmp/codefolder.script"
+CODEFOLDER_SCRIPT = (
+    "wait Button 'Open Folder...' --window code --timeout 600000",
+    "click Button 'Open Folder...' --window code",
+    "wait Button Choose --window code --timeout 30000",
+    "advance 300",
+    "dump",
+    "click Button Choose --window code",
+    "advance 1500",
+    "dump",
+)
+(CODEFOLDER_CHOOSER, CODEFOLDER_OPENED) = [
+    number
+    for number, line in enumerate(CODEFOLDER_SCRIPT, 1)
+    if line.startswith("dump")
+]
 PORTALNOTES_SCRIPT_PATH = "/tmp/portalnotes.script"
 PORTALNOTES_SCRIPT = (
     "wait Button Open --window notes --timeout 600000",
@@ -748,7 +767,7 @@ class Apps(GamesPart, ShellUi):
                 "notes, tasks, "
                 "tasks-admin, settings-admin, "
                 "viewer, viewer-jpeg, files-usb, files-drag, portal, "
-                "portalnotes, filesnew, fileslist, portaldrop, "
+                "portalnotes, codefolder, filesnew, fileslist, portaldrop, "
                 "sound, together or games"
             )
 
@@ -764,6 +783,7 @@ class Apps(GamesPart, ShellUi):
             "settings-admin": "settings",
             "portal": "portaltest",
             "portalnotes": "notes",
+            "codefolder": "code",
             "portaldrop": "portaltest,dragtest",
             "deliver": "files",
             "filesnew": "files",
@@ -824,6 +844,11 @@ class Apps(GamesPart, ShellUi):
             compositor += (
                 " --start-role tester 'uitest --script "
                 f"{PORTALNOTES_SCRIPT_PATH}'"
+            )
+        if self.apps_part == "codefolder":
+            compositor += (
+                " --start-role tester 'uitest --script "
+                f"{CODEFOLDER_SCRIPT_PATH}'"
             )
         if self.apps_part == "deliver":
             compositor += (
@@ -997,6 +1022,9 @@ class Apps(GamesPart, ShellUi):
             return
         if self.apps_part == "portalnotes":
             yield from self.PortalNotesMain()
+            return
+        if self.apps_part == "codefolder":
+            yield from self.CodeFolderMain()
             return
         if self.apps_part == "deliver":
             yield from self.DeliverMain()
@@ -2779,6 +2807,46 @@ class Apps(GamesPart, ShellUi):
         while Segment(self.out, len(PORTALNOTES_SCRIPT))[1] is None:
             yield
         self.failure = self.PortalNotesChecked()
+
+    def CodeFolderMain(self):
+        self.stage = "waiting for the keyboard and the tablet"
+        while b'"QEMU USB Tablet" hid' not in self.out:
+            yield
+        self.shell_from = 0
+        for line in (
+            "mkdir /tmp/apps",
+            "cp /system/apps/code.app /tmp/apps/code.app",
+            f'echo "{CODEFOLDER_SCRIPT[0]}" > {CODEFOLDER_SCRIPT_PATH}',
+            *(
+                f'echo "{line}" >> {CODEFOLDER_SCRIPT_PATH}'
+                for line in CODEFOLDER_SCRIPT[1:]
+            ),
+        ):
+            yield from self.Shell(line)
+        yield from self.StartCompositor(0)
+        if self.failure is not None:
+            return
+        self.stage = "the script that opens a folder in Code"
+        self.stage_limit = PORTAL_SCRIPT_SECONDS
+        while Segment(self.out, len(CODEFOLDER_SCRIPT))[1] is None:
+            yield
+        self.failure = self.CodeFolderChecked()
+
+    def CodeFolderChecked(self):
+        for number in range(1, len(CODEFOLDER_SCRIPT) + 1):
+            _text, code = Segment(self.out, number)
+            if code != 0:
+                return (
+                    f"uitest step {number} ({CODEFOLDER_SCRIPT[number - 1]})"
+                    f" exited with {code}"
+                )
+        chooser = Segment(self.out, CODEFOLDER_CHOOSER)[0]
+        if b"Choose" not in chooser:
+            return "Code showed no folder chooser"
+        opened = Segment(self.out, CODEFOLDER_OPENED)[0]
+        if b"Choose" in opened:
+            return "the folder chooser stayed after Choose"
+        return None
 
     def PortalNotesChecked(self):
         for number in range(1, len(PORTALNOTES_SCRIPT) + 1):

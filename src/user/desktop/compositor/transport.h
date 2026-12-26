@@ -40,6 +40,11 @@ bool PeerHoldsService(int result, const User::PeerCredentials& credentials, sock
 // and a Rights line is refused, so a process that cannot be read is never ended.
 bool StatusRefusesForceQuit(const char* status);
 
+// The PPid line of a /proc/<pid>/status, 0 when there is none.
+uint64_t ParentFromStatus(const char* status);
+// The parent of a live process from /proc, 0 when it cannot be read.
+uint64_t ParentOfProcess(uint64_t process);
+
 class SocketTransport final : public Transport
 {
 public:

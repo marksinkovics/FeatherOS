@@ -152,6 +152,26 @@ void CodeView::SetOnCaretMoved(std::function<void()> callback)
     m_on_caret = std::move(callback);
 }
 
+void CodeView::SetOnGutterClick(std::function<void(size_t line)> callback)
+{
+    m_on_gutter = std::move(callback);
+}
+
+void CodeView::SetBreakpointLines(std::vector<size_t> lines)
+{
+    if (lines == m_breakpoint_lines)
+    {
+        return;
+    }
+    m_breakpoint_lines = std::move(lines);
+    Invalidate();
+}
+
+const std::vector<size_t>& CodeView::BreakpointLines() const
+{
+    return m_breakpoint_lines;
+}
+
 void CodeView::SetShowGutter(bool show)
 {
     m_show_gutter = show;
@@ -635,9 +655,16 @@ bool CodeView::OnPointer(const PointerEvent& event)
         {
             return false;
         }
+        const ScrollView* holder = Holder();
+        const int32_t gutter_left = holder != nullptr ? holder->ViewportRectangle().x : 0;
         const Snapshot before{m_caret, m_anchor};
         const size_t offset = OffsetAtPoint(event.position);
         const size_t line = m_document->LineOf(offset);
+        if (m_show_gutter && m_on_gutter && event.position.x < gutter_left + GutterWidth())
+        {
+            m_on_gutter(line);
+            return true;
+        }
         if (event.click_count == 3)
         {
             m_anchor = m_document->LineStart(line);
@@ -1512,6 +1539,13 @@ void CodeView::PaintGutter(Graphics::Canvas& canvas, const Theme& theme, size_t 
     const size_t current = CaretLine();
     for (size_t line = first; line <= last; ++line)
     {
+        if (std::binary_search(m_breakpoint_lines.begin(), m_breakpoint_lines.end(), line))
+        {
+            const int32_t size = Px(9);
+            canvas.FillRoundedRectangle(
+                {left + Px(2), LineTop(line) + (LineHeight() - size) / 2, size, size}, size / 2,
+                theme.bad);
+        }
         if (const Editor::Diagnostic* diagnostic = DiagnosticOnLine(line))
         {
             const int32_t size = Px(7);

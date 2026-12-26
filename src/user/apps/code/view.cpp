@@ -52,6 +52,7 @@ constexpr int TabWidth = 4;
 constexpr size_t SessionTabLimit = 32;
 constexpr uint32_t PollMs = 100;
 constexpr uint16_t KeyF2 = 60;
+constexpr uint16_t KeyF5 = 63;
 constexpr uint64_t CheckTimeoutMs = 600000;
 constexpr uint64_t LspDebounceMs = 300;
 constexpr uint64_t GitTimeoutMs = 120000;
@@ -219,6 +220,12 @@ void View::Build()
     run_button->SetLayout(centered);
     m_run_button = run_button.get();
     title->Add(std::move(run_button));
+    auto debug_button = std::make_unique<UI::PushButton>("Debug");
+    debug_button->SetTip("Debug (F5)");
+    debug_button->SetOnActivated([this] { StartDebug(); });
+    debug_button->SetLayout(centered);
+    m_debug_button = debug_button.get();
+    title->Add(std::move(debug_button));
     auto stop_button = std::make_unique<UI::PushButton>("Stop", UI::ButtonKind::Quiet);
     stop_button->SetTip("Stop (Super+.)");
     stop_button->SetOnActivated([this] { StopBuild(); });
@@ -348,6 +355,7 @@ void View::Build()
     code->SetTabWidth(TabWidth);
     code->SetOnChanged([this] { Edited(); });
     code->SetOnCaretMoved([this] { Refresh(); });
+    code->SetOnGutterClick([this](size_t line) { ToggleBreakpoint(line); });
     m_code = code.get();
     scroll->SetContent(std::move(code));
     m_scroll = scroll.get();
@@ -619,6 +627,7 @@ void View::Build()
         m_window.AddShortcut(KeyR, command, [this] { StartBuild(true); });
         m_window.AddShortcut(KeyPeriod, command, [this] { StopBuild(); });
     }
+    m_window.AddShortcut(KeyF5, 0, [this] { StartDebug(); });
     m_window.AddShortcut(KeyEscape, 0, [this] { HideBars(); });
 }
 
@@ -660,6 +669,7 @@ void View::BuildMenus()
     UI::MenuModel* build = m_menus.AddMenu("Build");
     build->AddItem("Build", [this] { StartBuild(false); }).shortcut = "Super+B";
     build->AddItem("Run", [this] { StartBuild(true); }).shortcut = "Super+R";
+    build->AddItem("Debug", [this] { StartDebug(); }).shortcut = "F5";
     build->AddItem("Stop", [this] { StopBuild(); }).shortcut = "Super+.";
     build->AddItem("Clean Build Folder", [this] { CleanBuild(); }).shortcut = "Super+Shift+K";
     UI::MenuModel* view = m_menus.AddMenu("View");
@@ -718,6 +728,7 @@ void View::Start(const std::vector<std::string>& paths, const std::string& sessi
             close(file);
             Session session = ParseSession(text);
             m_bookmarks.Set(std::move(session.bookmarks));
+            m_breakpoints.Set(std::move(session.breakpoints));
             m_check_on_save = session.check_on_save;
             m_check_box->SetChecked(m_check_on_save);
             if (paths.empty())
@@ -1170,6 +1181,7 @@ void View::OpenFolderDialog()
                                   {
                                       m_project_chosen = true;
                                       SetFolder(path);
+                                      Refresh();
                                   }
                               });
 }
@@ -1242,6 +1254,7 @@ void View::StoreSession()
     session.panel_open = m_build_panel->Visible();
     session.check_on_save = m_check_on_save;
     session.bookmarks = m_bookmarks.All();
+    session.breakpoints = m_breakpoints.All();
     for (size_t index = 0; index < m_tabs.size(); ++index)
     {
         const Tab& tab = *m_tabs[index];
@@ -1351,7 +1364,7 @@ void View::SaveForBuild()
     Refresh();
 }
 
-bool View::StartBuild(bool run)
+bool View::StartBuild(bool run, std::vector<std::string> run_prefix)
 {
     if (m_builds.Active())
     {
@@ -1368,7 +1381,7 @@ bool View::StartBuild(bool run)
     m_shown_problems = SIZE_MAX;
     m_shown_output = SIZE_MAX;
     ShowBuildTab(0);
-    const bool started = m_builds.Start(run, NowMs());
+    const bool started = m_builds.Start(run, NowMs(), std::move(run_prefix));
     m_marked_generation = m_builds.Generation();
     if (started && m_poll_timer == 0)
     {
@@ -1476,6 +1489,7 @@ void View::UpdateBuildPanel()
     m_stop_button->SetVisible(active);
     m_build_button->SetEnabled(!active);
     m_run_button->SetEnabled(!active);
+    m_debug_button->SetEnabled(!active);
     m_clean_button->SetEnabled(!active);
     m_activity_bar->SetVisible(active);
     if (m_builds.ProgressTotal() != 0)
@@ -2170,8 +2184,50 @@ void View::ToggleBookmark()
     StoreSession();
 }
 
+Editor::Bookmarks& View::Breakpoints()
+{
+    return m_breakpoints;
+}
+
+void View::ToggleBreakpoint(size_t line)
+{
+    const Tab* tab = Active();
+    if (tab == nullptr || tab->path.empty())
+    {
+        return;
+    }
+    m_breakpoints.Toggle(tab->path, line);
+    ApplyBookmarkLines();
+    StoreSession();
+}
+
+bool View::StartDebug()
+{
+    if (m_builds.Active())
+    {
+        return false;
+    }
+    std::string script = m_session_file;
+    script.erase(script.rfind('/') + 1);
+    script += "debug.fdb";
+    if (m_session_file.empty() || m_session_file.rfind('/') == std::string::npos)
+    {
+        script = "/tmp/code-debug.fdb";
+    }
+    StoreSession();
+    if (FILE* file = fopen(script.c_str(), "w"))
+    {
+        const std::string text = DebugScript(m_breakpoints.All());
+        fwrite(text.data(), 1, text.size(), file);
+        fclose(file);
+    }
+    return StartBuild(true, {"/system/terminal", "--cwd", m_folder, "--run", "fdb", "-x", script});
+}
+
 void View::ApplyBookmarkLines()
 {
+    m_code->SetBreakpointLines(Active() != nullptr ? m_breakpoints.LinesIn(Active()->path)
+                                                   : std::vector<size_t>());
     const Tab* tab = Active();
     m_code->SetBookmarkLines(tab != nullptr ? m_bookmarks.LinesIn(tab->path)
                                             : std::vector<size_t>());

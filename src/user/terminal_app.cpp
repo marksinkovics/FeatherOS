@@ -33,15 +33,20 @@ namespace UI = FeatherOS::UI;
 namespace T = FeatherOS::Apps::Terminal;
 namespace Session = FeatherOS::Desktop::Session;
 
-constexpr char Usage[] = "usage: terminal [--log FILE]\n";
+constexpr char Usage[] = "usage: terminal [--log FILE] [--cwd DIR] [--run PROGRAM [ARGUMENT...]]\n";
 constexpr char Help[] =
-    "usage: terminal [--log FILE]\n"
+    "usage: terminal [--log FILE] [--cwd DIR] [--run PROGRAM [ARGUMENT...]]\n"
     "A terminal in a window of the compositor: it runs $SHELL (else /system/shell) on a\n"
     "pseudo-terminal in the home folder, with TERM=feather. Ctrl+C goes to the shell; Super+C or\n"
     "Ctrl+Shift+C copies the selection, Super+V or Ctrl+Shift+V pastes, Super+N opens another\n"
     "window, Super+K clears the scrollback, Shift+Page Up and Page Down scroll. One process is\n"
     "one window; a note of the launch is typed into the shell. --log FILE appends the screen's\n"
-    "text as 'snapshot PID ROWSxCOLUMNS' once the output has been quiet for a moment.\n";
+    "text as 'snapshot PID ROWSxCOLUMNS' once the output has been quiet for a moment.\n"
+    "--run runs PROGRAM and its arguments (the rest of the line) instead of the shell, in DIR\n"
+    "when --cwd names one; the window closes when it exits.\n";
+
+std::vector<std::string> g_run;
+const char* g_cwd = nullptr;
 
 constexpr char DefaultShell[] = "/system/shell";
 constexpr char TermName[] = "feather";
@@ -226,7 +231,11 @@ private:
         const std::string shell =
             shell_variable != nullptr && shell_variable[0] == '/' ? shell_variable : DefaultShell;
         const char* home = getenv("HOME");
-        if (home != nullptr && home[0] == '/')
+        if (g_cwd != nullptr)
+        {
+            chdir(g_cwd);
+        }
+        else if (home != nullptr && home[0] == '/')
         {
             chdir(home);
         }
@@ -246,8 +255,14 @@ private:
             environment.push_back(entry.data());
         }
         environment.push_back(nullptr);
-        std::string program = shell;
-        char* arguments[] = {program.data(), nullptr};
+        std::vector<std::string> words = g_run.empty() ? std::vector<std::string>{shell} : g_run;
+        std::vector<char*> arguments;
+        arguments.reserve(words.size());
+        for (std::string& word : words)
+        {
+            arguments.push_back(word.data());
+        }
+        arguments.push_back(nullptr);
         posix_spawn_file_actions_t actions;
         posix_spawn_file_actions_init(&actions);
         posix_spawn_file_actions_adddup2(&actions, slave, STDIN_FILENO);
@@ -256,8 +271,8 @@ private:
         posix_spawnattr_t attributes;
         posix_spawnattr_init(&attributes);
         posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSID);
-        const int error = posix_spawn(&m_child, shell.c_str(), &actions, &attributes, arguments,
-                                      environment.data());
+        const int error = posix_spawnp(&m_child, words[0].c_str(), &actions, &attributes,
+                                       arguments.data(), environment.data());
         posix_spawn_file_actions_destroy(&actions);
         posix_spawnattr_destroy(&attributes);
         if (error != 0)
@@ -336,6 +351,15 @@ int main(int argc, char** argv)
         if (strcmp(argv[index], "--log") == 0 && index + 1 < argc && log_path == nullptr)
         {
             log_path = argv[++index];
+        }
+        else if (strcmp(argv[index], "--cwd") == 0 && index + 1 < argc && g_cwd == nullptr)
+        {
+            g_cwd = argv[++index];
+        }
+        else if (strcmp(argv[index], "--run") == 0 && index + 1 < argc && g_run.empty())
+        {
+            g_run.assign(argv + index + 1, argv + argc);
+            break;
         }
         else
         {

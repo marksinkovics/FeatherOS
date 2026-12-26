@@ -27,6 +27,21 @@ EDIT_SCRIPT = (
     "advance 500",
     "dump",
 )
+WELCOME_PATH = "/tmp/code-welcome"
+WELCOME_SCRIPT = (
+    "wait Button 'Open Folder...' --window code --timeout 600000",
+    "click Button 'Open Folder...' --window code",
+    "wait Button Choose --window code --timeout 30000",
+    "advance 300",
+    "dump",
+    "click Button Cancel --window code",
+    "advance 300",
+    "dump",
+    "click Button 'Open File...' --window code",
+    "wait Button Open --window code --timeout 30000",
+    "advance 300",
+    "dump",
+)
 REOPEN_SCRIPT = ("wait TextArea Code --window code --timeout 600000", "dump")
 
 
@@ -41,13 +56,18 @@ class CodeEditor(Case):
     timeout = 600
     serial_input = True
     passed = (
-        "code opened a C file, took typing, undo and find, saved it, and "
-        "opened the saved file again"
+        "code showed the welcome dialogs, opened a C file, took typing, "
+        "undo and find, saved it, and opened the saved file again"
     )
 
     def Script(self, session):
-        first = [
+        welcome = [
             "sleep 3",
+            *Echoed(WELCOME_PATH, WELCOME_SCRIPT),
+            "compositor --log --dev --start code "
+            f'--start-role tester "uitest --script {WELCOME_PATH}"',
+        ]
+        first = [
             f'echo "int main(void) {{ return 0; }}" > {SOURCE_PATH}',
             f"chown 1000 {SOURCE_PATH}",
             *Echoed(EDIT_PATH, EDIT_SCRIPT),
@@ -64,6 +84,9 @@ class CodeEditor(Case):
             f'--start-role tester "uitest --script {REOPEN_PATH}"',
         ]
         return [
+            *Lines(("\n".join(welcome) + "\n").encode()),
+            WaitFor(rf"uitest: [{len(WELCOME_SCRIPT)}] exit 0", fresh=True),
+            INTERRUPT_RUNNING,
             *Lines(("\n".join(first) + "\n").encode()),
             WaitFor(rf"uitest: [{len(EDIT_SCRIPT)}] exit 0", fresh=True),
             INTERRUPT_RUNNING,

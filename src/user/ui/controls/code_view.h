@@ -53,6 +53,8 @@ public:
     void SetReadOnly(bool read_only);
     void SetOnChanged(std::function<void()> callback);
     void SetOnCaretMoved(std::function<void()> callback);
+    // A left press in the gutter (0-based line); the caret does not move.
+    void SetOnGutterClick(std::function<void(size_t line)> callback);
     // Output panes show no line numbers.
     void SetShowGutter(bool show);
     // Colours a whole line, ahead of the highlighter's; for an output pane.
@@ -65,6 +67,9 @@ public:
     // Lines (0-based, sorted) that carry a bookmark: an accent bar at the gutter's right edge.
     void SetBookmarkLines(std::vector<size_t> lines);
     const std::vector<size_t>& BookmarkLines() const;
+    // Lines (0-based, sorted) that carry a breakpoint: a red dot at the gutter's left edge.
+    void SetBreakpointLines(std::vector<size_t> lines);
+    const std::vector<size_t>& BreakpointLines() const;
 
     size_t Caret() const;
     size_t Anchor() const;
@@ -189,6 +194,8 @@ private:
     std::function<std::optional<Tone>(size_t)> m_line_tone;
     std::vector<Editor::Diagnostic> m_diagnostics;
     std::vector<size_t> m_bookmark_lines;
+    std::vector<size_t> m_breakpoint_lines;
+    std::function<void(size_t)> m_on_gutter;
     std::function<void()> m_on_changed;
     std::function<void()> m_on_caret;
 };

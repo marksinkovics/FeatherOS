@@ -12000,6 +12000,78 @@ TEST_CASE("desk T8: the first window of an app the user started takes the focus 
     }
 }
 
+namespace
+{
+
+std::map<uint64_t, uint64_t>& Parents()
+{
+    static std::map<uint64_t, uint64_t> parents;
+    return parents;
+}
+
+uint64_t LookupParent(uint64_t process)
+{
+    const auto found = Parents().find(process);
+    return found == Parents().end() ? 0 : found->second;
+}
+
+} // namespace
+
+TEST_CASE("desk T8: the first window of a program the focused app started takes the focus",
+          "[desk][shell]")
+{
+    Rig rig;
+    AttachShell(rig);
+    rig.server.SetParentLookup(&LookupParent);
+    rig.Connect(A, "one");
+    rig.Connect(B, "stranger");
+    rig.Connect(C, "child");
+    rig.Window(A, 1, 1, 200, 150);
+    REQUIRE(FocusedWindow(rig) == rig.Id(A, 1));
+    Parents().clear();
+    // A's process is 1000 + A; C is its grandchild through a make that has no window.
+    Parents()[1000 + C] = 900;
+    Parents()[900] = 1000 + A;
+    Parents()[1000 + B] = 1;
+
+    SECTION("a child of the focused app takes the focus and comes to the front")
+    {
+        rig.Window(C, 1, 1, 200, 150);
+        CHECK(FocusedWindow(rig) == rig.Id(C, 1));
+        CHECK(Stack(rig).front() == rig.Id(C, 1));
+        CHECK_FALSE(Attention(rig, C));
+    }
+    SECTION("a program of no one's does not")
+    {
+        rig.Window(B, 1, 1, 200, 150);
+        CHECK(FocusedWindow(rig) == rig.Id(A, 1));
+        CHECK(Attention(rig, B));
+    }
+    SECTION("the user clicked another app in between")
+    {
+        rig.Window(B, 1, 1, 200, 150);
+        Act(rig, W::ActionActivate, rig.Id(B, 1));
+        REQUIRE(FocusedWindow(rig) == rig.Id(B, 1));
+        rig.Window(C, 1, 1, 200, 150);
+        CHECK(FocusedWindow(rig) == rig.Id(B, 1));
+        CHECK(Attention(rig, C));
+    }
+    SECTION("too late after the connection")
+    {
+        rig.now += 61000;
+        rig.Window(C, 1, 1, 200, 150);
+        CHECK(FocusedWindow(rig) == rig.Id(A, 1));
+    }
+    SECTION("only the first window")
+    {
+        rig.Window(C, 1, 1, 200, 150);
+        Act(rig, W::ActionActivate, rig.Id(A, 1));
+        rig.Window(C, 2, 2, 100, 100);
+        CHECK(FocusedWindow(rig) == rig.Id(A, 1));
+    }
+    Parents().clear();
+}
+
 TEST_CASE("desk T8: an app asked for by the focused app takes the focus, once",
           "[desk][shell]")
 {

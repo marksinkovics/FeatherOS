@@ -36,6 +36,9 @@ SCRIPT = (
     "click Tab Build --window code",
     "advance 300",
     "dump",
+    "click Button Debug --window code",
+    "advance 10000",
+    "dump",
 )
 ERRORS = ("PATH lacks", "toolrun:", "ld.lld: error", "LLVM ERROR", "Alert ")
 
@@ -45,7 +48,8 @@ class CodeBuild(Case):
     serial_input = True
     passed = (
         "code built a C project with ninja and cc on the device, listed the "
-        "error in Problems and marked it, built the fixed file and ran it"
+        "error in Problems and marked it, built the fixed file, ran it and "
+        "opened it under fdb in a Terminal window"
     )
 
     def __init__(self, args):
@@ -131,6 +135,7 @@ class CodeBuild(Case):
             "the marked code view": r'TextArea "Code".*\{[^}]*Invalid',
             "the program output": r'TextArea "Build output" =".*ZQ',
             "the finished run": r'Label "Done"',
+            "the debugger's terminal window": r'^== terminal "Terminal"',
             "the script end": rf"^uitest: \[{len(SCRIPT)}\] exit 0",
         }
         missing = [

@@ -729,6 +729,28 @@ void Debugger::Examine(const std::string& spec, const std::string& expression)
     }
 }
 
+bool Debugger::ExecuteScript(const std::string& script)
+{
+    size_t begin = 0;
+    while (begin < script.size())
+    {
+        size_t end = script.find('\n', begin);
+        end = end == std::string::npos ? script.size() : end;
+        const std::string line = Trim(script.substr(begin, end - begin));
+        begin = end + 1;
+        if (line.empty() || line[0] == '#')
+        {
+            continue;
+        }
+        Print("(fdb) " + line + "\n");
+        if (!Execute(line))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool Debugger::Execute(const std::string& input)
 {
     const std::string line = Trim(input);

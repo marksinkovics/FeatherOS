@@ -191,6 +191,28 @@ TEST_CASE("build session: run after a build, and no run target", "[editor][build
     rmdir(folder.c_str());
 }
 
+TEST_CASE("build session: a run prefix wraps the run target's command line", "[editor][build]")
+{
+    if (!HasMake())
+    {
+        SKIP("no make on this host");
+    }
+    const std::string folder = TempFolder();
+    Write(folder + "/Makefile", "all:\n\t@echo built\n");
+    mkdir((folder + "/.code").c_str(), 0755);
+    Write(folder + "/.code/run", "target one\n");
+    BuildSession session(Exists, Read);
+    session.SetFolder(folder);
+    REQUIRE(session.Start(true, 0, {"echo", "under"}));
+    Pump(session);
+    CHECK(session.GetState() == BuildSession::State::Succeeded);
+    CHECK(session.Output().find("under target one\n") != std::string::npos);
+    unlink((folder + "/.code/run").c_str());
+    rmdir((folder + "/.code").c_str());
+    unlink((folder + "/Makefile").c_str());
+    rmdir(folder.c_str());
+}
+
 TEST_CASE("build session: stop kills the build", "[editor][build]")
 {
     if (!HasMake())

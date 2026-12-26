@@ -259,6 +259,10 @@ public:
     // process's open connections too.
     // The two limits of Accept, which a test of the 32-client cap needs without 32 processes.
     void SetClientLimits(uint32_t kept_for_roles, uint32_t per_process);
+    // The parent of a process, 0 when unknown: a program that the focused app started may take the
+    // focus with its first window. Without it no process has a known parent.
+    using ParentLookup = uint64_t (*)(uint64_t process);
+    void SetParentLookup(ParentLookup lookup);
     // The curtain this server shows while the phase is not Active (M43 1.2, D3); borrowed. Without
     // one the phase still holds and the lock layers are shown by it alone.
     void SetCurtain(Curtain* curtain);
@@ -1214,6 +1218,8 @@ private:
     mutable UI::FileListEntry m_single_file;
     std::vector<uint64_t> m_refusals;
     uint32_t m_per_process = Wire::MaxClientsPerProcess;
+    ParentLookup m_parent_lookup = nullptr;
+    bool StartedBy(uint64_t process, uint64_t ancestor) const;
     std::map<ClientId, std::unique_ptr<Client>> m_clients;
     std::map<SurfaceId, Surf*> m_surfaces;
     std::map<NodeId, Surf*> m_nodes;

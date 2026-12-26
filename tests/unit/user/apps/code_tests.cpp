@@ -296,8 +296,10 @@ TEST_CASE("code: saving runs the check, marks the file and lists the problem", "
             Editor::CheckPlan plan;
             plan.directory = "/";
             plan.argv = {"sh", "-c",
-                         "echo '" + tab.path + ":1:5: error: expected something'; "
-                         "echo '" + tab.path + ":2:1: warning: careful'; exit 1"};
+                         "echo '" + tab.path +
+                             ":1:5: error: expected something'; "
+                             "echo '" +
+                             tab.path + ":2:1: warning: careful'; exit 1"};
             return plan;
         });
     rig.driver.Type("x");
@@ -368,4 +370,89 @@ TEST_CASE("code: a file given on the command line sets the folder to its project
     rig.Start({root + "/src/a.c"});
     CHECK(rig.view->FolderPath() == root);
     system(("rm -rf '" + root + "'").c_str());
+}
+
+TEST_CASE("code: the welcome card's Open Folder and Open File buttons show their dialogs", "[code]")
+{
+    Rig rig;
+    rig.Start({});
+    for (const char* name : {"Open Folder...", "Open File..."})
+    {
+        UI::Widget* button = rig.window.GetRoot().Content()->Find(UI::Role::Button, name);
+        REQUIRE(button != nullptr);
+        UI::Point at = {button->Bounds().width / 2, button->Bounds().height / 2};
+        for (const UI::Widget* up = button; up != nullptr; up = up->Parent())
+        {
+            at.x += up->Bounds().x;
+            at.y += up->Bounds().y;
+        }
+        rig.driver.Click(at.x, at.y);
+        rig.driver.Settle();
+        CHECK(rig.window.DialogOpen());
+        UI::Widget* cancel = rig.window.OpenDialog()->Find(UI::Role::Button, "Cancel");
+        REQUIRE(cancel != nullptr);
+        cancel->Perform(0, UI::Action::Press, 0, {});
+        rig.driver.Settle();
+        CHECK_FALSE(rig.window.DialogOpen());
+    }
+}
+
+TEST_CASE("code: choosing a folder from the welcome card hides the card", "[code]")
+{
+    Rig rig;
+    rig.Start({});
+    UI::Widget* button = rig.window.GetRoot().Content()->Find(UI::Role::Button, "Open Folder...");
+    REQUIRE(button != nullptr);
+    UI::Point at = {button->Bounds().width / 2, button->Bounds().height / 2};
+    for (const UI::Widget* up = button; up != nullptr; up = up->Parent())
+    {
+        at.x += up->Bounds().x;
+        at.y += up->Bounds().y;
+    }
+    rig.driver.Click(at.x, at.y);
+    rig.driver.Settle();
+    REQUIRE(rig.window.DialogOpen());
+    UI::Widget* choose = rig.window.OpenDialog()->Find(UI::Role::Button, "Choose");
+    REQUIRE(choose != nullptr);
+    choose->Perform(0, UI::Action::Press, 0, {});
+    rig.driver.Settle();
+    CHECK_FALSE(rig.window.DialogOpen());
+    const UI::Widget* welcome = rig.window.GetRoot().Content()->Find(UI::Role::Group, "Welcome");
+    REQUIRE(welcome != nullptr);
+    CHECK_FALSE(welcome->Visible());
+}
+
+TEST_CASE("code: a gutter click toggles a breakpoint that persists and feeds the debug script",
+          "[code]")
+{
+    const std::string folder = Folder();
+    Write(folder + "/a.c", "one\ntwo\nthree\n");
+    const std::string session = folder + "/session";
+    {
+        Rig rig;
+        rig.Start({folder + "/a.c"}, session);
+        UI::Point at = {4, 4};
+        for (const UI::Widget* up = &rig.view->Code(); up != nullptr; up = up->Parent())
+        {
+            at.x += up->Bounds().x;
+            at.y += up->Bounds().y;
+        }
+        rig.driver.Click(at.x, at.y);
+        rig.driver.Settle();
+        CHECK(rig.view->Breakpoints().Has(folder + "/a.c", 0));
+        CHECK(rig.view->Code().BreakpointLines() == std::vector<size_t>{0});
+        CHECK(rig.view->Code().CaretLine() == 0);
+        rig.view->Code().SetSelection(8, 8);
+        rig.view->ToggleBreakpoint(2);
+        CHECK(DebugScript(rig.view->Breakpoints().All()) ==
+              "break main\nbreak " + folder + "/a.c:1\nbreak " + folder + "/a.c:3\nrun\n");
+        rig.view->ToggleBreakpoint(0);
+        CHECK(rig.view->Breakpoints().All().size() == 1);
+    }
+    {
+        Rig rig;
+        rig.Start({folder + "/a.c"}, session);
+        CHECK(rig.view->Code().BreakpointLines() == std::vector<size_t>{2});
+    }
+    Cleanup(folder);
 }

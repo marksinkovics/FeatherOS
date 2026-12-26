@@ -64,11 +64,20 @@ std::string FindProgram(const std::string& name)
 
 int main(int argc, char** argv)
 {
-    if (argc < 2)
+    int first = 1;
+    const char* script_path = nullptr;
+    if (argc > 3 && strcmp(argv[1], "-x") == 0)
     {
-        fprintf(stderr, "usage: fdb <program> [args]\n");
+        script_path = argv[2];
+        first = 3;
+    }
+    if (argc <= first)
+    {
+        fprintf(stderr, "usage: fdb [-x commands] <program> [args]\n");
         return 2;
     }
+    argv += first - 1;
+    argc -= first - 1;
     std::string command_line = argv[1];
     for (int index = 2; index < argc; ++index)
     {
@@ -110,6 +119,18 @@ int main(int argc, char** argv)
     if (has_lines)
     {
         printf("fdb: line information for %zu functions\n", dwarf.FunctionCount());
+    }
+    if (script_path != nullptr)
+    {
+        std::vector<uint8_t> commands;
+        if (!ReadFile(script_path, &commands))
+        {
+            printf("fdb: cannot read %s\n", script_path);
+        }
+        else if (!debugger.ExecuteScript(std::string(commands.begin(), commands.end())))
+        {
+            return 0;
+        }
     }
     char line[512];
     for (;;)

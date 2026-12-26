@@ -153,6 +153,16 @@ StatusParts StatusPartsOf(const Tab& tab, size_t line, size_t column, int tab_wi
     return parts;
 }
 
+std::string DebugScript(const std::vector<Editor::Bookmark>& breakpoints)
+{
+    std::string text = "break main\n";
+    for (const Editor::Bookmark& mark : breakpoints)
+    {
+        text += "break " + mark.path + ":" + std::to_string(mark.line + 1) + "\n";
+    }
+    return text + "run\n";
+}
+
 std::string SerializeSession(const Session& session)
 {
     std::string text = std::string(SessionMagic) + "\n";
@@ -162,6 +172,10 @@ std::string SerializeSession(const Session& session)
     for (const Editor::Bookmark& mark : session.bookmarks)
     {
         text += "mark\t" + std::to_string(mark.line) + "\t" + mark.path + "\n";
+    }
+    for (const Editor::Bookmark& mark : session.breakpoints)
+    {
+        text += "break\t" + std::to_string(mark.line) + "\t" + mark.path + "\n";
     }
     if (!session.folder.empty())
     {
@@ -212,6 +226,16 @@ Session ParseSession(std::string_view text)
             if (split != std::string_view::npos && split + 1 < rest.size())
             {
                 session.bookmarks.push_back(
+                    {std::string(rest.substr(split + 1)), Number(rest.substr(0, split))});
+            }
+        }
+        else if (line.starts_with("break\t"))
+        {
+            const std::string_view rest = line.substr(6);
+            const size_t split = rest.find('\t');
+            if (split != std::string_view::npos && split + 1 < rest.size())
+            {
+                session.breakpoints.push_back(
                     {std::string(rest.substr(split + 1)), Number(rest.substr(0, split))});
             }
         }

@@ -1,7 +1,7 @@
 --mmap-output-file -pie --no-dynamic-linker -z text
 -T /opt/lib/linker.ld -e _start --gc-sections
 --build-id=none -z max-page-size=0x1000 --no-dependent-libraries
--o hello hello.o /opt/lib/crt0.o
+-o build/hello build/hello.o /opt/lib/crt0.o
 /opt/lib/swift-full/stdlib_public_runtime_SwiftRT-ELF-WASM.o
 /opt/lib/swift-full/Swift.o /opt/lib/swift-full/SwiftOnoneSupport.o
 --start-group

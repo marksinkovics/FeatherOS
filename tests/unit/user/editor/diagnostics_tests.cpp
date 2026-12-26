@@ -63,8 +63,7 @@ TEST_CASE("diagnostics: paths with dots are resolved against the folder", "[edit
 
 TEST_CASE("diagnostics: swiftc error", "[editor][diagnostics]")
 {
-    const Diagnostic d =
-        One("/p/Sources/main.swift:4:7: error: cannot find 'foo' in scope");
+    const Diagnostic d = One("/p/Sources/main.swift:4:7: error: cannot find 'foo' in scope");
     CHECK(d.file == "/p/Sources/main.swift");
     CHECK(d.line == 4);
     CHECK(d.column == 7);
@@ -86,9 +85,10 @@ TEST_CASE("diagnostics: lines that are not diagnostics", "[editor][diagnostics]"
 {
     Diagnostic d;
     for (const char* line :
-         {"", "[1/3] CC main.o", "FAILED: main.o", "error: no colon before", "In file included from a.c:2:",
-          "    5 |   int x = ;", "      |           ^", ">>> referenced by main.c:5",
-          "make: *** [Makefile:3: all] Error 1", "hello: world", ": error: x", "1 error generated."})
+         {"", "[1/3] CC main.o", "FAILED: main.o", "error: no colon before",
+          "In file included from a.c:2:", "    5 |   int x = ;", "      |           ^",
+          ">>> referenced by main.c:5", "make: *** [Makefile:3: all] Error 1", "hello: world",
+          ": error: x", "1 error generated."})
     {
         INFO(line);
         CHECK_FALSE(ParseDiagnostic(line, "/p", &d));
@@ -128,18 +128,17 @@ TEST_CASE("diagnostics: colour codes are ignored", "[editor][diagnostics]")
 
 TEST_CASE("diagnostics: a whole ninja and clang output", "[editor][diagnostics]")
 {
-    const std::string text =
-        "[1/3] CC main.o\r\n"
-        "FAILED: main.o\n"
-        "cc -c main.c -o main.o\n"
-        "main.c:5:12: error: expected ';' after expression\n"
-        "    5 |     return 0\n"
-        "      |             ^\n"
-        "      |             ;\n"
-        "main.c:3:9: warning: unused variable 'y' [-Wunused-variable]\n"
-        "main.c:2:1: note: declared here\n"
-        "2 warnings and 1 error generated.\n"
-        "ninja: build stopped: subcommand failed.\n";
+    const std::string text = "[1/3] CC main.o\r\n"
+                             "FAILED: main.o\n"
+                             "cc -c main.c -o main.o\n"
+                             "main.c:5:12: error: expected ';' after expression\n"
+                             "    5 |     return 0\n"
+                             "      |             ^\n"
+                             "      |             ;\n"
+                             "main.c:3:9: warning: unused variable 'y' [-Wunused-variable]\n"
+                             "main.c:2:1: note: declared here\n"
+                             "2 warnings and 1 error generated.\n"
+                             "ninja: build stopped: subcommand failed.\n";
     const auto found = ParseOutput(text, "/p");
     REQUIRE(found.size() == 3);
     CHECK(found[0].severity == Severity::Error);
@@ -150,15 +149,15 @@ TEST_CASE("diagnostics: a whole ninja and clang output", "[editor][diagnostics]"
 
 TEST_CASE("diagnostics: gcc, swiftc and lld samples", "[editor][diagnostics]")
 {
-    const std::string text =
-        "In file included from a.c:1:\n"
-        "./b.h:4:2: error: unknown type name 'foo'\n"
-        "a.c: In function 'main':\n"
-        "a.c:9:5: warning: implicit declaration of function 'puts' [-Wimplicit-function-declaration]\n"
-        "ld.lld: error: undefined symbol: Twice\n"
-        ">>> referenced by main.c:6\n"
-        "/p/s.swift:1:1: error: expected declaration\n"
-        "/p/s.swift:1:1: note: in a note\n";
+    const std::string text = "In file included from a.c:1:\n"
+                             "./b.h:4:2: error: unknown type name 'foo'\n"
+                             "a.c: In function 'main':\n"
+                             "a.c:9:5: warning: implicit declaration of function 'puts' "
+                             "[-Wimplicit-function-declaration]\n"
+                             "ld.lld: error: undefined symbol: Twice\n"
+                             ">>> referenced by main.c:6\n"
+                             "/p/s.swift:1:1: error: expected declaration\n"
+                             "/p/s.swift:1:1: note: in a note\n";
     const auto found = ParseOutput(text, "/p");
     REQUIRE(found.size() == 5);
     CHECK(found[0].file == "/p/b.h");
@@ -171,7 +170,8 @@ TEST_CASE("builder: backend detection order", "[editor][builder]")
 {
     auto plan = [](std::set<std::string> files)
     {
-        return DetectBackend("/p", [files](const std::string& path) { return files.count(path) != 0; });
+        return DetectBackend("/p",
+                             [files](const std::string& path) { return files.count(path) != 0; });
     };
     BuildPlan p = plan({"/p/build.ninja", "/p/Makefile", "/p/feather.build", "/p/CMakeLists.txt"});
     CHECK(p.backend == Backend::Ninja);
@@ -291,7 +291,8 @@ TEST_CASE("builder: run target from a Makefile, build.ninja or hello", "[editor]
     target = ResolveRunTarget("/p", read, exists);
     CHECK(target.argv == std::vector<std::string>{"/p/tool"});
     CHECK(target.label == "build.ninja: tool");
-    files["/p/Makefile"] = "CXX = c++\nall: app\napp: a.cpp\n\t$(CXX) a.cpp -o app\nclean:\n\trm app\n";
+    files["/p/Makefile"] =
+        "CXX = c++\nall: app\napp: a.cpp\n\t$(CXX) a.cpp -o app\nclean:\n\trm app\n";
     target = ResolveRunTarget("/p", read, exists);
     CHECK(target.argv == std::vector<std::string>{"/p/tool"});
     files["/p/app"] = "";
@@ -303,4 +304,37 @@ TEST_CASE("builder: run target from a Makefile, build.ninja or hello", "[editor]
     CHECK(target.argv == std::vector<std::string>{"make", "run"});
     files["/p/.code/run"] = "./hello\n";
     CHECK(ResolveRunTarget("/p", read, exists).label == ".code/run");
+}
+
+TEST_CASE("builder: run target in a build folder", "[editor][builder]")
+{
+    std::map<std::string, std::string> files;
+    auto read = [&](const std::string& path, std::string* text)
+    {
+        const auto it = files.find(path);
+        if (it == files.end())
+        {
+            return false;
+        }
+        *text = it->second;
+        return true;
+    };
+    auto exists = [&](const std::string& path) { return files.count(path) != 0; };
+    files["/p/Makefile"] =
+        "build/hello: main.cpp\n\tmkdir -p build\n\tc++ main.cpp -o build/hello\n"
+        "clean:\n\trm -rf build/hello\n";
+    CHECK_FALSE(ResolveRunTarget("/p", read, exists).error.empty());
+    files["/p/build/hello"] = "";
+    auto target = ResolveRunTarget("/p", read, exists);
+    CHECK(target.argv == std::vector<std::string>{"/p/build/hello"});
+    CHECK(target.label == "Makefile: build/hello");
+    files.erase("/p/Makefile");
+    files["/p/build.ninja"] =
+        "rule cxx\n  command = c++ $in -o $out\nbuild build/hello: cxx main.cpp\n";
+    target = ResolveRunTarget("/p", read, exists);
+    CHECK(target.argv == std::vector<std::string>{"/p/build/hello"});
+    files["/p/.code/run"] = "build/hello\n";
+    target = ResolveRunTarget("/p", read, exists);
+    CHECK(target.argv == std::vector<std::string>{"/p/build/hello"});
+    CHECK(target.label == ".code/run");
 }

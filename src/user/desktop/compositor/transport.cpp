@@ -459,6 +459,37 @@ bool StatusRefusesForceQuit(const char* status)
     return Session::RefusesForceQuit((held & User::RightService) != 0, 1000, 1000, false);
 }
 
+uint64_t ParentFromStatus(const char* status)
+{
+    const char* line = strstr(status, "PPid:");
+    if (line == nullptr || (line != status && line[-1] != '\n'))
+    {
+        return 0;
+    }
+    char* end = nullptr;
+    const unsigned long long parent = strtoull(line + 5, &end, 10);
+    return end == line + 5 ? 0 : parent;
+}
+
+uint64_t ParentOfProcess(uint64_t process)
+{
+    char path[32];
+    snprintf(path, sizeof(path), "/proc/%llu/status", static_cast<unsigned long long>(process));
+    char text[4096];
+    const int descriptor = open(path, O_RDONLY);
+    const ssize_t size = descriptor < 0 ? -1 : read(descriptor, text, sizeof(text) - 1);
+    if (descriptor >= 0)
+    {
+        close(descriptor);
+    }
+    if (size <= 0)
+    {
+        return 0;
+    }
+    text[size] = '\0';
+    return ParentFromStatus(text);
+}
+
 namespace
 {
 

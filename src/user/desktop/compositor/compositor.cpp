@@ -618,6 +618,7 @@ public:
           m_desk(&m_server, &m_stage.GetScene()), m_seat(&m_desk, options.ctrl_alt_super),
           m_round(this, &m_stage, &m_server, &m_desk, &m_shell_link, &m_seat, options.scale)
     {
+        m_server.SetParentLookup(&FeatherOS::Desktop::ParentOfProcess);
         m_server.SetCurtain(&m_stage.GetCurtain());
         m_server.SetModeControl(&m_modes);
         m_transport.BindServer(&m_server);

@@ -14,5 +14,5 @@ about 400 MB of memory; the window opens on the desktop.
 Build in the terminal:
   cd /opt/work/hello-ui-swift
   make              (or: ninja)
-  ./hello           (needs the desktop session; from a text console it says
+  ./build/hello     (needs the desktop session; from a text console it says
                      "hello-ui-swift: no compositor")

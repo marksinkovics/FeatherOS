@@ -1,7 +1,8 @@
-hello: main.swift
-	swiftc main.swift -o hello
+build/hello: main.swift
+	mkdir -p build
+	swiftc main.swift -o build/hello
 
 clean:
-	rm -f hello
+	rm -rf build/hello
 
 .PHONY: clean

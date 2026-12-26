@@ -334,6 +334,29 @@ void Server::SetClientLimits(uint32_t kept_for_roles, uint32_t per_process)
     m_per_process = per_process;
 }
 
+void Server::SetParentLookup(ParentLookup lookup)
+{
+    m_parent_lookup = lookup;
+}
+
+bool Server::StartedBy(uint64_t process, uint64_t ancestor) const
+{
+    constexpr int MaxDepth = 8;
+    for (int depth = 0; depth < MaxDepth && m_parent_lookup != nullptr && process > 1; ++depth)
+    {
+        process = m_parent_lookup(process);
+        if (process == 0)
+        {
+            return false;
+        }
+        if (process == ancestor)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 void Server::SetCurtain(Curtain* curtain)
 {
     m_curtain = curtain;
@@ -4084,6 +4107,13 @@ bool Server::FocusOnMap(SurfaceId window, SurfaceId focused)
         }
     }
     if (take)
+    {
+        return true;
+    }
+    // A program the focused app started (the editor's Run) is the user's own doing.
+    if (first && having != nullptr && client->process != 0 && having->client->process != 0 &&
+        m_now - client->connected_at <= FirstWindowFocusMs &&
+        StartedBy(client->process, having->client->process))
     {
         return true;
     }

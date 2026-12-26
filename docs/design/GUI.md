@@ -243,6 +243,7 @@ Opened with `Super+Space`, the search item in the menu bar, or the Feather menu.
 - The work area excludes the menu bar and a non-hidden dock.
 - The window menu has Minimize, Maximize or Restore, the six snap positions, *Move to* each workspace, and Close.
 - Modal dialogs dim the parent or the screen and trap focus.
+- **A launched program's window takes focus.** The first window of a program that descends from the focused app's process (parent chain of up to 8 levels, read from `/proc/<pid>/status`) and connects within 60 s of that app's last input takes focus and comes to the front. It does not when the user clicked another window in between, and later windows of the same program do not.
 
 **Window switcher.** `Super+Tab`, or ``Super+` ``, shows the current workspace's windows as live thumbnails, most recent first. Each further press steps on (Shift steps back); releasing the modifiers switches. Arrow keys, Enter and Esc also work. Minimized windows appear dimmed and are restored when chosen.
 

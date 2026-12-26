@@ -1,4 +1,4 @@
--frontend -c main.swift -o hello.o -target x86_64-unknown-none-elf
+-frontend -c main.swift -o build/hello.o -target x86_64-unknown-none-elf
 -resource-dir /opt/lib/swift -wmo -runtime-compatibility-version none
 -disable-stack-protector -module-name hello -Onone
 -I /opt/swift -I /opt/lib/swift/full

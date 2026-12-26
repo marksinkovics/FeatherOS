@@ -130,9 +130,9 @@ project_run() {
     expect=$2
     shift 2
     cd "$WORK/$dir" || return 1
-    rm -f hello hello.o
+    rm -rf build
     "$@" || return 1
-    ./hello >"$SCRATCH/run.txt" 2>&1
+    ./build/hello >"$SCRATCH/run.txt" 2>&1
     cat "$SCRATCH/run.txt"
     grep "$expect" "$SCRATCH/run.txt" >/dev/null
 }
@@ -158,15 +158,15 @@ c_hello_swift() {
 
 build_only() {
     cd "$WORK/$1" || return 1
-    rm -f hello hello.o
+    rm -rf build
     make || return 1
-    [ -x hello ] && echo "built hello"
+    [ -x build/hello ] && echo "built build/hello"
 }
 
 c_ui_cpp() {
     build_only hello-ui-cpp
     status=$?
-    DETAIL="built; run ./hello in a desktop terminal to see the window"
+    DETAIL="built; run ./build/hello in a desktop terminal to see the window"
     return $status
 }
 
@@ -174,7 +174,7 @@ c_ui_swift() {
     needs swift-frontend || return 1
     build_only hello-ui-swift
     status=$?
-    DETAIL="built; run ./hello in a desktop terminal to see the window"
+    DETAIL="built; run ./build/hello in a desktop terminal to see the window"
     return $status
 }
 

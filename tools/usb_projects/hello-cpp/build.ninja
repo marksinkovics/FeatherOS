@@ -1,4 +1,4 @@
 rule cxx
-  command = c++ $in -o $out
+  command = mkdir -p build && c++ -g -O0 $in -o $out
 
-build hello: cxx main.cpp
+build build/hello: cxx main.cpp

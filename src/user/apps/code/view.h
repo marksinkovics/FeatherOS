@@ -80,7 +80,7 @@ public:
     void ToggleBuildPanel();
     bool BuildPanelShown() const;
     // Saves the changed files, then builds, and with `run` runs the project's target after it.
-    bool StartBuild(bool run);
+    bool StartBuild(bool run, std::vector<std::string> run_prefix = {});
     void StopBuild();
     void CleanBuild();
     Editor::BuildSession& Builds();
@@ -126,6 +126,12 @@ public:
     Editor::Bookmarks& Marks();
     // Toggles a bookmark on the caret's line of a file with a path.
     void ToggleBookmark();
+    // The gutter's click: a breakpoint on the 0-based line of a file with a path.
+    void ToggleBreakpoint(size_t line);
+    Editor::Bookmarks& Breakpoints();
+    // Builds, then runs the run target under fdb in a Terminal window, stopping at main and at the
+    // breakpoints.
+    bool StartDebug();
     UI::ListView& BookmarkList();
     void OpenBookmark(size_t row);
 
@@ -283,6 +289,8 @@ private:
     UI::ProgressBar* m_search_progress = nullptr;
     UI::ListView* m_search_list = nullptr;
     Editor::Bookmarks m_bookmarks;
+    Editor::Bookmarks m_breakpoints;
+    UI::PushButton* m_debug_button = nullptr;
     UI::ListView* m_bookmark_list = nullptr;
     Editor::BackgroundCommand m_git;
     std::vector<std::string> m_git_command;

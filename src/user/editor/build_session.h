@@ -42,7 +42,8 @@ public:
     const BuildPlan& Plan() const;
 
     // False when nothing was started; `Output` then ends with the reason.
-    bool Start(bool then_run, uint64_t now_ms);
+    // `run_prefix` goes before the run target's command line, to run it under another program.
+    bool Start(bool then_run, uint64_t now_ms, std::vector<std::string> run_prefix = {});
     void Stop(uint64_t now_ms);
     // Removes the plan's build folder, or runs the tool's own clean for a make or ninja file in the
     // project folder; false when there is nothing to clean or it could not start.
@@ -84,6 +85,7 @@ private:
     ProcessRun m_process;
     State m_state = State::Idle;
     bool m_then_run = false;
+    std::vector<std::string> m_run_prefix;
     bool m_preparing = false;
     bool m_cleaning = false;
     std::string m_output;

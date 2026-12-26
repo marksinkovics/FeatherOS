@@ -1,4 +1,4 @@
 rule swiftc
-  command = swiftc $in -o $out
+  command = mkdir -p build && swiftc $in -o $out
 
-build hello: swiftc main.swift
+build build/hello: swiftc main.swift

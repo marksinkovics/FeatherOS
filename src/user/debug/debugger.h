@@ -43,6 +43,10 @@ public:
     // Returns false when the user asked to quit.
     bool Execute(const std::string& line);
 
+    // Runs each line of `script` as Execute does, echoing it after the prompt; blank lines and
+    // lines starting with '#' are skipped. Returns false when a line quit.
+    bool ExecuteScript(const std::string& script);
+
     void SetDebugInfo(const DwarfInfo* dwarf)
     {
         dwarf_ = dwarf;

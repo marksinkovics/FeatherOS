@@ -78,7 +78,12 @@ struct Session
     bool panel_open = true;
     bool check_on_save = true;
     std::vector<Editor::Bookmark> bookmarks;
+    std::vector<Editor::Bookmark> breakpoints;
 };
+
+// The fdb commands of a debug run: a stop at main, each breakpoint (0-based lines) as
+// `break <path>:<line>`, then run.
+std::string DebugScript(const std::vector<Editor::Bookmark>& breakpoints);
 
 std::string SerializeSession(const Session& session);
 Session ParseSession(std::string_view text);
