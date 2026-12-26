@@ -804,7 +804,7 @@ CASES = [
     *Both(474, "apps_portalnotes", APPS_TEST=ON, APPS_PART="portalnotes"),
     # Code started by desktop as the person: Open Folder shows the chooser and
     # Choose opens the folder (APPS_PART=codefolder).
-    *Both(480, "apps_codefolder", APPS_TEST=ON, APPS_PART="codefolder"),
+    *Both(904, "apps_codefolder", APPS_TEST=ON, APPS_PART="codefolder"),
     # Settings under desktop (APPS_PART=settings, M44 C2, C4): the mode is set
     # to Light by keys (the window turns light and desktop.conf holds it, read
     # by debugfs), Super+W closes the window and Super+, opens it again.

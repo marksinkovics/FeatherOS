@@ -160,7 +160,7 @@ Tests: `build_session_tests.cpp` (make and ninja clean), `file_dialog_tests.cpp`
 
 ## Editor UX pass 2 (owner device test, 2026-12-26)
 
-As built: the hello samples build into `build/` (`build/hello`, `-g -O0` for the C++ ones) and `.code/run` points there. Open Folder on the welcome card now hides the card (`OpenFolderDialog` was missing `Refresh()` after `SetFolder`; case `apps_codefolder`, matrix 480/481). `code` is not confined (`initramfs/apps/code.app` has no `confined=yes`), so no portal folder operation was needed.
+As built: the hello samples build into `build/` (`build/hello`, `-g -O0` for the C++ ones) and `.code/run` points there. Open Folder on the welcome card now hides the card (`OpenFolderDialog` was missing `Refresh()` after `SetFolder`; case `apps_codefolder`, matrix 904/905). `code` is not confined (`initramfs/apps/code.app` has no `confined=yes`), so no portal folder operation was needed.
 
 Debug (D4 slice): the Debug button, F5 and Build > Debug write `debug.fdb` (`break main`, one `break file:line` per gutter breakpoint, `run`) and start `/system/terminal --run fdb -x debug.fdb <target>`; `fdb -x` runs a command file. A gutter click toggles a red-dot breakpoint, kept per session. Not built (D4 remainder): a locals panel, step and continue controls inside the editor, breakpoints that survive a restart, AArch64 (fdb stepping is partial there), and a smoke case that checks the stop at `main` (`code_build` only checks that the Terminal window opens).
 
