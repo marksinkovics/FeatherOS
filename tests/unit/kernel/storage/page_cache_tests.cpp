@@ -493,3 +493,54 @@ TEST_CASE("sequential single-page reads fetch the following pages in one device 
         CHECK(ram.reads == 4);
     }
 }
+
+TEST_CASE("the read-ahead window doubles for a sequential reader up to its limit",
+          "[page-cache][readahead]")
+{
+    FakeSource source(2000, 0);
+    FeatherDisk::PageCache cache;
+    REQUIRE(cache.Initialize(source, 1000));
+    cache.SetReadAhead(64);
+    RamDevice ram(400);
+    FeatherDisk::CachedDevice device;
+    device.Attach(&cache, ram);
+
+    std::vector<std::uint8_t> page(CachePageSize);
+    std::uint64_t reads_before = 0;
+    std::vector<std::uint64_t> misses;
+    for (std::uint64_t index = 0; index < 300; ++index)
+    {
+        reads_before = ram.reads;
+        REQUIRE(device.Read(index * 8, page));
+        CHECK(std::memcmp(page.data(), ram.bytes.data() + index * CachePageSize, CachePageSize) ==
+              0);
+        if (ram.reads != reads_before)
+        {
+            misses.push_back(index);
+        }
+    }
+    REQUIRE(misses.size() >= 6);
+    CHECK(misses[0] == 0);
+    CHECK(misses[1] == 1);
+    CHECK(misses[2] - misses[1] == 16);
+    CHECK(misses[3] - misses[2] == 34);
+    CHECK(misses[4] - misses[3] == 64);
+    CHECK(misses[5] - misses[4] == 64);
+    CHECK(ram.reads < 12);
+
+    SECTION("a limit of 16 keeps the window at 16")
+    {
+        FakeSource small_source(2000, 0);
+        FeatherDisk::PageCache small;
+        REQUIRE(small.Initialize(small_source, 1000));
+        small.SetReadAhead(16);
+        RamDevice other(400);
+        FeatherDisk::CachedDevice limited;
+        limited.Attach(&small, other);
+        for (std::uint64_t index = 0; index < 160; ++index)
+        {
+            REQUIRE(limited.Read(index * 8, page));
+        }
+        CHECK(other.reads == 1 + 160 / 16);
+    }
+}

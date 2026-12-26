@@ -12,7 +12,9 @@ namespace FeatherOS::Usb
 
 constexpr uint32_t MaxRootPorts = 255;
 constexpr uint32_t MaxDeviceSlots = 64;
-constexpr uint32_t MaxBulkTransferBytes = 65536;
+constexpr uint32_t MaxBulkTransferBytes = 262144;
+// A TRB never crosses a 64 KiB boundary and carries at most this much.
+constexpr uint32_t BulkTrbBytes = 65536;
 
 enum class Speed : uint8_t
 {

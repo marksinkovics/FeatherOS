@@ -14,8 +14,11 @@ namespace
 // Pages freed or scanned per hold of the lock, which bounds how long a reader can be kept waiting.
 constexpr std::size_t FreeBatch = 32;
 constexpr std::size_t ScanSpan = 512;
-// Most pages one device read can fetch for a read that covers several uncached pages.
+// Pages a read-ahead fetches at first; a sequential reader's window doubles up to the limit set
+// by SetReadAhead.
 constexpr std::size_t RunPages = 16;
+// Most pages one device read can fetch for a read that covers several uncached pages.
+constexpr std::size_t MaxRunPages = 64;
 
 constexpr std::uint64_t Smaller(std::uint64_t left, std::uint64_t right)
 {
@@ -330,7 +333,7 @@ std::size_t PageCache::ReadRun(CachedDevice& device, const Geometry& geometry, s
 {
     std::size_t run = 0;
     Host::Acquire(*lock);
-    while (run < most && run < RunPages && Find(device.id, page + run) == None)
+    while (run < most && run < MaxRunPages && Find(device.id, page + run) == None)
     {
         ++run;
     }
@@ -396,16 +399,23 @@ bool PageCache::ReadAhead(CachedDevice& device, const Geometry& geometry, std::u
     {
         return false;
     }
+    const std::size_t reach =
+        static_cast<std::size_t>(Smaller(read_ahead, Smaller(MaxRunPages, page)));
+    std::size_t behind = 0;
     Host::Acquire(*lock);
-    const bool sequential = Find(device.id, page - 1) != None;
+    while (behind < reach && Find(device.id, page - 1 - behind) != None)
+    {
+        ++behind;
+    }
     Host::Release(*lock);
     const std::uint64_t whole_pages = geometry.sector_count / geometry.sectors_per_page;
-    if (!sequential || page >= whole_pages)
+    if (behind == 0 || page >= whole_pages)
     {
         return false;
     }
-    const std::size_t most =
-        static_cast<std::size_t>(Smaller(Smaller(RunPages, read_ahead), whole_pages - page));
+    const std::size_t window = static_cast<std::size_t>(
+        Smaller(Smaller(Larger(RunPages, 2 * behind), read_ahead), MaxRunPages));
+    const std::size_t most = static_cast<std::size_t>(Smaller(window, whole_pages - page));
     auto* buffer = static_cast<std::uint8_t*>(Host::Allocate(most * CachePageSize));
     if (buffer == nullptr)
     {

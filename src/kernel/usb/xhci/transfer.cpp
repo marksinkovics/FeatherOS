@@ -265,10 +265,10 @@ void Controller::HandleTransferEvent(const Trb& event, Completions& completions)
                 {
                     const auto index = static_cast<uint32_t>((pointer - entry->first) / TrbSize);
                     const uint32_t before =
-                        index == 0 ? 0 : entry->first_chunk + (index - 1) * MaxBulkTransferBytes;
-                    const uint32_t size =
-                        index == 0 ? entry->first_chunk
-                                   : std::min(MaxBulkTransferBytes, transfer.length - before);
+                        index == 0 ? 0 : entry->first_chunk + (index - 1) * BulkTrbBytes;
+                    const uint32_t size = index == 0
+                                              ? entry->first_chunk
+                                              : std::min(BulkTrbBytes, transfer.length - before);
                     moved = before + size - std::min(residue, size);
                 }
                 if (pointer != entry->last)

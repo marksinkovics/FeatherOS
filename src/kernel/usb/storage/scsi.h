@@ -13,6 +13,8 @@ constexpr uint32_t ReadCapacity10Bytes = 8;
 constexpr uint32_t ReadCapacity16Bytes = 32;
 constexpr uint32_t ModeSenseBytes = 192;
 constexpr uint32_t MaxTransferBytes = 64 * 1024;
+// Linux likewise gives SuperSpeed bridges more than the 120 KiB it allows slower ones.
+constexpr uint32_t SuperSpeedTransferBytes = 256 * 1024;
 
 namespace Opcode
 {

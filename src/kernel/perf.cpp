@@ -1,6 +1,7 @@
 #include "perf.h"
 
 #include "kernel/arch/fine_counter.h"
+#include "kernel/storage/page_cache.h"
 #include "kernel/string/format.h"
 
 namespace FeatherOS::Perf
@@ -64,6 +65,28 @@ size_t Format(char* buffer, size_t capacity)
         append("event {} {} {} {}\n", EventNames[index], slot.count.load(std::memory_order_relaxed),
                slot.ticks.load(std::memory_order_relaxed),
                slot.units.load(std::memory_order_relaxed));
+    }
+    for (uint32_t bucket = 0; bucket < ReadSizeBuckets; ++bucket)
+    {
+        const uint64_t count = read_sizes[bucket].load(std::memory_order_relaxed);
+        if (count != 0)
+        {
+            append("readsize {} {}\n", uint64_t{1} << bucket, count);
+        }
+    }
+    for (uint32_t bucket = 0; bucket < ReadSizeBuckets; ++bucket)
+    {
+        const uint64_t count = write_sizes[bucket].load(std::memory_order_relaxed);
+        if (count != 0)
+        {
+            append("writesize {} {}\n", uint64_t{1} << bucket, count);
+        }
+    }
+    if (BlockDevice::CacheReady())
+    {
+        const FeatherDisk::PageCacheStatistics cache = BlockDevice::Cache().Statistics();
+        append("cache {} {} {} {} {} {} {}\n", cache.pages, cache.limit, cache.hits, cache.misses,
+               cache.bypasses, cache.evictions, cache.reclaimed);
     }
     append("samples user {} kernel {}\n", user_samples.load(std::memory_order_relaxed),
            kernel_samples.load(std::memory_order_relaxed));

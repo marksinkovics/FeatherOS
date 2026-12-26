@@ -165,7 +165,8 @@ TEST_CASE("bulk T1: a Normal TD stays inside 64 KiB windows with the right flags
         {
             for (const uint32_t offset : {0U, 0x0FFFU, 0xFFFFU})
             {
-                for (const uint32_t length : {0U, 1U, 512U, 4095U, 4096U, 65535U, 65536U})
+                for (const uint32_t length :
+                     {0U, 1U, 512U, 4095U, 4096U, 65535U, 65536U, 65537U, 131072U, 262144U})
                 {
                     INFO("mps " << max_packet << " in " << in << " offset " << offset << " length "
                                 << length);
@@ -173,7 +174,7 @@ TEST_CASE("bulk T1: a Normal TD stays inside 64 KiB windows with the right flags
                     std::array<X::Trb, X::MaxTdTrbs> trbs{};
                     const uint32_t count = X::BuildNormalTd(physical, length, in, max_packet, trbs);
                     const uint32_t first = std::min<uint32_t>(length, 0x10000 - offset);
-                    REQUIRE(count == (length == first ? 1U : 2U));
+                    REQUIRE(count == 1 + (length - first + 0xFFFF) / 0x10000);
                     uint32_t sum = 0;
                     for (uint32_t index = 0; index < count; ++index)
                     {
@@ -209,8 +210,8 @@ TEST_CASE("bulk T1: a TD that is too long, has no packet size or has no room is 
           "[bulk][xhci]")
 {
     std::array<X::Trb, X::MaxTdTrbs> trbs{};
-    REQUIRE(X::BuildNormalTd(0x1000, 65537, true, 512, trbs) == 0);
-    REQUIRE(X::BuildNormalTd(0x1000, 0x20000, false, 512, trbs) == 0);
+    REQUIRE(X::BuildNormalTd(0x1000, 262145, true, 512, trbs) == 0);
+    REQUIRE(X::BuildNormalTd(0x1000, 0x80000, false, 512, trbs) == 0);
     REQUIRE(X::BuildNormalTd(0x1000, 100, true, 0, trbs) == 0);
     REQUIRE(X::BuildNormalTd(0xF000, 8192, true, 512, std::span<X::Trb>(trbs).first(1)) == 0);
     REQUIRE(X::BuildNormalTd(0xF000, 8192, true, 512, std::span<X::Trb>(trbs).first(2)) == 2);
@@ -227,7 +228,7 @@ TEST_CASE("bulk T1: TD Size counts the packets left and stops at 31", "[bulk][xh
     REQUIRE(((trbs[0].status & X::TdSizeMask) >> X::TdSizeShift) == 3);
 }
 
-TEST_CASE("bulk: transfers up to 64 KiB cross windows, control keeps its 16 KiB limit",
+TEST_CASE("bulk: transfers up to 256 KiB cross windows, control keeps its 16 KiB limit",
           "[bulk][xhci]")
 {
     Storage storage;
@@ -241,9 +242,16 @@ TEST_CASE("bulk: transfers up to 64 KiB cross windows, control keeps its 16 KiB 
     REQUIRE(storage.device->BulkReceived(BulkOut)[0].size() == 65536);
 
     Io too_long;
-    storage.Start(too_long, BulkOut, 65537);
+    storage.Start(too_long, BulkOut, 262145);
     REQUIRE_FALSE(storage.Run(too_long));
     REQUIRE(too_long.transfer.status == Status::ControllerError);
+
+    Io wide;
+    storage.Start(wide, BulkOut, 131072, 0xF000);
+    REQUIRE(storage.Run(wide));
+    REQUIRE(wide.transfer.status == Status::Success);
+    REQUIRE(wide.transfer.actual == 131072);
+    REQUIRE(storage.device->BulkReceived(BulkOut).back().size() == 131072);
 
     Dma::Buffer big{};
     REQUIRE(storage.rig.controller->AllocateBuffer(32768, &big));

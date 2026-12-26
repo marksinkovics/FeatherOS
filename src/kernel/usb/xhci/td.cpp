@@ -19,7 +19,8 @@ uint32_t FirstChunk(uint64_t physical, uint32_t length)
 
 uint32_t TrbCount(uint64_t physical, uint32_t length)
 {
-    return length == FirstChunk(physical, length) ? 1 : 2;
+    const uint32_t first = FirstChunk(physical, length);
+    return 1 + (length - first + BulkTrbBytes - 1) / BulkTrbBytes;
 }
 
 } // namespace
@@ -30,7 +31,7 @@ uint32_t TdBytesBefore(uint64_t physical, uint32_t length, uint32_t index)
     {
         return 0;
     }
-    return std::min(length, FirstChunk(physical, length) + (index - 1) * MaxBulkTransferBytes);
+    return std::min(length, FirstChunk(physical, length) + (index - 1) * BulkTrbBytes);
 }
 
 uint32_t TdTrbLength(uint64_t physical, uint32_t length, uint32_t index)
@@ -39,9 +40,8 @@ uint32_t TdTrbLength(uint64_t physical, uint32_t length, uint32_t index)
     {
         return 0;
     }
-    return index == 0
-               ? FirstChunk(physical, length)
-               : std::min(length - TdBytesBefore(physical, length, index), MaxBulkTransferBytes);
+    return index == 0 ? FirstChunk(physical, length)
+                      : std::min(length - TdBytesBefore(physical, length, index), BulkTrbBytes);
 }
 
 uint32_t BuildNormalTd(uint64_t physical, uint32_t length, bool in, uint32_t max_packet,

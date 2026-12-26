@@ -49,7 +49,7 @@ private:
 };
 
 constinit FramePages frames;
-constexpr size_t ReadAheadPages = 16;
+constexpr size_t ReadAheadPages = 64;
 constinit uint64_t trim_margin = 0;
 constinit bool cache_ready = false;
 

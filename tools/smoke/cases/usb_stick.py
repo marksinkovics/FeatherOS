@@ -727,6 +727,8 @@ class UsbStickDevClangd(UsbStickDev):
 
 
 def UsbStickPart(args):
+    from smoke.cases.dev_perf import UsbStickDevPerf
+
     part = os.environ.get("USB_STICK_PART") or "text"
     parts = {
         "text": UsbStick,
@@ -736,10 +738,11 @@ def UsbStickPart(args):
         "dev": UsbStickDev,
         "devdesktop": UsbStickDevDesktop,
         "devclangd": UsbStickDevClangd,
+        "devperf": UsbStickDevPerf,
     }
     if part not in parts:
         raise ValueError(
             "USB_STICK_PART must be text, desktop, tools, clang, dev, "
-            f"devdesktop or devclangd, not {part}"
+            f"devdesktop, devclangd or devperf, not {part}"
         )
     return parts[part](args)

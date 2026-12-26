@@ -164,6 +164,7 @@ FeatherDisk::Status Disk::Transfer(uint64_t first_sector, uint8_t* in, const uin
         const FeatherDisk::Status status =
             out != nullptr ? driver_.Write(sector, count, out) : driver_.Read(sector, count, in);
         Perf::Add(out != nullptr ? Perf::Event::DiskWrite : Perf::Event::DiskRead, start, count);
+        Perf::CountDiskSize(out != nullptr, count);
         if (!status)
         {
             if (status.error() == FeatherDisk::Error::ReadOnly)

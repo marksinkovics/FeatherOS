@@ -49,3 +49,15 @@ Diagnosis: the page cache is not the problem (a quarter of the free frames, 16-p
 Changes: `PageCache::SetReadAhead` (the kernel sets 16): a single-page miss whose previous page is cached reads the following uncached pages in one device read; the event task of a polled controller yields instead of sleeping for 20 ms after each finished transfer. Cases 900/901/902 bound the second compile (at most 300 reads and half the first's), the link (900 reads) and the average read time (15 ms).
 
 Not changed, proposed: xHCI interrupt moderation is 1 ms (`InterruptModeration = 4000`, one wait per transfer); 64 KiB SCSI commands (a bigger `MaxTransferBytes` needs more TRBs per transfer); the first compile still reads 31 MB. Not verified on hardware: whether the owner's controller polls (`dmesg | grep xHCI`), and the CPU share of the compile on the laptop.
+
+## Write path (perf lane 3)
+
+Owner report: the `hello-ui-swift` build takes 300+ s from a USB 3 stick, C++ 34 s. Throttled QEMU (35 MB/s read and write, `PERF_STICK_WBPS` sets the write rate) showed few, small reads but tens of thousands of device writes. Case 903 prints the size histogram of both directions (`readsize`/`writesize` in `/proc/perf`).
+
+Diagnosis (hello-swift `make`, x86-64): 39,294 device writes, all 4 KiB (161 MB, 27.7 s in disk) for only 283 `write` calls. Cause: the `Read`/`Write` syscalls moved file data through a 512-byte kernel buffer, one filesystem call per chunk, so every 512 bytes of a file was a read-modify-write of a 4 KiB block and one device command; the ext4 extent path's own coalescing never saw more than 512 bytes. The journal was not the cost: metadata is already batched in memory and committed every few seconds (`CommitDue`), and file data goes down per `write` call.
+
+Fix (`src/kernel/process.cpp`, `BulkBuffer`): a regular file's `read`/`write` uses a heap staging buffer of up to 64 KiB (the 512-byte stack buffer remains for other kinds, small calls and a failed allocation). Same step after: 410 writes, 20.4 MB (typically 64 KiB), 0.4 s in disk, whole case 151 s -> 62 s. Case 903 now fails when a step writes over 4 MB at an average under 8 KiB per command.
+
+Not done: a write-back page cache (dirty pages flushed by a background task). With 64 KiB commands the write cost on the throttled stick is 0.4 s of 62, so the data-safety trade-off (a pulled stick losing the dirty window) is not worth taking; `write` still reaches the device before it returns.
+
+Whole scenario after the fix (throttled 35 MB/s both ways, 8 GiB): `ui-swift` first build 3333 writes, 52.2 MB, 1.0 s in disk (reads 4101, 253 MB, 3.5 s); second build 474 writes, 0.2 s; hello-swift 408 writes, 0.1 s; hello-cpp 64 writes. Before, hello-swift alone was 39,294 writes and 27.7 s. What is left in `ui-swift`: 2676 single-block (4 KiB) writes, the ext4 journal log and checkpoint blocks, which `CommitTransaction`/`Checkpoint` write one block per device call; batching adjacent ones is the next step if a real stick still shows write time. The rest of the 300 s is CPU.

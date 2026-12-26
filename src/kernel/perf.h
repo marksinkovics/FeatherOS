@@ -40,6 +40,21 @@ struct Slot
 inline Slot syscall_slots[SyscallSlots];
 inline Slot event_slots[static_cast<uint32_t>(Event::Count)];
 
+// Device reads by size: bucket n counts reads of 2^n sectors or fewer and more than half that.
+constexpr uint32_t ReadSizeBuckets = 12;
+inline std::atomic<uint64_t> read_sizes[ReadSizeBuckets];
+inline std::atomic<uint64_t> write_sizes[ReadSizeBuckets];
+
+inline void CountDiskSize(bool write, uint64_t sectors)
+{
+    uint32_t bucket = 0;
+    while (bucket + 1 < ReadSizeBuckets && (uint64_t{1} << bucket) < sectors)
+    {
+        ++bucket;
+    }
+    (write ? write_sizes : read_sizes)[bucket].fetch_add(1, std::memory_order_relaxed);
+}
+
 // A statistical profile: the interrupted program counter, in bins of 32 bytes, taken at each
 // interrupt. A user sample is tagged with its image's size in pages and holds the offset from the
 // image's load bias (the address in the file's symbols); a kernel one has tag KernelTag and the
@@ -106,7 +121,8 @@ inline void Add(Event event, uint64_t start, uint64_t units = 0)
 }
 
 // Whole lines "freq <Hz>", "syscall <number> <calls> <ticks>" and "event <name> <calls> <ticks>
-// <units>" for what happened; returns the length.
+// <units>", "readsize <sectors> <calls>", "writesize <sectors> <calls>" and "cache <pages> <limit>
+// <hits> <misses> <bypasses> <evictions> <reclaimed>" for what happened; returns the length.
 size_t Format(char* buffer, size_t capacity);
 
 } // namespace FeatherOS::Perf

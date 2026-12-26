@@ -126,6 +126,7 @@ private:
     Memory::Dma::Buffer command_view_{};
     Memory::Dma::Buffer status_view_{};
     Memory::Dma::Buffer data_{};
+    uint32_t transfer_bytes_ = Scsi::MaxTransferBytes;
     std::atomic<uint32_t> references_ = 1;
     TaskPipe pipe_;
 

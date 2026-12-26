@@ -243,6 +243,10 @@ Drive::Drive(Device& device, const InterfaceView& interface, Environment& enviro
     : environment_(environment), host_(device.Host()), slot_(device.slot),
       interface_(interface.number), pipe_(*this)
 {
+    if (device.location.speed >= Speed::Super)
+    {
+        transfer_bytes_ = Scsi::SuperSpeedTransferBytes;
+    }
     for (uint32_t index = 0; index < interface.endpoint_count; ++index)
     {
         const EndpointDescriptor& endpoint = interface.endpoints[index];
@@ -281,10 +285,17 @@ Drive* Drive::Create(Device& device, const InterfaceView& interface, Environment
 
 bool Drive::Allocate()
 {
-    if (!host_.AllocateBuffer(CommandPageBytes, &command_page_) ||
-        !host_.AllocateBuffer(Scsi::MaxTransferBytes, &data_))
+    if (!host_.AllocateBuffer(CommandPageBytes, &command_page_))
     {
         return false;
+    }
+    if (!host_.AllocateBuffer(transfer_bytes_, &data_))
+    {
+        transfer_bytes_ = Scsi::MaxTransferBytes;
+        if (!host_.AllocateBuffer(transfer_bytes_, &data_))
+        {
+            return false;
+        }
     }
     command_view_ = {command_page_.physical, command_page_.address, StatusOffset};
     status_view_ = {command_page_.physical + StatusOffset, command_page_.address + StatusOffset,
@@ -788,7 +799,7 @@ bool Drive::ProbeLocked()
     info.kind = FeatherOS::Storage::DiskKind::Usb;
     info.sector_size = capacity.block_size;
     info.sector_count = capacity.blocks;
-    info.max_transfer_bytes = Scsi::MaxTransferBytes;
+    info.max_transfer_bytes = transfer_bytes_;
     info.removable = inquiry.removable;
     info.read_only = write_protected;
     info.read_only_reason = write_protected ? FeatherOS::Storage::ReadOnlyReason::Medium

@@ -1016,6 +1016,16 @@ CASES = [
         PERF_USB="1",
         KERNEL_USB="poll",
     ),
+    # The dev stick on a throttled USB drive builds the Swift and C++ samples
+    # and reports the disk reads of each (PERF_STICK_IMAGE: a dev stick).
+    Case(
+        "903_x86_64_dev_perf",
+        "x86_64",
+        USB_STICK_TEST=ON,
+        X86_UEFI=ON,
+        USB_STICK_PART="devperf",
+        QEMU_MEMORY="8G",
+    ),
     # Big programs fill read-only segments from page faults.
     *Both(810, "lazy_elf", LAZY_ELF_TEST=ON),
     # make -j4 and ninja -j4 equal the serial build; quotes in arguments.

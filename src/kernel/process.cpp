@@ -2179,6 +2179,52 @@ uint64_t CurrentCpuSyscall(void*)
 // call.
 constexpr uint64_t FileChunkSize = 512;
 
+// A regular file's reads and writes move in chunks this large when the heap has room: one chunk is
+// one filesystem call, and the filesystem writes a whole call as a few large device commands
+// rather than a read-modify-write per 512 bytes.
+constexpr uint64_t BulkChunkSize = 64 * 1024;
+
+class BulkBuffer
+{
+public:
+    BulkBuffer(uint8_t* small, uint64_t length) : data_(small), size_(FileChunkSize)
+    {
+        if (length > FileChunkSize)
+        {
+            const uint64_t wanted = length < BulkChunkSize ? length : BulkChunkSize;
+            auto* bulk = static_cast<uint8_t*>(Memory::Allocate(wanted));
+            if (bulk != nullptr)
+            {
+                data_ = bulk;
+                size_ = wanted;
+                bulk_ = bulk;
+            }
+        }
+    }
+    ~BulkBuffer()
+    {
+        if (bulk_ != nullptr)
+        {
+            Memory::Deallocate(bulk_);
+        }
+    }
+    BulkBuffer(const BulkBuffer&) = delete;
+    BulkBuffer& operator=(const BulkBuffer&) = delete;
+    uint8_t* Data() const
+    {
+        return data_;
+    }
+    uint64_t Size() const
+    {
+        return size_;
+    }
+
+private:
+    uint8_t* data_;
+    uint64_t size_;
+    uint8_t* bulk_ = nullptr;
+};
+
 uint64_t OpenSyscall(void* context, uint64_t path, uint64_t flags, uint64_t mode)
 {
     auto* process = static_cast<ProcessRecord*>(context);
@@ -2483,16 +2529,17 @@ uint64_t ReadSyscall(void* context, uint64_t descriptor, uint64_t buffer, uint64
     {
         return User::SyscallErrorBadAddress;
     }
+    const BulkBuffer staging(chunk, kind == Files::Kind::File ? length : 0);
     uint64_t total = 0;
     while (total < length)
     {
-        const uint64_t wanted = length - total < FileChunkSize ? length - total : FileChunkSize;
-        const uint64_t count = Files::Read(&process->files, descriptor, chunk, wanted);
+        const uint64_t wanted = length - total < staging.Size() ? length - total : staging.Size();
+        const uint64_t count = Files::Read(&process->files, descriptor, staging.Data(), wanted);
         if (User::IsSyscallError(count))
         {
             return total > 0 ? total : count;
         }
-        if (!CopyToUser(*process, buffer + total, chunk, count))
+        if (!CopyToUser(*process, buffer + total, staging.Data(), count))
         {
             return User::SyscallErrorBadAddress;
         }
@@ -2551,18 +2598,19 @@ uint64_t WriteSyscall(void* context, uint64_t descriptor, uint64_t buffer, uint6
     {
         return User::SyscallErrorBadAddress;
     }
+    const BulkBuffer staging(chunk, kind == Files::Kind::File ? length : 0);
     uint64_t total = 0;
     while (total < length)
     {
-        const uint64_t wanted = length - total < FileChunkSize ? length - total : FileChunkSize;
-        if (!CopyFromUser(*process, buffer + total, chunk, wanted))
+        const uint64_t wanted = length - total < staging.Size() ? length - total : staging.Size();
+        if (!CopyFromUser(*process, buffer + total, staging.Data(), wanted))
         {
             return User::SyscallErrorBadAddress;
         }
         if (terminal != nullptr)
         {
-            const uint64_t written =
-                terminal->Write(reinterpret_cast<const char*>(chunk), wanted, use.generation);
+            const uint64_t written = terminal->Write(reinterpret_cast<const char*>(staging.Data()),
+                                                     wanted, use.generation);
             if (User::IsSyscallError(written))
             {
                 return total > 0 ? total : written;
@@ -2575,7 +2623,7 @@ uint64_t WriteSyscall(void* context, uint64_t descriptor, uint64_t buffer, uint6
             continue;
         }
         const uint64_t count =
-            Files::Write(&process->files, descriptor, chunk, wanted, CallerInterrupted);
+            Files::Write(&process->files, descriptor, staging.Data(), wanted, CallerInterrupted);
         // As on Unix, writing to a pipe nobody reads also raises SIGPIPE, which ends the writer
         // unless it handles or ignores it.
         if (count == User::SyscallErrorBrokenPipe)
