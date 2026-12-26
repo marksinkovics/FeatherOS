@@ -71,7 +71,7 @@ Moved out of M11 to keep it focused; each can come back as a milestone of its ow
 
 - **RISC-V port:** add `riscv64` as a third architecture (Limine supports it). Building it would test how well the architecture boundaries hold up.
 - **Real hardware:** boot a Raspberry Pi 4/5 and a real PC from a USB stick. This builds on M14 (USB) and M16 (physical storage) and needs drivers for each board's interrupt controller, timer and UART.
-- **Broader hardware support:** devices beyond the QEMU targets, such as network adapters other than virtio-net, behind shared driver interfaces.
+- **Broader hardware support:** devices beyond the QEMU targets, such as network adapters other than virtio-net, behind shared driver interfaces. Plan for laptops (Wi-Fi, USB network adapters, I2C touchpads, power, audio): [plans/hardware-support.md](plans/hardware-support.md).
 
 ## Debugging And Observability
 
