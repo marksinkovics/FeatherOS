@@ -48,10 +48,16 @@ void WakeManager()
     Scheduler::WakeAll(manager_wait);
 }
 
+// A polled controller is read without sleeping for this long after a transfer finished: a
+// storage command is three transfers in a row, and a tick-long sleep between them costs 10 ms each.
+constexpr uint32_t HotPollMilliseconds = 20;
+
 uint64_t EventsTask(void* context)
 {
     auto* controller = static_cast<Xhci::Controller*>(context);
     Xhci::Hardware& hardware = controller->Machine();
+    uint64_t finished = 0;
+    uint64_t hot_until = 0;
     for (;;)
     {
         controller->ProcessEvents();
@@ -61,6 +67,20 @@ uint64_t EventsTask(void* context)
         }
         Hid::ServiceRepeat(*controller, hardware.NowMilliseconds());
         const bool polling = controller->Interrupts() == Xhci::InterruptKind::Polling;
+        if (polling)
+        {
+            const uint64_t now = hardware.NowMilliseconds();
+            if (controller->TransfersFinished() != finished)
+            {
+                finished = controller->TransfersFinished();
+                hot_until = now + HotPollMilliseconds;
+            }
+            if (now < hot_until)
+            {
+                Scheduler::Yield();
+                continue;
+            }
+        }
         const uint64_t period =
             hardware.NowMilliseconds() + (polling ? PollMilliseconds : WatchdogMilliseconds);
         const uint64_t repeat = Hid::NextRepeat(*controller);

@@ -1007,6 +1007,15 @@ CASES = [
     *Both(680, "clangxx_real", CLANGXX_REAL_TEST=ON),
     # A profiled clang++ run, from /proc/perf (docs/plans/ondevice-perf.md).
     *Both(790, "perf", PERF_TEST=ON),
+    # The same session, tools disk on a USB stick (interrupts, polled).
+    *Both(900, "perf_usb", PERF_TEST=ON, PERF_USB="1"),
+    Case(
+        "902_x86_64_perf_usb_poll",
+        "x86_64",
+        PERF_TEST=ON,
+        PERF_USB="1",
+        KERNEL_USB="poll",
+    ),
     # Big programs fill read-only segments from page faults.
     *Both(810, "lazy_elf", LAZY_ELF_TEST=ON),
     # make -j4 and ninja -j4 equal the serial build; quotes in arguments.

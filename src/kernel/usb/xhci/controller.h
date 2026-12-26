@@ -69,6 +69,8 @@ public:
     // The event task: drains the event ring, completes commands and transfers, and runs the
     // completion callbacks with no lock held.
     void ProcessEvents();
+    // Transfers completed so far; the event task polls without sleeping while this grows.
+    uint64_t TransfersFinished() const;
 
     // For power-off: no port event and no PME may wake the machine.
     void DisableWake();
@@ -289,6 +291,7 @@ private:
     uint32_t port_work_[(MaxPorts + 32) / 32] GUARDED_BY(work_lock_) = {};
     std::atomic<uint32_t> port_work_count_ = 0;
     std::atomic<bool> error_pending_ = false;
+    std::atomic<uint64_t> transfers_finished_ = 0;
     std::atomic<bool> disabled_ = false;
     uint32_t restarts_ = 0;
 };

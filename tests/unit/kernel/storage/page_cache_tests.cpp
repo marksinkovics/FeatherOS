@@ -110,8 +110,7 @@ bool ReadPage(FeatherDisk::CachedDevice& device, const RamDevice& ram, std::size
     {
         return false;
     }
-    return std::memcmp(buffer.data(), ram.bytes.data() + page * CachePageSize, CachePageSize) ==
-           0;
+    return std::memcmp(buffer.data(), ram.bytes.data() + page * CachePageSize, CachePageSize) == 0;
 }
 
 class FakeSource final : public FeatherDisk::PageSource
@@ -375,6 +374,7 @@ TEST_CASE("T17 the kernel's cache gives its frames back to a failing allocation"
     EnsureCache();
     Memory::SetFrameReclaimer(Storage::ReclaimFrames);
     FeatherDisk::PageCache& cache = Storage::Cache();
+    cache.SetReadAhead(0);
     cache.InvalidateAll();
     const std::uint64_t free_before = Memory::FreeFrameCount();
     const FeatherDisk::PageCacheStatistics before = cache.Statistics();
@@ -452,7 +452,44 @@ TEST_CASE("a read over several uncached pages is one device read, and fills the 
     {
         std::vector<std::uint8_t> odd(5 * CachePageSize + 1024);
         REQUIRE(device.Read(8 * 30 + 4, odd));
-        CHECK(std::memcmp(odd.data(), ram.bytes.data() + 30 * CachePageSize + 2048,
-                          odd.size()) == 0);
+        CHECK(std::memcmp(odd.data(), ram.bytes.data() + 30 * CachePageSize + 2048, odd.size()) ==
+              0);
+    }
+}
+
+TEST_CASE("sequential single-page reads fetch the following pages in one device read",
+          "[page-cache][readahead]")
+{
+    FakeSource source(200, 0);
+    FeatherDisk::PageCache cache;
+    REQUIRE(cache.Initialize(source, 64));
+    cache.SetReadAhead(16);
+    RamDevice ram(40);
+    FeatherDisk::CachedDevice device;
+    device.Attach(&cache, ram);
+
+    std::vector<std::uint8_t> page(CachePageSize);
+    REQUIRE(device.Read(30 * 8, page));
+    CHECK(ram.reads == 1);
+    CHECK(cache.Statistics().pages == 1);
+
+    REQUIRE(device.Read(31 * 8, page));
+    CHECK(ram.reads == 2);
+    CHECK(std::memcmp(page.data(), ram.bytes.data() + 31 * CachePageSize, CachePageSize) == 0);
+    CHECK(cache.Statistics().pages == 1 + 9);
+
+    for (std::uint64_t index = 32; index < 40; ++index)
+    {
+        REQUIRE(device.Read(index * 8, page));
+        CHECK(std::memcmp(page.data(), ram.bytes.data() + index * CachePageSize, CachePageSize) ==
+              0);
+    }
+    CHECK(ram.reads == 2);
+
+    SECTION("a read that skips ahead does not trigger it")
+    {
+        REQUIRE(device.Read(10 * 8, page));
+        REQUIRE(device.Read(20 * 8, page));
+        CHECK(ram.reads == 4);
     }
 }

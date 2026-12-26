@@ -66,6 +66,11 @@ PageCache::~PageCache()
     Host::DestroyLock(lock);
 }
 
+void PageCache::SetReadAhead(std::size_t count)
+{
+    read_ahead = count;
+}
+
 Status PageCache::Initialize(PageSource& page_source, std::size_t page_limit)
 {
     if (lock != nullptr || page_limit >= None)
@@ -384,6 +389,40 @@ std::size_t PageCache::ReadRun(CachedDevice& device, const Geometry& geometry, s
     return run;
 }
 
+bool PageCache::ReadAhead(CachedDevice& device, const Geometry& geometry, std::uint64_t page,
+                          std::uint32_t first_sector, std::span<std::uint8_t> out)
+{
+    if (page == 0 || read_ahead < 2)
+    {
+        return false;
+    }
+    Host::Acquire(*lock);
+    const bool sequential = Find(device.id, page - 1) != None;
+    Host::Release(*lock);
+    const std::uint64_t whole_pages = geometry.sector_count / geometry.sectors_per_page;
+    if (!sequential || page >= whole_pages)
+    {
+        return false;
+    }
+    const std::size_t most =
+        static_cast<std::size_t>(Smaller(Smaller(RunPages, read_ahead), whole_pages - page));
+    auto* buffer = static_cast<std::uint8_t*>(Host::Allocate(most * CachePageSize));
+    if (buffer == nullptr)
+    {
+        return false;
+    }
+    const std::size_t run =
+        ReadRun(device, geometry, page, most, std::span(buffer, most * CachePageSize));
+    if (run != 0)
+    {
+        CopyBytes(out.data(),
+                  buffer + static_cast<std::size_t>(first_sector) * geometry.sector_size,
+                  out.size());
+    }
+    Host::Free(buffer);
+    return run != 0;
+}
+
 Status PageCache::Read(CachedDevice& device, std::uint64_t first_sector,
                        std::span<std::uint8_t> buffer)
 {
@@ -418,6 +457,13 @@ Status PageCache::Read(CachedDevice& device, std::uint64_t first_sector,
         }
         const std::uint64_t low = Larger(first_sector, page * geometry.sectors_per_page);
         const std::uint64_t high = Smaller(end, (page + 1) * geometry.sectors_per_page);
+        if (ReadAhead(
+                device, geometry, page,
+                static_cast<std::uint32_t>(low - page * geometry.sectors_per_page),
+                buffer.subspan((low - first_sector) * sector_size, (high - low) * sector_size)))
+        {
+            continue;
+        }
         const Status read = ReadPage(
             device, geometry, page,
             static_cast<std::uint32_t>(low - page * geometry.sectors_per_page),

@@ -66,6 +66,9 @@ public:
 
     // Allocates the tables, once; page frames come from source, which must outlive the cache.
     Status Initialize(PageSource& page_source, std::size_t page_limit);
+    // A single-page read right after a cached page fetches up to pages following pages in one
+    // device read; 0 (the default) turns it off.
+    void SetReadAhead(std::size_t count);
     // Frees up to pages least recently used pages and returns how many it freed.
     std::size_t Shrink(std::size_t pages);
     // Shrinks while the source has no headroom; returns the pages freed.
@@ -91,6 +94,8 @@ private:
                     std::uint32_t first_sector, std::span<std::uint8_t> out);
     std::size_t ReadRun(CachedDevice& device, const Geometry& geometry, std::uint64_t page,
                         std::size_t most, std::span<std::uint8_t> out);
+    bool ReadAhead(CachedDevice& device, const Geometry& geometry, std::uint64_t page,
+                   std::uint32_t first_sector, std::span<std::uint8_t> out);
     void UpdatePage(const CachedDevice& device, const Geometry& geometry, std::uint64_t page,
                     std::uint32_t first_sector, std::span<const std::uint8_t> bytes, bool written);
     std::uint8_t* TakeVictimFrame();
@@ -111,6 +116,7 @@ private:
     std::uint32_t* buckets = nullptr;
     std::size_t bucket_mask = 0;
     std::size_t limit = 0;
+    std::size_t read_ahead = 0;
     std::size_t pages = 0;
     std::uint32_t free_head = None;
     std::uint32_t lru_head = None;

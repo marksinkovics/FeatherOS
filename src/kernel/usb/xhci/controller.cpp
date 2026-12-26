@@ -621,6 +621,11 @@ void Controller::ProcessEvents()
     }
 }
 
+uint64_t Controller::TransfersFinished() const
+{
+    return transfers_finished_.load(std::memory_order_relaxed);
+}
+
 bool Controller::DrainEvents(Completions& completions)
 {
     Sync::SpinLockGuard guard(event_lock_);

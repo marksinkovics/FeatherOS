@@ -323,6 +323,7 @@ void Controller::HandleTransferEvent(const Trb& event, Completions& completions)
 void Controller::FinishTransfer(Transfer& transfer)
 {
     auto* done = transfer.done;
+    transfers_finished_.fetch_add(1, std::memory_order_relaxed);
     transfer.finished.store(true, std::memory_order_release);
     hardware_.WakeWaiters();
     if (done != nullptr)

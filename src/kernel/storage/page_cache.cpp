@@ -49,6 +49,7 @@ private:
 };
 
 constinit FramePages frames;
+constexpr size_t ReadAheadPages = 16;
 constinit uint64_t trim_margin = 0;
 constinit bool cache_ready = false;
 
@@ -83,6 +84,7 @@ bool InitializeCache(uint64_t hhdm_offset)
     {
         return false;
     }
+    created->SetReadAhead(ReadAheadPages);
     Memory::SetFrameReclaimer(ReclaimFrames);
     cache_ready = true;
     return true;

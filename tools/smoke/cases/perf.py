@@ -14,6 +14,12 @@ STEPS = ("version", "compile", "compile-again", "link")
 PAGES = {"x86_64": 31000, "aarch64": 29500}
 # Device reads of the cold `clang++ --version`: measured plus 15 percent.
 COLD_LOAD_READS = {"x86_64": 1700, "aarch64": 1600}
+# On a USB stick (PERF_USB), measured: 109-179 reads for the second compile,
+# 484-630 for the first, 535-540 for the link, 0.8-8 ms per read. Before
+# read-ahead and quick polling: 2139 link reads, 27 ms per read when polled.
+SECOND_COMPILE_READS = 300
+LINK_READS = 900
+USB_READ_MILLISECONDS = 15
 LINE = re.compile(
     r"^(freq|now|syscall|event) ([\w]+)(?: (\d+))?(?: (\d+))?(?: (\d+))?\r?$",
     re.MULTILINE,
@@ -49,6 +55,18 @@ class Perf(Clangxx):
         self.pages = int(os.environ.get("PERF_PAGES", PAGES[args.arch]))
         self.link_pages = self.pages
         self.expected = EXPECTED
+
+    def QemuArguments(self):
+        if not os.environ.get("PERF_USB"):
+            return super().QemuArguments()
+        return [
+            "-device",
+            "qemu-xhci,id=xhci",
+            "-drive",
+            f"if=none,id=toolchain_disk,file={self.image},format=raw",
+            "-device",
+            "usb-storage,bus=xhci.0,drive=toolchain_disk",
+        ]
 
     def Script(self, session):
         pages = self.pages
@@ -95,4 +113,39 @@ class Perf(Clangxx):
                     f"loading clang cold took {reads} disk reads (bound "
                     f"{self.cold_reads}){result.limit_note}"
                 )
+        if os.environ.get("PERF_USB") and all(
+            index in marks for index in range(5)
+        ):
+            return self.CheckUsb(marks, result.limit_note)
+        return None
+
+    def CheckUsb(self, marks, note):
+        def Events(first, last, index):
+            read = "event disk_read"
+            return (
+                marks[last].get(read, [0, 0, 0])[index]
+                - marks[first].get(read, [0, 0, 0])[index]
+            )
+
+        total = Events(0, 4, 0)
+        milliseconds = (
+            Events(0, 4, 1) * 1000 / marks[0]["freq"][0] / max(total, 1)
+        )
+        first = Events(1, 2, 0)
+        again = Events(2, 3, 0)
+        link = Events(3, 4, 0)
+        if again > SECOND_COMPILE_READS or again * 2 > first:
+            return (
+                f"the second compile made {again} device reads, the first "
+                f"{first} (bound {SECOND_COMPILE_READS}){note}"
+            )
+        if link > LINK_READS:
+            return (
+                f"the link made {link} device reads (bound {LINK_READS}){note}"
+            )
+        if milliseconds > USB_READ_MILLISECONDS:
+            return (
+                f"a device read took {milliseconds:.1f} ms on average (bound "
+                f"{USB_READ_MILLISECONDS}){note}"
+            )
         return None

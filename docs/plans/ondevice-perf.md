@@ -28,3 +28,24 @@ Syscalls are not a cost: `Open` 1.8-1.9 ms each (about 1,500 calls), `Read` 0.2-
 - The loader still reads and copies the whole image at each exec; file-backed `mmap` is not available (R2). A warm load costs 4-6 s (copy plus zero plus relocations); a lazy loader would need demand paging of image pages.
 - The allocator (one lock, byte-granular lists) dominates user samples; a size-class free list is the next step.
 - aarch64 numbers: see `docs/limits.md`.
+
+## USB stick (perf lane 2)
+
+Owner report: on the dev stick (laptop, 16 GiB) a hello-cpp compile took 1-3 minutes with the Task Manager's disk busy and memory idle. Reproduced in QEMU with the tools disk on `usb-storage` behind `qemu-xhci` (`PERF_USB=1`, cases 900/901 by interrupts, 902 with `usb=poll`), reading `/proc/perf` `disk_read` (reads, ticks, sectors) between the marks of the 790 session. Guest time on a loaded host: the counts are exact, the milliseconds are rough.
+
+Diagnosis: the page cache is not the problem (a quarter of the free frames, 16-page read runs, the second compile reads 100-180 times against 600-780 for the first). Two things cost the time:
+
+1. A polled xHCI controller (no MSI/MSI-X/INTx worked, `KERN/I: USB: xHCI ..., polling` in `dmesg`) saw a finished transfer only at the next timer tick (100 Hz in QEMU's PIT fallback: 10 ms). A SCSI command is three transfers (command, data, status), so each device read took 27 ms. 2139 link reads alone cost 60 s.
+2. Misses of single pages after a cached page (ld.lld, stdio, ext4 metadata scans) each cost a device read of 4 KiB: 2139 reads of 7.7 KB average in the link phase.
+
+| Phase (x86-64, tools disk on USB) | reads before | reads after | ms per read before | after |
+| --- | --- | --- | --- | --- |
+| `clang++ --version`, cold | 575 | 484 | 27 (polled) | 0.8 |
+| first compile | 774 | 614 | 27 | 2.3 |
+| second compile | 158 | 179 | 27 | 7.9 |
+| link | 2139 | 535 | 28 | 7.3 |
+| disk time, whole session | 102 s polled, 12.3 s MSI-X | 7.1 s polled, 1.9 s MSI-X | | |
+
+Changes: `PageCache::SetReadAhead` (the kernel sets 16): a single-page miss whose previous page is cached reads the following uncached pages in one device read; the event task of a polled controller yields instead of sleeping for 20 ms after each finished transfer. Cases 900/901/902 bound the second compile (at most 300 reads and half the first's), the link (900 reads) and the average read time (15 ms).
+
+Not changed, proposed: xHCI interrupt moderation is 1 ms (`InterruptModeration = 4000`, one wait per transfer); 64 KiB SCSI commands (a bigger `MaxTransferBytes` needs more TRBs per transfer); the first compile still reads 31 MB. Not verified on hardware: whether the owner's controller polls (`dmesg | grep xHCI`), and the CPU share of the compile on the laptop.
