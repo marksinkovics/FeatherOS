@@ -1,0 +1,281 @@
+#ifndef FEATHEROS_USER_DEBUG_DWARF_H
+#define FEATHEROS_USER_DEBUG_DWARF_H
+
+#include <map>
+#include <stddef.h>
+#include <stdint.h>
+#include <string>
+#include <vector>
+
+namespace FeatherOS::Debug
+{
+
+constexpr uint64_t TypeInt = 1;
+constexpr uint64_t TypeLong = 2;
+constexpr uint64_t TypeChar = 3;
+constexpr uint64_t TypeDouble = 4;
+
+struct LineInfo
+{
+    uint64_t begin;
+    uint64_t end;
+    uint32_t file;
+    uint32_t line;
+    bool statement;
+    bool prologue_end;
+};
+
+struct LineLocation
+{
+    uint64_t address;
+    uint32_t file;
+    uint32_t line;
+};
+
+struct Function
+{
+    std::string name;
+    uint64_t low;
+    uint64_t high;
+    std::vector<uint8_t> frame_base;
+    uint64_t die;
+};
+
+struct Variable
+{
+    std::string name;
+    uint64_t type;
+    std::vector<uint8_t> location;
+    bool parameter;
+    uint32_t depth;
+};
+
+struct Member
+{
+    std::string name;
+    uint64_t type;
+    uint64_t offset;
+    uint32_t bit_size;
+    uint32_t bit_offset;
+};
+
+struct Enumerator
+{
+    std::string name;
+    int64_t value;
+};
+
+struct TypeInfo
+{
+    enum class Kind
+    {
+        Void,
+        Base,
+        Pointer,
+        Reference,
+        Struct,
+        Array,
+        Typedef,
+        Qualifier,
+        Enum,
+        Function,
+        Unknown,
+    };
+    Kind kind = Kind::Unknown;
+    std::string name;
+    uint64_t size = 0;
+    uint8_t encoding = 0;
+    // Pointee, element, aliased or underlying type; 0 is void.
+    uint64_t target = 0;
+    bool is_union = false;
+    // For a qualifier: "const" or "volatile".
+    std::string qualifier;
+    std::vector<Member> members;
+    std::vector<uint64_t> dimensions;
+    std::vector<Enumerator> enumerators;
+};
+
+constexpr uint8_t EncodingBoolean = 2;
+constexpr uint8_t EncodingFloat = 4;
+constexpr uint8_t EncodingSigned = 5;
+constexpr uint8_t EncodingSignedChar = 6;
+constexpr uint8_t EncodingUnsigned = 7;
+constexpr uint8_t EncodingUnsignedChar = 8;
+constexpr uint8_t EncodingUtf = 0x10;
+
+// The debug information of an ELF64 little-endian file built with -g, DWARF 4 or 5: line tables,
+// functions, variables, types and the call frame address rules of .eh_frame. Addresses are
+// link-time addresses.
+class DwarfInfo
+{
+public:
+    // False when the file has no usable .debug_info and .debug_line.
+    bool Load(std::vector<uint8_t> image);
+
+    bool Loaded() const
+    {
+        return !rows_.empty();
+    }
+    size_t FunctionCount() const
+    {
+        return functions_.size();
+    }
+
+    // The line table row that covers pc; end is the address of the next row.
+    bool LookupLine(uint64_t pc, LineInfo* info) const;
+    // Like LookupLine, but widened over the neighbouring rows of the same file and line.
+    bool LineRange(uint64_t pc, LineInfo* info) const;
+    // The first statement row of a file and line, or of the next line that has code.
+    bool FindLine(const std::string& file, uint32_t line, LineLocation* location) const;
+    const std::string& FilePath(uint32_t file) const;
+    static std::string BaseName(const std::string& path);
+
+    const Function* FunctionAt(uint64_t pc) const;
+    const Function* FindFunction(const std::string& name) const;
+    // Parameters first, then the locals of the blocks that contain pc, innermost first.
+    std::vector<Variable> Variables(const Function& function, uint64_t pc) const;
+    const Variable* FindGlobal(const std::string& name) const;
+
+    const TypeInfo* Type(uint64_t id) const;
+    uint64_t PointerTo(uint64_t target) const;
+    // The type with typedefs and qualifiers removed.
+    const TypeInfo* Strip(uint64_t id) const;
+    uint64_t SizeOf(uint64_t id) const;
+
+    // The canonical frame address at pc is register + offset, with a DWARF register number.
+    bool FrameRule(uint64_t pc, uint32_t* reg, int64_t* offset) const;
+
+private:
+    struct Section
+    {
+        const uint8_t* data = nullptr;
+        size_t size = 0;
+        uint64_t address = 0;
+    };
+    struct AbbrevAttribute
+    {
+        uint16_t name;
+        uint16_t form;
+        int64_t implicit;
+    };
+    struct Abbrev
+    {
+        uint32_t tag = 0;
+        bool children = false;
+        bool valid = false;
+        std::vector<AbbrevAttribute> attributes;
+    };
+    struct Unit
+    {
+        uint64_t offset;
+        uint64_t end;
+        uint64_t first;
+        uint16_t version;
+        uint8_t address_size;
+        size_t abbrevs;
+        uint64_t string_base;
+        uint64_t address_base;
+        std::string comp_dir;
+    };
+    struct Value
+    {
+        uint64_t number = 0;
+        const uint8_t* block = nullptr;
+        uint64_t length = 0;
+        const char* text = nullptr;
+        uint16_t form = 0;
+        bool present = false;
+    };
+    struct Attribute
+    {
+        uint16_t name;
+        Value value;
+    };
+    struct Die
+    {
+        uint64_t offset = 0;
+        uint32_t tag = 0;
+        bool children = false;
+        std::vector<Attribute> attributes;
+        const Value* Get(uint16_t name) const;
+    };
+    struct Reader;
+    struct Row
+    {
+        uint64_t address;
+        uint32_t file;
+        uint32_t line;
+        bool statement;
+        bool prologue_end;
+        bool end;
+    };
+    struct Global
+    {
+        Variable variable;
+    };
+    struct CieRecord
+    {
+        uint64_t code_alignment;
+        int64_t data_alignment;
+        uint8_t pointer_encoding;
+        bool augmented;
+        const uint8_t* instructions;
+        const uint8_t* end;
+    };
+    struct FdeRecord
+    {
+        uint64_t begin;
+        uint64_t end;
+        size_t cie;
+        const uint8_t* instructions;
+        const uint8_t* stop;
+    };
+
+    bool LoadUnits();
+    bool ReadUnitHeader(Reader* reader, Unit* unit);
+    bool LoadAbbrevs(uint64_t offset, size_t* index);
+    bool ReadDie(const Unit& unit, Reader* reader, Die* die) const;
+    bool ReadValue(const Unit& unit, Reader* reader, uint16_t form, int64_t implicit,
+                   Value* value) const;
+    bool ReadDieAt(uint64_t offset, Die* die, const Unit** unit = nullptr) const;
+    const Unit* UnitAt(uint64_t offset) const;
+    std::string NameOf(const Die& die, int depth = 0) const;
+    bool ReadLineProgram(const Unit& unit, uint64_t offset, const std::string& name);
+    void RecordFunction(const Die& die);
+    void RecordGlobal(const Unit& unit, const Die& die);
+    std::vector<uint8_t> ResolveLocation(const Unit& unit, const Value& value) const;
+    void CollectVariables(const Unit& unit, Reader* reader, uint64_t pc, uint32_t depth,
+                          std::vector<Variable>* out) const;
+    bool SkipChildren(const Unit& unit, Reader* reader) const;
+    bool ParseType(uint64_t id, TypeInfo* type) const;
+    void LoadFrames() const;
+    void ParseFrames(const Section& section, bool eh) const;
+
+    std::vector<uint8_t> image_;
+    Section info_;
+    Section abbrev_;
+    Section str_;
+    Section line_;
+    Section line_str_;
+    Section eh_frame_;
+    Section debug_frame_;
+    Section str_offsets_;
+    Section addr_;
+    std::vector<Unit> units_;
+    std::vector<std::vector<Abbrev>> abbrev_tables_;
+    std::map<uint64_t, size_t> abbrev_offsets_;
+    std::vector<Row> rows_;
+    std::vector<std::string> files_;
+    std::vector<Function> functions_;
+    std::vector<Global> globals_;
+    mutable std::map<uint64_t, TypeInfo> types_;
+    mutable uint64_t next_synthetic_ = 1ULL << 62;
+    mutable std::map<uint64_t, uint64_t> pointers_;
+    mutable bool frames_loaded_ = false;
+    mutable std::vector<CieRecord> cies_;
+    mutable std::vector<FdeRecord> fdes_;
+};
+
+} // namespace FeatherOS::Debug
+
+#endif

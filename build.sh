@@ -136,6 +136,7 @@ _usage() {
     printf 'LOGIN_TEST=ON boots the ext4 root of the test disk with login on tty1 (init.d/login on the disk): wrong passwords refused, the right one gives a user shell, exit gives a new prompt.\n'
     printf 'LOGIN_FALLBACK_TEST=ON leaves /system/init.conf out of the initramfs: init must start /system/login on tty1 and no uid 0 shell.\n'
     printf 'FDB_TEST=ON runs fdb on fdbtarget: a breakpoint, backtrace, registers, memory, single step, finish and the exit status.\n'
+    printf 'FDB_SOURCE_TEST=ON runs fdb on fdbtarget at source level: break file:line, list, info locals and args, print, next, finish and where.\n'
     printf 'TRACE_TEST=ON runs tracetest: a traced child stops, registers and memory are read and written, untraceable processes are refused.\n'
     printf 'MIGRATION_TEST=ON boots twice on a root from before owners and modes were enforced: init lists what it would change and applies it after a key.\n'
     printf 'ACCESS_TEST=ON runs uitest with the Tester role against elements under the compositor and advances compositor time.\n'
@@ -1126,6 +1127,7 @@ _image_inputs() {
         if [ "$name" = "fdbtarget-$ARCH.elf" ]; then
             # fdb reads function names from the program's own symbol table; its smoke test needs them.
             cp "$program" "$system_dir/${name%-"$ARCH".elf}"
+            cp "$SCRIPT_DIR/src/user/fdbtarget.cpp" "$system_dir/"
         else
             "$ARCH-elf-strip" --strip-all -o "$system_dir/${name%-"$ARCH".elf}" "$program"
         fi
@@ -1536,6 +1538,9 @@ smoke_test() {
     fi
     if _is_on "${FDB_TEST:-OFF}"; then
         smoke_args+=(--expect-fdb)
+    fi
+    if _is_on "${FDB_SOURCE_TEST:-OFF}"; then
+        smoke_args+=(--expect-fdbsource)
     fi
     if _is_on "${MIGRATION_TEST:-OFF}"; then
         smoke_args+=(--expect-migration)

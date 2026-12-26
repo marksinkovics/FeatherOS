@@ -1,6 +1,19 @@
 #include <stdio.h>
 
-// A program for fdb's smoke test: a chain of calls with frame pointers.
+// A program for fdb's smoke tests: a chain of calls with frame pointers, built with -g -O0 so the
+// source-level commands have locals, a struct and an array to show. The smoke tests find their
+// breakpoint line by the "fdb-break" marker.
+namespace
+{
+
+struct FdbPoint
+{
+    int x;
+    int y;
+};
+
+} // namespace
+
 extern "C"
 {
 
@@ -12,7 +25,10 @@ extern "C"
 
     [[gnu::noinline]] int fdbtarget_middle(int value)
     {
-        const int result = fdbtarget_inner(value + 1);
+        FdbPoint point = {value, value + 1};
+        int samples[3] = {value, value * 2, value * 3};
+        asm volatile("" : : "m"(point), "m"(samples) : "memory");
+        const int result = fdbtarget_inner(value + 1); // fdb-break
         asm volatile("" ::: "memory");
         return result + 3;
     }

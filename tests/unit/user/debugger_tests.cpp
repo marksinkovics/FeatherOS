@@ -4,7 +4,10 @@
 #include "user/debug/elf_symbols.h"
 
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <map>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -317,4 +320,99 @@ TEST_CASE("debugger: an AArch64 leaf function's caller comes from x30", "[debugg
     REQUIRE(frames.size() >= 2);
     CHECK(frames[0] == Base + 0x104);
     CHECK(frames[1] == Base + 0x50);
+}
+
+namespace
+{
+
+std::string ReadWhole(const std::string& path)
+{
+    std::ifstream file(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(file), {});
+}
+
+uint32_t FixtureLine(const std::string& marker)
+{
+    std::istringstream stream(ReadWhole(std::string(FEATHEROS_DWARF_FIXTURES) + "/fixture.c"));
+    std::string text;
+    uint32_t number = 0;
+    while (std::getline(stream, text))
+    {
+        ++number;
+        if (text.find(marker) != std::string::npos)
+        {
+            return number;
+        }
+    }
+    return 0;
+}
+
+} // namespace
+
+TEST_CASE("debugger: break file:line, list, info line and print use the DWARF", "[debugger]")
+{
+    const std::string name = std::string(FEATHEROS_DWARF_FIXTURES) + "/fixture_gcc_x86_64.fixture";
+    const std::string bytes = ReadWhole(name);
+    std::vector<uint8_t> image(bytes.begin(), bytes.end());
+    SymbolTable table;
+    REQUIRE(table.Load(image.data(), image.size()));
+    DwarfInfo dwarf;
+    REQUIRE(dwarf.Load(std::move(image)));
+    const uint32_t line = FixtureLine("int sum = left + right;");
+    LineLocation location;
+    REQUIRE(dwarf.FindLine("fixture.c", line, &location));
+
+    FakeTracee tracee(ArchX86_64());
+    tracee.script = {Base + location.address - 4, Base + location.address};
+    std::vector<std::string> lines;
+    Debugger debugger(tracee, ArchX86_64(), table, [&](const std::string& s) { lines.push_back(s); });
+    debugger.SetDebugInfo(&dwarf);
+    debugger.SetSourceReader(
+        [](const std::string& path, std::string* text)
+        {
+            if (path != "fixture.c")
+            {
+                return false;
+            }
+            *text = ReadWhole(std::string(FEATHEROS_DWARF_FIXTURES) + "/fixture.c");
+            return true;
+        });
+    debugger.SetCommandLine("prog");
+
+    REQUIRE(debugger.Execute("break fixture.c:9999"));
+    CHECK(All(lines).find("No line 9999 in file \"fixture.c\".") != std::string::npos);
+    lines.clear();
+    REQUIRE(debugger.Execute("break fixture.c:" + std::to_string(line)));
+    CHECK(All(lines).find("Breakpoint 1 at") != std::string::npos);
+    CHECK(All(lines).find("at fixture.c:" + std::to_string(line)) != std::string::npos);
+    lines.clear();
+    REQUIRE(debugger.Execute("run"));
+    const std::string stop = All(lines);
+    CHECK(stop.find("Breakpoint 1, ") != std::string::npos);
+    CHECK(stop.find("<add+") != std::string::npos);
+    CHECK(stop.find("\n" + std::to_string(line) + "\t    int sum = left + right;") !=
+          std::string::npos);
+
+    lines.clear();
+    REQUIRE(debugger.Execute("list"));
+    CHECK(All(lines).find(std::to_string(line - 5) + "\t") == 0);
+    CHECK(All(lines).find("int sum = left + right;") != std::string::npos);
+    lines.clear();
+    REQUIRE(debugger.Execute("list"));
+    CHECK(All(lines).find(std::to_string(line + 5) + "\t") == 0);
+    lines.clear();
+    REQUIRE(debugger.Execute("info line"));
+    CHECK(All(lines).find("Line " + std::to_string(line) + " of \"fixture.c\" starts at address") ==
+          0);
+    lines.clear();
+    REQUIRE(debugger.Execute("print 6 * 7"));
+    REQUIRE(debugger.Execute("print/x 255"));
+    CHECK(All(lines) == "$1 = 42\n\n$2 = 0xff\n\n");
+    lines.clear();
+    REQUIRE(debugger.Execute("info args"));
+    CHECK(All(lines).find("left = ") == 0);
+    lines.clear();
+    REQUIRE(debugger.Execute("bt"));
+    CHECK(All(lines).find("#0  0x") == 0);
+    CHECK(All(lines).find("at fixture.c:" + std::to_string(line)) != std::string::npos);
 }

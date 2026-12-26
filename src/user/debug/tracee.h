@@ -24,6 +24,9 @@ struct ArchInfo
     uint8_t breakpoint[4];
     size_t breakpoint_size;
     const char* const* names;
+    // The index in the register file of each DWARF register number, in order.
+    const uint8_t* dwarf_registers;
+    uint32_t dwarf_register_count;
 };
 
 constexpr uint32_t NoRegister = UINT32_MAX;

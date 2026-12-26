@@ -140,6 +140,7 @@ add_executable(featheros_unit_tests
     support/terminal_device.cpp
     support/legacy_term.cpp
     user/debugger_tests.cpp
+    user/dwarf_tests.cpp
     user/power_button_tests.cpp
     user/probe_protocol_tests.cpp
     user/vt/vt_bounds_tests.cpp
@@ -838,7 +839,10 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/admin_actions.cpp"
     "${FEATHEROS_ROOT}/src/user/zone_list.cpp"
     "${FEATHEROS_ROOT}/src/user/debug/debugger.cpp"
+    "${FEATHEROS_ROOT}/src/user/debug/debugger_source.cpp"
+    "${FEATHEROS_ROOT}/src/user/debug/dwarf.cpp"
     "${FEATHEROS_ROOT}/src/user/debug/elf_symbols.cpp"
+    "${FEATHEROS_ROOT}/src/user/debug/expression.cpp"
     "${FEATHEROS_ROOT}/src/user/auth/account_files.cpp"
     "${FEATHEROS_ROOT}/src/user/auth/accounts.cpp"
     "${FEATHEROS_ROOT}/src/user/auth/attempts.cpp"
@@ -1116,6 +1120,7 @@ target_compile_features(featheros_unit_tests PRIVATE cxx_std_23)
 target_compile_definitions(featheros_unit_tests PRIVATE FEATHEROS_HOST_TEST FEATHEROS_TEST_BUILD=1
     FEATHEROS_STD_NAMESPACE=featheros_std
     FEATHEROS_FONT_DIRECTORY="${FEATHEROS_ROOT}/initramfs/fonts"
+    FEATHEROS_DWARF_FIXTURES="${FEATHEROS_ROOT}/tests/unit/user/dwarf"
     FEATHEROS_APPS_DIRECTORY="${FEATHEROS_ROOT}/initramfs/apps"
     FEATHEROS_ZONEINFO_DIRECTORY="${FEATHEROS_ROOT}/initramfs/zoneinfo"
     FEATHEROS_SYSCALL_ABI_HEADER="${FEATHEROS_ROOT}/src/user/syscall_abi.h"

@@ -80,8 +80,8 @@ int main(int argc, char** argv)
     {
         printf("fdb: no symbols for %s; only addresses will work\n", argv[1]);
     }
-    image.clear();
-    image.shrink_to_fit();
+    DwarfInfo dwarf;
+    const bool has_lines = dwarf.Load(std::move(image));
 
     SystemTracee tracee;
     Debugger debugger(tracee, NativeArch(), symbols,
@@ -91,7 +91,26 @@ int main(int argc, char** argv)
                           fflush(stdout);
                       });
     debugger.SetCommandLine(command_line);
+    if (has_lines)
+    {
+        debugger.SetDebugInfo(&dwarf);
+        debugger.SetSourceReader(
+            [](const std::string& path, std::string* text)
+            {
+                std::vector<uint8_t> contents;
+                if (!ReadFile(path, &contents))
+                {
+                    return false;
+                }
+                text->assign(contents.begin(), contents.end());
+                return true;
+            });
+    }
     printf("fdb: %s, %zu function symbols; help lists the commands\n", argv[1], symbols.Count());
+    if (has_lines)
+    {
+        printf("fdb: line information for %zu functions\n", dwarf.FunctionCount());
+    }
     char line[512];
     for (;;)
     {

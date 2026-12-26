@@ -30,6 +30,7 @@ from smoke.cases.exception import CpuException
 from smoke.cases.exfat import ExFat
 from smoke.cases.fat32 import Fat32
 from smoke.cases.fdb import Fdb
+from smoke.cases.fdbsource import FdbSource
 from smoke.cases.fonts import Fonts
 from smoke.cases.git import Git
 from smoke.cases.git_https import GitHttps
@@ -162,6 +163,11 @@ SWITCHES = {
         Fdb,
         "Run fdb on fdbtarget: a breakpoint, backtrace, registers, memory, "
         "single step, finish and the exit status",
+    ),
+    "fdbsource": (
+        FdbSource,
+        "Run fdb on fdbtarget at source level: break file:line, list, info "
+        "locals and args, print, next, finish and where",
     ),
     "trace": (
         Trace,

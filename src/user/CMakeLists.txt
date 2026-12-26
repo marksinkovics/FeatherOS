@@ -101,7 +101,10 @@ endif ()
 add_library(featheros_user_support STATIC
     account_names.cpp
     debug/debugger.cpp
+    debug/debugger_source.cpp
+    debug/dwarf.cpp
     debug/elf_symbols.cpp
+    debug/expression.cpp
     debug/system_tracee.cpp
     power_button.cpp
     admin_actions.cpp
@@ -552,7 +555,7 @@ if (CMAKE_BUILD_TYPE STREQUAL "Debug")
         PROPERTIES COMPILE_OPTIONS "-O2")
 endif ()
 
-set_source_files_properties(fdbtarget.cpp PROPERTIES COMPILE_OPTIONS "-fno-omit-frame-pointer")
+set_source_files_properties(fdbtarget.cpp PROPERTIES COMPILE_OPTIONS "-fno-omit-frame-pointer;-g;-O0")
 
 function(featheros_link_program name source)
     set(target user_${name})

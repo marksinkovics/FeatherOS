@@ -18,6 +18,11 @@ const char* const AArch64Names[] = {"x0",  "x1",  "x2",  "x3",  "x4",  "x5",  "x
                                     "x18", "x19", "x20", "x21", "x22", "x23", "x24",   "x25", "x26",
                                     "x27", "x28", "x29", "x30", "sp",  "pc",  "pstate"};
 
+const uint8_t X86DwarfRegisters[] = {0, 3, 2, 1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+const uint8_t AArch64DwarfRegisters[] = {0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10,
+                                         11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
+                                         22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32};
+
 const ArchInfo X86Info = {User::TraceRegisterCountX86_64,
                           User::TraceRip,
                           User::TraceRsp,
@@ -25,7 +30,9 @@ const ArchInfo X86Info = {User::TraceRegisterCountX86_64,
                           NoRegister,
                           {0xCC, 0, 0, 0},
                           1,
-                          X86Names};
+                          X86Names,
+                          X86DwarfRegisters,
+                          sizeof(X86DwarfRegisters)};
 const ArchInfo AArch64Info = {User::TraceRegisterCountAArch64,
                               User::TraceAArch64Pc,
                               User::TraceAArch64Sp,
@@ -33,7 +40,9 @@ const ArchInfo AArch64Info = {User::TraceRegisterCountAArch64,
                               30,
                               {0x00, 0x00, 0x20, 0xD4},
                               4,
-                              AArch64Names};
+                              AArch64Names,
+                              AArch64DwarfRegisters,
+                              sizeof(AArch64DwarfRegisters)};
 
 constexpr uint64_t PageBytes = 4096;
 
@@ -247,6 +256,17 @@ int Debugger::AddBreakpoint(const std::string& location, bool temporary, std::st
     Breakpoint breakpoint = {};
     breakpoint.id = temporary ? 0 : next_id_;
     breakpoint.temporary = temporary;
+    if (LineLocation line; !temporary && ParseLineLocation(text, &line, error))
+    {
+        if (!error->empty())
+        {
+            return 0;
+        }
+        breakpoint.address = line.address;
+        breakpoint.relative = true;
+        breakpoint.label = Describe(base_ + line.address) + Where(base_ + line.address, false);
+        return InsertNew(breakpoint, false, error);
+    }
     const size_t sign = text.find_first_of("+-", 1);
     const Symbol* symbol = symbols_.Find(sign == std::string::npos ? text : text.substr(0, sign));
     if (symbol != nullptr && text[0] != '*' && text[0] != '$')
@@ -273,6 +293,11 @@ int Debugger::AddBreakpoint(const std::string& location, bool temporary, std::st
         breakpoint.relative = false;
         breakpoint.label = Describe(breakpoint.address);
     }
+    return InsertNew(breakpoint, temporary, error);
+}
+
+int Debugger::InsertNew(Breakpoint breakpoint, bool temporary, std::string* error)
+{
     if (running_ && !Insert(&breakpoint))
     {
         *error = "Cannot insert a breakpoint at " + Hex(Runtime(breakpoint)) + ".";
@@ -422,7 +447,7 @@ void Debugger::Report(const StopEvent& event, bool single)
         return;
     }
     const uint64_t pc = registers.values[arch_.pc];
-    const std::string where = Hex(pc) + " " + Describe(pc);
+    const std::string where = Hex(pc) + " " + Describe(pc) + Where(pc, false);
     Breakpoint* hit = InsertedAt(pc);
     foreign_trap_ = false;
     if (hit != nullptr)
@@ -432,16 +457,22 @@ void Debugger::Report(const StopEvent& event, bool single)
         if (!hit->temporary)
         {
             Print("Breakpoint " + std::to_string(hit->id) + ", " + where + "\n");
+            PrintSource(pc);
         }
     }
     else if (single)
     {
-        Print("Stopped at " + where + "\n");
+        if (!quiet_)
+        {
+            Print("Stopped at " + where + "\n");
+            PrintSource(pc);
+        }
     }
     else
     {
         foreign_trap_ = true;
         Print("Program received SIGTRAP at " + where + "\n");
+        PrintSource(pc);
     }
 }
 
@@ -538,7 +569,8 @@ void Debugger::Finish()
         Print(error + "\n");
         return;
     }
-    Print("Run till exit from #0 " + Hex(frames[0]) + " " + Describe(frames[0]) + "\n");
+    Print("Run till exit from #0 " + Hex(frames[0]) + " " + Describe(frames[0]) +
+          Where(frames[0], false) + "\n");
     while (Resume(false) && tracee_.GetRegisters(&registers) &&
            registers.values[arch_.pc] == frames[1])
     {
@@ -546,7 +578,7 @@ void Debugger::Finish()
         // once the stack is above where it was.
         if (registers.values[arch_.sp] > stack)
         {
-            Print("Stopped at " + Hex(frames[1]) + " " + Describe(frames[1]) + "\n");
+            PrintStop(frames[1]);
             break;
         }
     }
@@ -586,7 +618,7 @@ void Debugger::PrintBacktrace()
     for (size_t index = 0; index < frames.size(); ++index)
     {
         Print("#" + std::to_string(index) + "  " + Hex(frames[index]) + " " +
-              Describe(frames[index]) + "\n");
+              Describe(frames[index]) + Where(frames[index], index > 0) + "\n");
     }
 }
 
@@ -765,6 +797,10 @@ bool Debugger::Execute(const std::string& input)
     {
         Resume(true);
     }
+    else if (command == "next" || command == "n")
+    {
+        Next();
+    }
     else if (command == "finish" || command == "fin")
     {
         if (!running_)
@@ -780,6 +816,38 @@ bool Debugger::Execute(const std::string& input)
     {
         PrintBacktrace();
     }
+    else if (command == "list" || command == "l")
+    {
+        List(rest);
+    }
+    else if (command == "directory" || command == "dir")
+    {
+        if (!rest.empty())
+        {
+            directories_.push_back(rest);
+            sources_.clear();
+        }
+        std::string joined;
+        for (const std::string& directory : directories_)
+        {
+            joined += (joined.empty() ? "" : ":") + directory;
+        }
+        Print("Source directories: " + (joined.empty() ? std::string("none") : joined) + "\n");
+    }
+    else if (command == "print" || command == "p" || command.compare(0, 6, "print/") == 0 ||
+             command.compare(0, 2, "p/") == 0)
+    {
+        const size_t slash = command.find('/');
+        PrintExpression(slash == std::string::npos ? "" : command.substr(slash + 1), rest);
+    }
+    else if (command == "info" && (rest == "locals" || rest == "args"))
+    {
+        InfoVariables(rest == "args");
+    }
+    else if (command == "info" && (rest == "line" || rest.compare(0, 5, "line ") == 0))
+    {
+        InfoLine(rest.substr(4));
+    }
     else if (command == "regs" || (command == "info" && (rest == "registers" || rest == "regs")))
     {
         PrintRegisters();
@@ -790,8 +858,9 @@ bool Debugger::Execute(const std::string& input)
     }
     else if (command == "help" || command == "h")
     {
-        Print("run [args], break <symbol|addr>, delete [n], continue, step, finish, bt, regs,\n"
-              "x/<n><b|h|w|g><x|d|u> <addr>, info breakpoints, quit\n");
+        Print("run [args], break <symbol|addr|file:line>, delete [n], continue, step, next,\n"
+              "finish, bt, regs, x/<n><b|h|w|g><x|d|u> <addr>, print[/x|/d] <expr>, list [spec],\n"
+              "info breakpoints|locals|args|line [spec], directory <dir>, quit\n");
     }
     else
     {

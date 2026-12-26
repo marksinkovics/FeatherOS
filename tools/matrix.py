@@ -82,6 +82,7 @@ TOGGLES = (
     "MIGRATION_TEST",
     "TRACE_TEST",
     "FDB_TEST",
+    "FDB_SOURCE_TEST",
     "TIMER_TEST",
     "SCHEDULER_TEST",
     "USER_PREEMPTION_TEST",
@@ -1039,6 +1040,8 @@ CASES = [
     *Both(892, "trace", TRACE_TEST=ON),
     # fdb: breakpoints and stepping on the Trace syscall (debugger D1, D2).
     *Both(896, "fdb", FDB_TEST=ON),
+    # fdb at source level: DWARF lines, locals, print, next (debugger D3).
+    *Both(898, "fdbsource", FDB_SOURCE_TEST=ON),
     # The recovery word: a uid 0 shell on tty1 and no services.
     *Both(228, "recovery", RECOVERY_TEST=ON),
     # login on tty1 of a root with a password (security design T25, T29).

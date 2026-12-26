@@ -1,10 +1,13 @@
 #ifndef FEATHEROS_USER_DEBUG_DEBUGGER_H
 #define FEATHEROS_USER_DEBUG_DEBUGGER_H
 
+#include "user/debug/dwarf.h"
 #include "user/debug/elf_symbols.h"
+#include "user/debug/expression.h"
 #include "user/debug/tracee.h"
 
 #include <functional>
+#include <map>
 #include <stdint.h>
 #include <string>
 #include <vector>
@@ -28,15 +31,26 @@ struct Breakpoint
     bool temporary;
 };
 
-class Debugger
+class Debugger : private EvalContext
 {
 public:
     using Output = std::function<void(const std::string&)>;
+    // Reads a source file as text; false when it cannot be read.
+    using SourceReader = std::function<bool(const std::string& path, std::string* text)>;
 
     Debugger(Tracee& tracee, const ArchInfo& arch, const SymbolTable& symbols, Output output);
 
     // Returns false when the user asked to quit.
     bool Execute(const std::string& line);
+
+    void SetDebugInfo(const DwarfInfo* dwarf)
+    {
+        dwarf_ = dwarf;
+    }
+    void SetSourceReader(SourceReader reader)
+    {
+        source_reader_ = std::move(reader);
+    }
 
     void SetCommandLine(const std::string& command_line)
     {
@@ -58,9 +72,9 @@ public:
     // The frames of the stopped program: program counters, innermost first.
     std::vector<uint64_t> Backtrace();
     // Reads what the program sees: the breakpoint instructions inserted in its text are hidden.
-    bool ReadMemory(uint64_t address, void* buffer, size_t length);
+    bool ReadMemory(uint64_t address, void* buffer, size_t length) override;
     // The text of "name+offset" for a runtime address, or empty.
-    std::string Describe(uint64_t address) const;
+    std::string Describe(uint64_t address) const override;
 
 private:
     bool Run();
@@ -68,6 +82,7 @@ private:
     void Report(const StopEvent& event, bool single);
     bool ParseAddress(const std::string& text, uint64_t* address, std::string* error);
     int AddBreakpoint(const std::string& location, bool temporary, std::string* error);
+    int InsertNew(Breakpoint breakpoint, bool temporary, std::string* error);
     bool DeleteBreakpoint(int id);
     bool Insert(Breakpoint* breakpoint);
     bool Remove(Breakpoint* breakpoint);
@@ -78,6 +93,22 @@ private:
     void PrintRegisters();
     void PrintBacktrace();
     void PrintBreakpoints();
+
+    // Source-level commands and helpers (debugger_source.cpp).
+    bool ReadRegister(uint32_t dwarf_register, uint64_t* value) override;
+    bool NamedRegister(const std::string& name, uint64_t* value) override;
+    bool ParseLineLocation(const std::string& text, LineLocation* location, std::string* error);
+    std::string Where(uint64_t pc, bool caller) const;
+    void PrintSource(uint64_t pc);
+    void PrintStop(uint64_t pc);
+    bool SourceLines(uint32_t file, const std::vector<std::string>** lines);
+    void List(const std::string& argument);
+    bool DefaultFile(std::string* file) const;
+    void InfoLine(const std::string& argument);
+    void InfoVariables(bool parameters);
+    void PrintExpression(const std::string& format, const std::string& expression);
+    void Next();
+    bool FrameScope(Scope* scope);
     void Print(const std::string& text)
     {
         output_(text);
@@ -95,6 +126,17 @@ private:
     // The last stop was a trap the debugger did not set; it is skipped on resuming.
     bool foreign_trap_ = false;
     int stopped_breakpoint_ = 0;
+    const DwarfInfo* dwarf_ = nullptr;
+    SourceReader source_reader_;
+    std::vector<std::string> directories_;
+    std::map<uint32_t, std::vector<std::string>> sources_;
+    // Suppresses the "Stopped at" line while next steps instruction by instruction.
+    bool quiet_ = false;
+    uint32_t list_file_ = 0;
+    uint32_t list_next_ = 0;
+    // The next bare list centres on the stop; set at every stop.
+    bool list_center_ = false;
+    int history_ = 0;
 };
 
 std::string Hex(uint64_t value);
