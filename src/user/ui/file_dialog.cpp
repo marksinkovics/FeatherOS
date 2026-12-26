@@ -665,6 +665,7 @@ private:
         }
         if (m_folder_done)
         {
+            m_answer = FolderTarget();
             return true;
         }
         if (m_save)
@@ -682,6 +683,7 @@ private:
                 SetStatus("That name is a folder.");
                 return false;
             }
+            m_answer = std::move(name);
             return true;
         }
         const DirectoryEntry* entry = Selected();
@@ -700,6 +702,7 @@ private:
             SetStatus("That cannot be opened.");
             return false;
         }
+        m_answer = entry->name;
         return true;
     }
 
@@ -716,10 +719,10 @@ private:
 
     void Chosen()
     {
-        std::string name;
+        // The dialog's widgets are gone by now; Check() took the answer while they lived.
         if (m_folder_done)
         {
-            const std::string chosen = FolderTarget();
+            const std::string chosen = m_answer;
             Place() = chosen;
             m_lister.reset();
             StopTimer();
@@ -734,14 +737,7 @@ private:
             FinishFolder(chosen);
             return;
         }
-        if (m_save)
-        {
-            name = NameTyped();
-        }
-        else if (const DirectoryEntry* entry = Selected())
-        {
-            name = entry->name;
-        }
+        const std::string& name = m_answer;
         const std::string path = Join(m_folder, name);
         Place() = m_folder;
         m_lister.reset();
@@ -846,6 +842,7 @@ private:
     DocumentFiles& m_files;
     std::string m_folder;
     std::string m_picked;
+    std::string m_answer;
     bool m_hidden = false;
     bool m_focused = false;
     std::unique_ptr<DirectoryLister> m_lister;
