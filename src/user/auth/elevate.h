@@ -19,6 +19,8 @@ constexpr uint64_t SessionRights = User::RightSignal | User::RightNetClient | Us
                                    User::RightElevate | User::RightSound;
 
 constexpr char CommandPath[] = "/bin:/sbin:/system";
+// A desktop session's programs: init's own PATH, so the toolchain on /opt resolves in a terminal.
+constexpr char SessionPath[] = "/bin:/sbin:/system:/opt/dev:/opt/bin";
 constexpr char DefaultShell[] = "shell";
 
 // A session's rights that the caller's base has too, cut to what the program itself holds: the

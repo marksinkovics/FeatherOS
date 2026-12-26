@@ -1,0 +1,313 @@
+#!/bin/sh
+# usage: validate [quick|swift]   (default: every check; quick: no Swift; swift: Swift only)
+# One PASS/FAIL/SKIP line per check with its time; the full log goes to REPORT.
+MODE=${1:-full}
+case "$MODE" in
+full | quick | swift) ;;
+*)
+    echo "usage: validate [quick|swift]"
+    exit 2
+    ;;
+esac
+
+WORK=/opt/work
+TMPDIR=$WORK/tmp
+REPORT=$WORK/validate-report.txt
+OUT=$TMPDIR/validate-out.txt
+TIMES=$TMPDIR/validate-times.txt
+SCRATCH=$TMPDIR/validate-scratch
+TOOLS="make ninja cmake git cc c++ swiftc ssh ssh-keygen fdb"
+PASSED=0
+FAILED=0
+SKIPPED=0
+DETAIL=
+
+mkdir -p "$TMPDIR" || exit 1
+rm -rf "$SCRATCH"
+mkdir -p "$SCRATCH"
+: >"$REPORT"
+: >"$TIMES"
+
+now() {
+    u=$(uptime)
+    u=${u#uptime: }
+    h=${u%%:*}
+    r=${u#*:}
+    m=${r%%:*}
+    s=${r#*:}
+    m=${m#0}
+    s=${s#0}
+    echo $((h * 3600 + ${m:-0} * 60 + ${s:-0}))
+}
+
+# check <name> <function>: the function returns 0 (PASS), 77 (SKIP) or else FAIL; it may set DETAIL.
+check() {
+    name=$1
+    DETAIL=
+    start=$(now)
+    "$2" >"$OUT" 2>&1
+    status=$?
+    secs=$(($(now) - start))
+    {
+        echo "=== $name (exit $status, ${secs}s)"
+        cat "$OUT"
+    } >>"$REPORT"
+    case $status in
+    0) word=PASS ; PASSED=$((PASSED + 1)) ;;
+    77) word=SKIP ; SKIPPED=$((SKIPPED + 1)) ;;
+    *) word=FAIL ; FAILED=$((FAILED + 1)) ;;
+    esac
+    echo "$secs $name" >>"$TIMES"
+    printf '%s  %4ss  %s  %s\n' "$word" "$secs" "$name" "$DETAIL"
+    if [ "$word" = FAIL ]; then
+        tail -n 6 "$OUT" | sed 's/^/        | /'
+    fi
+}
+
+needs() {
+    command -v "$1" >/dev/null 2>&1
+}
+
+dmesg_text() {
+    dmesg 2>/dev/null
+}
+
+c_memory() {
+    line=$(dmesg_text | grep "usable RAM" | tail -n 1)
+    if [ -n "$line" ]; then
+        DETAIL=${line#*usable RAM: }
+        echo "$line"
+        return 0
+    fi
+    total=$(grep MemTotal /proc/meminfo)
+    if [ -n "$total" ]; then
+        DETAIL=$total
+        echo "$total"
+        return 0
+    fi
+    echo "no usable RAM line in dmesg and no MemTotal in /proc/meminfo"
+    return 1
+}
+
+c_xhci() {
+    lines=$(dmesg_text | grep -i "xhci\|USB: interrupts")
+    if [ -z "$lines" ]; then
+        echo "no xhci line in dmesg (dmesg may need uid 0: sudo validate)"
+        return 77
+    fi
+    echo "$lines"
+    case "$lines" in
+    *"by polling"*) DETAIL="polling" ;;
+    *) DETAIL="interrupts" ;;
+    esac
+    return 0
+}
+
+c_opt() {
+    grep " /opt " /proc/mounts
+    [ -d /opt/bin ] && [ -d /opt/work ]
+}
+
+c_tools() {
+    missing=
+    for tool in $TOOLS; do
+        if command -v "$tool"; then
+            :
+        else
+            echo "missing: $tool"
+            missing="$missing $tool"
+        fi
+    done
+    command -v clangd || echo "clangd: not on this stick (optional, CLANGD=1)"
+    echo "PATH=$PATH"
+    DETAIL=${missing:+missing$missing}
+    [ -z "$missing" ]
+}
+
+project_run() {
+    # project_run <dir> <expected text> <command...>: clean build, run, look for the text
+    dir=$1
+    expect=$2
+    shift 2
+    cd "$WORK/$dir" || return 1
+    rm -f hello hello.o
+    "$@" || return 1
+    ./hello >"$SCRATCH/run.txt" 2>&1
+    cat "$SCRATCH/run.txt"
+    grep "$expect" "$SCRATCH/run.txt" >/dev/null
+}
+
+c_hello_cpp() {
+    project_run hello-cpp "hello from FeatherOS C++" make
+}
+
+c_hello_cmake() {
+    cd "$WORK/hello-cmake" || return 1
+    rm -rf build
+    cmake -G Ninja -S . -B build || return 1
+    ninja -C build || return 1
+    ./build/hello_cmake >"$SCRATCH/run.txt" 2>&1
+    cat "$SCRATCH/run.txt"
+    grep "total area 27" "$SCRATCH/run.txt" >/dev/null
+}
+
+c_hello_swift() {
+    needs swiftc || return 1
+    project_run hello-swift "hello from FeatherOS Swift" make
+}
+
+build_only() {
+    cd "$WORK/$1" || return 1
+    rm -f hello hello.o
+    make || return 1
+    [ -x hello ] && echo "built hello"
+}
+
+c_ui_cpp() {
+    build_only hello-ui-cpp
+    status=$?
+    DETAIL="built; run ./hello in a desktop terminal to see the window"
+    return $status
+}
+
+c_ui_swift() {
+    needs swift-frontend || return 1
+    build_only hello-ui-swift
+    status=$?
+    DETAIL="built; run ./hello in a desktop terminal to see the window"
+    return $status
+}
+
+c_exception() {
+    cd "$SCRATCH" || return 1
+    cat >exc.cpp <<'EOF'
+#include <iostream>
+#include <stdexcept>
+int Thrower(int v)
+{
+    if (v > 1)
+        throw std::runtime_error("boom");
+    return v;
+}
+int main()
+{
+    try
+    {
+        Thrower(2);
+    }
+    catch (const std::exception &e)
+    {
+        std::cout << "caught " << e.what() << std::endl;
+        return 0;
+    }
+    return 1;
+}
+EOF
+    c++ -std=c++20 exc.cpp -o exc || return 1
+    ./exc | grep "caught boom"
+}
+
+c_ranges() {
+    cd "$SCRATCH" || return 1
+    cat >rng.cpp <<'EOF'
+#include <iostream>
+#include <ranges>
+#include <vector>
+int main()
+{
+    std::vector<int> v{1, 2, 3, 4, 5, 6};
+    int sum = 0;
+    for (int x : v | std::views::filter([](int n) { return n % 2 == 0; }) |
+                     std::views::transform([](int n) { return n * n; }))
+        sum += x;
+    std::cout << "ranges " << sum << std::endl;
+    return sum == 56 ? 0 : 1;
+}
+EOF
+    c++ -std=c++20 rng.cpp -o rng || return 1
+    ./rng | grep "ranges 56"
+}
+
+c_fdb() {
+    cd "$SCRATCH" || return 1
+    cat >dbg.cpp <<'EOF'
+#include <iostream>
+int main()
+{
+    std::cout << "dbg-done" << std::endl;
+    return 0;
+}
+EOF
+    c++ -g dbg.cpp -o dbg || return 1
+    printf 'break main\nrun\nbt\ncontinue\nquit\n' >dbg.cmd
+    fdb ./dbg <dbg.cmd >dbg.out 2>&1
+    cat dbg.out
+    grep main dbg.out >/dev/null
+}
+
+c_ssh_keygen() {
+    cd "$SCRATCH" || return 1
+    rm -f key key.pub
+    ssh-keygen -t ed25519 -f "$SCRATCH/key" -N "" || return 1
+    [ -s key ] && [ -s key.pub ] && cat key.pub
+}
+
+c_clangd() {
+    needs clangd || return 77
+    clangd --version
+}
+
+c_git() {
+    rm -rf "$SCRATCH/repo"
+    mkdir "$SCRATCH/repo" && cd "$SCRATCH/repo" || return 1
+    git init || return 1
+    echo hello >a.txt
+    git add a.txt || return 1
+    git -c user.name=validate -c user.email=validate@featheros commit -m "first" || return 1
+    git status >status.txt 2>&1
+    cat status.txt
+    git log --oneline | grep first
+}
+
+echo "validate $MODE: $(date)"
+check "memory" c_memory
+check "xhci mode" c_xhci
+check "/opt mount" c_opt
+check "tools on PATH" c_tools
+
+if [ "$MODE" != swift ]; then
+    check "hello-cpp (make, run)" c_hello_cpp
+    check "hello-cmake (cmake+ninja, run)" c_hello_cmake
+    check "hello-ui-cpp (build only)" c_ui_cpp
+    check "C++ exception" c_exception
+    check "C++20 ranges" c_ranges
+    check "fdb on a -g build" c_fdb
+    check "ssh-keygen ed25519" c_ssh_keygen
+    check "clangd --version" c_clangd
+    check "git init, commit, status" c_git
+fi
+if [ "$MODE" != quick ]; then
+    check "hello-swift (make, run)" c_hello_swift
+    check "hello-ui-swift (build only)" c_ui_swift
+fi
+
+echo
+echo "validate: $PASSED passed, $FAILED failed, $SKIPPED skipped"
+echo "slowest:"
+sort -rn "$TIMES" | head -n 3 | sed 's/^/  /'
+
+copied=
+logdir=$(awk '$3 == "fat16" || $3 == "vfat" {print $2}' /proc/mounts | head -n 1)
+if [ -n "$logdir" ] && [ -d "$logdir" ]; then
+    mkdir -p "$logdir/logs" 2>/dev/null
+    if cp "$REPORT" "$logdir/logs/validate-report.txt" 2>/dev/null; then
+        copied=$logdir/logs/validate-report.txt
+    fi
+fi
+echo "report: $REPORT"
+if [ -n "$copied" ]; then
+    echo "copied to: $copied"
+else
+    echo "FEATHERLOG is not mounted here (or not writable): run 'sudo hwreport --save' to save the logs to it, then send logs/ and $REPORT"
+fi
+[ "$FAILED" -eq 0 ]

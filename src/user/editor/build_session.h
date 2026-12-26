@@ -88,6 +88,7 @@ private:
     bool m_cleaning = false;
     std::string m_output;
     std::string m_partial;
+    std::string m_run_label;
     std::vector<LineKind> m_kinds;
     std::vector<size_t> m_diagnostic_of;
     std::vector<Diagnostic> m_diagnostics;

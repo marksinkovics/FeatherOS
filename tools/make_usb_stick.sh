@@ -13,7 +13,7 @@
 # plus make, ninja, cmake (with its share/), git, ssh and ssh-keygen (SSH_IMPL, default dropbear;
 # the dropbear action builds them) and swift-frontend with the full-Swift runtime
 # (swiftc), the `cc`/`c++`/`swiftc` names in /opt/dev (--dev-ux), the toolkit headers and
-# libfeatheros_user.a, and the sample projects of tools/usb_projects/ in /opt/work, owned by uid
+# libfeatheros_user.a, and the sample projects and the `validate` script of tools/usb_projects/ in /opt/work, owned by uid
 # 1000 (the desktop user). CLANGD=1 adds clangd
 # (about 50 MB, /opt/bin/clangd; ./build.sh --arch x86_64 clangd), which the code app starts for
 # diagnostics when the file exists; without it the code app falls back to the check on save.
@@ -271,6 +271,7 @@ if [ "$TOOLS_MIB" -ne 0 ]; then
         dev_staging="$scale_dir/dev-staging"
         mkdir -p "$dev_staging/work"
         cp -R "$SCRIPT_DIR"/usb_projects/. "$dev_staging/work/"
+        chmod 755 "$dev_staging/work/validate"
         [ -d "$BUILD_DIR/cmake-share" ] && cp -R "$BUILD_DIR/cmake-share" "$dev_staging/share"
         for program in make ninja cmake git swift-frontend; do
             [ -f "$BUILD_DIR/$program" ] || die "DEV_STICK needs $BUILD_DIR/$program (./build.sh --arch x86_64 $program)"

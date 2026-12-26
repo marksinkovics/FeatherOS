@@ -1167,6 +1167,8 @@ class Apps(GamesPart, ShellUi):
         yield from self.Wait(4, "after the window opened")
         self.TypeLine("echo marker1")
         yield from self.Wait(3, "after echo")
+        self.TypeLine("env")
+        yield from self.Wait(3, "after env")
         self.TypeLine("vi /tmp/vi.txt")
         yield from self.Wait(4, "vi started")
         self.TypeLine("i", enter=False)
@@ -1248,6 +1250,11 @@ class Apps(GamesPart, ShellUi):
         if len(driven) != 1:
             return f"marker1 is not in exactly one log: {logs!r}"
         first, other = driven[0], 1 - driven[0]
+        if "PATH=/bin:/sbin:/system:/opt/dev:/opt/bin" not in lines[first]:
+            return (
+                "the Terminal's PATH lacks /opt/dev:/opt/bin: "
+                f"{logs[first][-600:]!r}"
+            )
         for wanted in ("viok", "floodkey"):
             if wanted not in lines[first]:
                 return (

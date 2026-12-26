@@ -425,7 +425,7 @@ class UsbStickDevDesktop(UsbStickDesktop):
     DEV_DESKTOP_HWREPORT_FIRST=1 runs hwreport --save before the copy, keeping
     its error text, to look at a failure of it."""
 
-    build_environment = {"DEV_STICK": "1", "TOOLS_VERSION": "stick-dev-v1"}
+    build_environment = {"DEV_STICK": "1", "TOOLS_VERSION": "stick-dev-v3"}
     passed = (
         "the dev stick's desktop entry mounted the tools partition at /opt "
         "and /opt/work was listed"
@@ -601,13 +601,8 @@ UI_PROJECTS = (
 DEV_INPUT = "\n".join(
     [
         "sleep 2",
-        "ls -l /opt/work/hello-cpp",
-        "cd /opt/work/hello-cpp",
-        "make",
-        "./hello",
-        "cd /opt/work/hello-swift",
-        "make",
-        "./hello",
+        "/opt/work/validate",
+        "cat /opt/work/validate-report.txt",
         "cd /opt/work/hello-cpp",
         "rm hello",
         "ninja",
@@ -615,14 +610,6 @@ DEV_INPUT = "\n".join(
         "cmake -G Ninja -S . -B build",
         "ninja -C build",
         "./build/hello",
-        "cd /opt/work/hello-cmake",
-        "cmake -G Ninja -S . -B build",
-        "ninja -C build",
-        "./build/hello_cmake",
-        "cd /opt/work/hello-ui-cpp",
-        "make",
-        "cd /opt/work/hello-ui-swift",
-        "ninja",
         "cd /opt/work/hello-ui-cpp",
         "./hello",
         "cd /opt/work/hello-ui-swift",
@@ -643,12 +630,13 @@ DEV_EXPECTED = (
 
 class UsbStickDev(UsbStick):
     """DEV_STICK=1: the stick with the whole toolchain and the sample
-    projects; make builds hello-cpp and hello-swift, ninja and cmake build
-    the C++ one, cmake builds hello-cmake, and the two window projects are
-    built (they only start: no desktop), on the device."""
+    projects; /opt/work/validate (the script the owner runs on the laptop)
+    builds and runs every project and checks the tools, then ninja and cmake
+    build hello-cpp, and the two window projects start (no desktop), on the
+    device."""
 
     timeout = 3600
-    build_environment = {"DEV_STICK": "1", "TOOLS_VERSION": "stick-dev-v1"}
+    build_environment = {"DEV_STICK": "1", "TOOLS_VERSION": "stick-dev-v3"}
     passed = (
         "booted from the stick and built and ran hello-cpp (make, ninja, "
         "cmake), hello-swift (make), hello-cmake, and built the two window "
@@ -680,6 +668,10 @@ class UsbStickDev(UsbStick):
                 return f"the session lacks '{text}'{result.limit_note}"
         if output.count("\nhello from FeatherOS C++") < 3:
             return f"hello-cpp did not run three times{result.limit_note}"
+        if "validate: " not in output or ", 0 failed" not in output:
+            return f"/opt/work/validate reported a failure{result.limit_note}"
+        if "\nFAIL " in output:
+            return f"/opt/work/validate has a FAIL line{result.limit_note}"
         for _, message in UI_PROJECTS:
             if f"\n{message}" not in output:
                 return f"the session lacks '{message}'{result.limit_note}"

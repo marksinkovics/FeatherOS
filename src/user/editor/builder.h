@@ -56,12 +56,14 @@ BuildPlan DetectBackend(const std::string& folder, const ExistsFn& exists,
 struct RunTarget
 {
     std::vector<std::string> argv;
+    std::string label;
     std::string error;
 };
 
 // `.code/run` (one command line, split at blanks), else the one executable named by
 // `.code/target`, both relative to `folder`, else the first executable target in a CMake
-// project's `build/build.ninja`.
+// project's `build/build.ninja`, else the Makefile (`run`, or `all`'s first dependency), the
+// folder's build.ninja (its last output that exists) or an existing `hello`.
 RunTarget ResolveRunTarget(const std::string& folder, const ReadFn& read, const ExistsFn& exists);
 
 } // namespace FeatherOS::Editor

@@ -680,7 +680,7 @@ bool SystemHost::Spawn(const SpawnRequest& request, uint64_t* process)
         variables.push_back(std::string("SHELL=") + (account.shell[0] != '\0'
                                                          ? account.shell
                                                          : FeatherOS::User::Auth::DefaultShell));
-        variables.push_back(std::string("PATH=") + FeatherOS::User::Auth::CommandPath);
+        variables.push_back(std::string("PATH=") + FeatherOS::User::Auth::SessionPath);
     }
     for (char** entry = environ; entry != nullptr && *entry != nullptr; ++entry)
     {

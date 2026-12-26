@@ -210,6 +210,7 @@ bool BuildSession::BeginRun(uint64_t now_ms)
         Finish(State::Failed, error, now_ms);
         return false;
     }
+    m_run_label = target.label;
     m_state = State::Running;
     return true;
 }
@@ -450,7 +451,7 @@ std::string BuildSession::StatusText() const
         return m_total != 0 ? "Building " + std::to_string(m_done) + "/" + std::to_string(m_total)
                             : "Building";
     case State::Running:
-        return "Running";
+        return m_run_label.empty() ? "Running" : "Running " + m_run_label;
     case State::Succeeded:
         return "Done";
     case State::Failed:

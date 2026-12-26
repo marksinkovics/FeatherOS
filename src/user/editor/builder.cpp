@@ -24,6 +24,125 @@ std::string Trim(const std::string& text)
     return text.substr(begin, text.find_last_not_of(" \t") - begin + 1);
 }
 
+std::string Child(const std::string& folder, const std::string& name)
+{
+    std::string path = folder;
+    path += '/';
+    path += name;
+    return path;
+}
+
+std::vector<std::string> Words(const std::string& text)
+{
+    std::vector<std::string> words;
+    size_t at = 0;
+    while ((at = text.find_first_not_of(" \t", at)) != std::string::npos)
+    {
+        const size_t end = text.find_first_of(" \t", at);
+        words.push_back(text.substr(at, end == std::string::npos ? end : end - at));
+        at = end == std::string::npos ? text.size() : end;
+    }
+    return words;
+}
+
+// Makefile: a `run` target is `make run`; else the dependency of `all` (or the first target)
+// that exists as a file.
+bool MakefileTarget(const std::string& folder, const std::string& text, const ExistsFn& exists,
+                    RunTarget* target)
+{
+    std::string first;
+    std::string all_dependency;
+    bool has_run = false;
+    size_t at = 0;
+    while (at < text.size())
+    {
+        size_t end = text.find('\n', at);
+        if (end == std::string::npos)
+        {
+            end = text.size();
+        }
+        const std::string line = text.substr(at, end - at);
+        at = end + 1;
+        const size_t colon = line.find(':');
+        if (line.empty() || line[0] == '\t' || line[0] == ' ' || line[0] == '#' || line[0] == '.' ||
+            colon == std::string::npos || colon == 0 || line.find_first_of("=%$", 0) < colon ||
+            (colon + 1 < line.size() && line[colon + 1] == '='))
+        {
+            continue;
+        }
+        const std::string name = Trim(line.substr(0, colon));
+        if (name == "run")
+        {
+            has_run = true;
+        }
+        else if (name == "all" && all_dependency.empty())
+        {
+            const auto dependencies = Words(line.substr(colon + 1));
+            if (!dependencies.empty())
+            {
+                all_dependency = dependencies[0];
+            }
+        }
+        else if (first.empty() && name != "clean" && name.find(' ') == std::string::npos)
+        {
+            first = name;
+        }
+    }
+    if (has_run)
+    {
+        target->argv = {"make", "run"};
+        target->label = "make run";
+        return true;
+    }
+    for (const std::string& name : {all_dependency, first})
+    {
+        if (!name.empty() && exists(Child(folder, name)))
+        {
+            target->argv = {ResolvePath(folder, name)};
+            target->label = "Makefile: " + name;
+            return true;
+        }
+    }
+    return false;
+}
+
+// build.ninja: the last non-phony output that exists as a file.
+bool NinjaTarget(const std::string& folder, const std::string& text, const ExistsFn& exists,
+                 RunTarget* target)
+{
+    size_t at = 0;
+    std::string found;
+    while (at < text.size())
+    {
+        size_t end = text.find('\n', at);
+        if (end == std::string::npos)
+        {
+            end = text.size();
+        }
+        const std::string line = text.substr(at, end - at);
+        at = end + 1;
+        const size_t colon = line.find(':');
+        if (line.compare(0, 6, "build ") != 0 || colon == std::string::npos)
+        {
+            continue;
+        }
+        const auto rule = Words(line.substr(colon + 1));
+        const std::string name = Trim(line.substr(6, colon - 6));
+        if (!rule.empty() && rule[0] != "phony" && !name.empty() &&
+            name.find(' ') == std::string::npos && exists(Child(folder, name)))
+        {
+            found = name;
+        }
+    }
+    if (found.empty())
+    {
+        return false;
+    }
+    target->argv = {ResolvePath(folder, found)};
+    target->label = "build.ninja: " + found;
+    return true;
+}
+
 } // namespace
 
 bool BuildPlan::Runnable() const
@@ -39,7 +158,7 @@ std::string BuildPlan::Chip() const
 BuildPlan DetectBackend(const std::string& folder, const ExistsFn& exists, const NewerFn& newer)
 {
     BuildPlan plan;
-    auto has = [&](const char* name) { return exists(folder + "/" + name); };
+    auto has = [&](const char* name) { return exists(Child(folder, name)); };
     if (has("build.ninja"))
     {
         plan.backend = Backend::Ninja;
@@ -110,15 +229,17 @@ RunTarget ResolveRunTarget(const std::string& folder, const ReadFn& read, const 
         }
         if (!target.argv.empty())
         {
+            target.label = ".code/run";
             return target;
         }
     }
     if (read(folder + "/.code/target", &text))
     {
         const std::string name = Trim(FirstLine(text));
-        if (!name.empty() && exists(folder + "/" + name))
+        if (!name.empty() && exists(Child(folder, name)))
         {
             target.argv = {ResolvePath(folder, name)};
+            target.label = ".code/target: " + name;
             return target;
         }
     }
@@ -140,9 +261,24 @@ RunTarget ResolveRunTarget(const std::string& folder, const ReadFn& read, const 
             if (!name.empty() && name.find(' ') == std::string::npos)
             {
                 target.argv = {ResolvePath(folder + "/build", name)};
+                target.label = "build/build.ninja: " + name;
                 return target;
             }
         }
+    }
+    if (read(folder + "/Makefile", &text) && MakefileTarget(folder, text, exists, &target))
+    {
+        return target;
+    }
+    if (read(folder + "/build.ninja", &text) && NinjaTarget(folder, text, exists, &target))
+    {
+        return target;
+    }
+    if (exists(folder + "/hello"))
+    {
+        target.argv = {ResolvePath(folder, "hello")};
+        target.label = "hello";
+        return target;
     }
     target.error = "no run target: create .code/run";
     return target;

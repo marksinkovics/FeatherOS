@@ -267,3 +267,40 @@ TEST_CASE("builder: run target", "[editor][builder]")
     files["/p/.code/run"] = "echo hi";
     CHECK(ResolveRunTarget("/p", read, exists).argv == std::vector<std::string>{"echo", "hi"});
 }
+
+TEST_CASE("builder: run target from a Makefile, build.ninja or hello", "[editor][builder]")
+{
+    std::map<std::string, std::string> files;
+    auto read = [&](const std::string& path, std::string* text)
+    {
+        const auto it = files.find(path);
+        if (it == files.end())
+        {
+            return false;
+        }
+        *text = it->second;
+        return true;
+    };
+    auto exists = [&](const std::string& path) { return files.count(path) != 0; };
+    files["/p/hello"] = "";
+    auto target = ResolveRunTarget("/p", read, exists);
+    CHECK(target.argv == std::vector<std::string>{"/p/hello"});
+    CHECK(target.label == "hello");
+    files["/p/build.ninja"] = "rule cxx\n  command = c++ $in -o $out\nbuild tool: cxx a.cpp\n";
+    files["/p/tool"] = "";
+    target = ResolveRunTarget("/p", read, exists);
+    CHECK(target.argv == std::vector<std::string>{"/p/tool"});
+    CHECK(target.label == "build.ninja: tool");
+    files["/p/Makefile"] = "CXX = c++\nall: app\napp: a.cpp\n\t$(CXX) a.cpp -o app\nclean:\n\trm app\n";
+    target = ResolveRunTarget("/p", read, exists);
+    CHECK(target.argv == std::vector<std::string>{"/p/tool"});
+    files["/p/app"] = "";
+    target = ResolveRunTarget("/p", read, exists);
+    CHECK(target.argv == std::vector<std::string>{"/p/app"});
+    CHECK(target.label == "Makefile: app");
+    files["/p/Makefile"] += "run: app\n\t./app\n";
+    target = ResolveRunTarget("/p", read, exists);
+    CHECK(target.argv == std::vector<std::string>{"make", "run"});
+    files["/p/.code/run"] = "./hello\n";
+    CHECK(ResolveRunTarget("/p", read, exists).label == ".code/run");
+}
