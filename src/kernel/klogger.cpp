@@ -58,7 +58,7 @@ void KLogger::Write(const char* level, const char* message)
         return;
     }
 
-    char line[256];
+    char line[257];
     uint32_t length = 0;
     const char* prefix = "KERN/";
     while (*prefix != '\0')
@@ -72,23 +72,25 @@ void KLogger::Write(const char* level, const char* message)
     line[length++] = ':';
     line[length++] = ' ';
 
-    while (*message != '\0' && length < sizeof(line) - 1)
+    while (*message != '\0' && length < sizeof(line) - 2)
     {
         line[length++] = *message++;
     }
     if (*message != '\0')
     {
+        line[sizeof(line) - 5] = '.';
         line[sizeof(line) - 4] = '.';
         line[sizeof(line) - 3] = '.';
-        line[sizeof(line) - 2] = '.';
-        length = sizeof(line) - 1;
+        length = sizeof(line) - 2;
     }
     line[length] = '\0';
     KernelLog::Append(line);
+    line[length] = '\n';
+    line[length + 1] = '\0';
     Serial::Write(line);
-    Serial::Write("\n");
     if (m_term != nullptr)
     {
+        line[length] = '\0';
         m_term->PrintLn(line);
     }
 }

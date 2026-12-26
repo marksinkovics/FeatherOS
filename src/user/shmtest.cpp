@@ -19,6 +19,15 @@ namespace
 
 namespace User = FeatherOS::User;
 
+// Page-cache growth (read-ahead of the spawned child's ELF) is not a leak of the shared object.
+uint64_t ReclaimableKilobytes()
+{
+    const uint64_t cached = User::ProcValue("/proc/meminfo", "Cached:\t");
+    return User::FreeKilobytes() + (cached == UINT64_MAX ? 0 : cached);
+}
+
+// The child spawn leaves bookkeeping behind (about 500 kB on AArch64); the object is 8192 kB.
+constexpr uint64_t SpawnSlackKilobytes = 1024;
 constexpr uint64_t PageSize = 4096;
 constexpr uint64_t MebiByte = 1024 * 1024;
 constexpr uint64_t ShareBytes = 8 * MebiByte;
@@ -217,7 +226,7 @@ ObjectMaps CountObjectMaps(uint64_t pid, uint64_t pages)
 [[noreturn]] void Share()
 {
     const uint64_t shared_before = User::SharedKilobytes();
-    const uint64_t free_before = User::FreeKilobytes();
+    const uint64_t free_before = ReclaimableKilobytes();
     const int object = NewObject(ShareBytes);
     Require(User::StatusValueOfSelf("ObjectPages:\t") == SharePages, "ObjectPages is not 2048");
     Require(User::SharedKilobytes() == shared_before + ShareBytes / 1024,
@@ -250,7 +259,7 @@ ObjectMaps CountObjectMaps(uint64_t pid, uint64_t pages)
     Require(WaitForChild(child) == 0, "the child failed");
     Require(munmap(memory, ShareBytes) == 0 && close(object) == 0, "munmap or close failed");
     Require(User::SharedKilobytes() == shared_before, "Shared did not return to its value");
-    Require(User::FreeKilobytes() + 256 >= free_before, "MemFree did not return");
+    Require(ReclaimableKilobytes() + SpawnSlackKilobytes >= free_before, "MemFree did not return");
     puts("shmtest: share ok, 8 MiB written and checked by two processes");
     exit(0);
 }
@@ -284,7 +293,7 @@ ObjectMaps CountObjectMaps(uint64_t pid, uint64_t pages)
 [[noreturn]] void Kill()
 {
     const uint64_t shared_before = User::SharedKilobytes();
-    const uint64_t free_before = User::FreeKilobytes();
+    const uint64_t free_before = ReclaimableKilobytes();
     const int object = NewObject(KillBytes);
     auto* memory = static_cast<uint8_t*>(MapShared(KillBytes, PROT_READ | PROT_WRITE, object, 0));
     Require(memory != MAP_FAILED, "mmap failed");
@@ -327,7 +336,7 @@ ObjectMaps CountObjectMaps(uint64_t pid, uint64_t pages)
     }
     Require(munmap(memory, KillBytes) == 0 && close(object) == 0, "munmap or close failed");
     Require(User::SharedKilobytes() == shared_before, "Shared did not return to its value");
-    Require(User::FreeKilobytes() + 256 >= free_before, "MemFree did not return");
+    Require(ReclaimableKilobytes() + 256 >= free_before, "MemFree did not return");
     printf("shmtest: kill ok, %d children killed while writing or mapping\n", rounds);
     exit(0);
 }
@@ -353,7 +362,7 @@ ObjectMaps CountObjectMaps(uint64_t pid, uint64_t pages)
 [[noreturn]] void Cycle()
 {
     const uint64_t shared_before = User::SharedKilobytes();
-    const uint64_t free_before = User::FreeKilobytes();
+    const uint64_t free_before = ReclaimableKilobytes();
     for (int round = 0; round < CycleRounds; ++round)
     {
         const uint64_t bytes = (8 + static_cast<uint64_t>(round % 5) * 4) * PageSize;
@@ -373,7 +382,7 @@ ObjectMaps CountObjectMaps(uint64_t pid, uint64_t pages)
     }
     Require(User::SharedKilobytes() == shared_before, "Shared did not return to its value");
     // Other processes use some memory meanwhile; a leak in every round is far above this.
-    Require(User::FreeKilobytes() + 256 >= free_before, "MemFree did not return");
+    Require(ReclaimableKilobytes() + 256 >= free_before, "MemFree did not return");
     printf("shmtest: cycle ok, %d rounds of create, map in two processes and close\n", CycleRounds);
     exit(0);
 }

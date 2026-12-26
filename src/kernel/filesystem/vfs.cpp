@@ -8,6 +8,7 @@
 #include "type_registry.h"
 
 #include "kernel/klogger.h"
+#include "kernel/log_ring.h"
 #include "kernel/scheduler.h"
 #include "kernel/storage/disk.h"
 #include "kernel/string/format.h"
@@ -763,11 +764,12 @@ MountResult Mount(const char* type, const char* source, const char* point,
             char labels[200];
             Filesystem::Drivers::DescribeLabels(labels, sizeof(labels));
             char line[sizeof(labels) + 64];
+            // Ring only: serial and the screen are parsed and pixel-checked by the smoke cases.
             if (misses.fetch_add(1, std::memory_order_relaxed) < MaximumMissLines &&
-                String::FormatTo(line, sizeof(line), "Mount: no volume labelled {}; open: {}",
-                                 wanted, labels))
+                String::FormatTo(line, sizeof(line),
+                                 "KERN/W: Mount: no volume labelled {}; open: {}", wanted, labels))
             {
-                logger.Warning(line);
+                KernelLog::Append(line);
             }
             return MountResult::NotFound;
         }

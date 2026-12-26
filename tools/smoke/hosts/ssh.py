@@ -15,6 +15,7 @@ from smoke.cases.base import SkipCase
 REPO = Path(__file__).resolve().parents[3]
 HOST_BUILD = REPO / "build" / "host-dropbear"
 SSH_USER = getpass.getuser()
+BUILD_LOCK = threading.Lock()
 
 
 def BuildHostDropbear():
@@ -24,17 +25,31 @@ def BuildHostDropbear():
     keygen = HOST_BUILD / "dropbearkey"
     if server.is_file() and keygen.is_file():
         return server, keygen
+    with BUILD_LOCK:
+        return BuildLocked(server, keygen)
+
+
+def BuildLocked(server, keygen):
+    if server.is_file() and keygen.is_file():
+        return server, keygen
     tarballs = sorted(glob.glob(str(REPO / "deps" / "dropbear-*.tar.bz2")))
     if not tarballs:
         raise SkipCase(
             "deps/dropbear-*.tar.bz2 is missing: run ./build.sh --arch <arch> "
             "dropbear"
         )
-    shutil.rmtree(HOST_BUILD, ignore_errors=True)
-    HOST_BUILD.mkdir(parents=True)
-    with tarfile.open(tarballs[-1]) as archive:
-        archive.extractall(HOST_BUILD / "unpack", filter="data")
-    source = next((HOST_BUILD / "unpack").iterdir())
+    HOST_BUILD.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix=f"tmp-{os.getpid()}-", dir=HOST_BUILD))
+    try:
+        return BuildIn(work, tarballs[-1], server, keygen)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def BuildIn(work, tarball, server, keygen):
+    with tarfile.open(tarball) as archive:
+        archive.extractall(work / "unpack", filter="data")
+    source = next((work / "unpack").iterdir())
     # A session's default PATH is /usr/bin:/bin; git needs the host's.
     (source / "localoptions.h").write_text(
         f'#define DEFAULT_PATH "{os.environ.get("PATH", "/usr/bin:/bin")}"\n'
@@ -67,8 +82,13 @@ def BuildHostDropbear():
         )
     except (OSError, subprocess.CalledProcessError) as error:
         raise SkipCase(f"cannot build the host dropbear: {error}") from error
-    shutil.copy(source / "dropbear", server)
-    shutil.copy(source / "dropbearkey", keygen)
+    for built, target in (
+        (source / "dropbearkey", keygen),
+        (source / "dropbear", server),
+    ):
+        staged = work / f"{target.name}.new"
+        shutil.copy(built, staged)
+        os.replace(staged, target)
     return server, keygen
 
 

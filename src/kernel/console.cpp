@@ -1606,8 +1606,21 @@ void WriteLine(const char* text)
         {
             ++length;
         }
-        WriteToDisplayLocked(screens[0], text, length);
-        WriteToDisplayLocked(screens[0], "\n", 1);
+        if (length < 64)
+        {
+            char line[65];
+            for (size_t index = 0; index < length; ++index)
+            {
+                line[index] = text[index];
+            }
+            line[length] = '\n';
+            WriteToDisplayLocked(screens[0], line, length + 1);
+        }
+        else
+        {
+            WriteToDisplayLocked(screens[0], text, length);
+            WriteToDisplayLocked(screens[0], "\n", 1);
+        }
     }
     console_terminals[0].NotifyOutput();
 }

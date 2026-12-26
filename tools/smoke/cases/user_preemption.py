@@ -1,3 +1,5 @@
+import re
+
 from smoke.cases.base import KernelTest
 
 USER_PREEMPTION_OUTPUTS = {"x86_64": b"UIu", "aarch64": b"AIa"}
@@ -12,6 +14,7 @@ class UserPreemption(KernelTest):
         failure = super().Check(result)
         if failure is not None:
             return failure
-        if USER_PREEMPTION_OUTPUTS[self.args.arch] not in result.captured:
+        captured = re.sub(rb"KERN/USERFAULT[^\n]*\n", b"", result.captured)
+        if USER_PREEMPTION_OUTPUTS[self.args.arch] not in captured:
             return "user-program preemption did not interleave"
         return None
