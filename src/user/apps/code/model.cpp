@@ -163,6 +163,54 @@ std::string DebugScript(const std::vector<Editor::Bookmark>& breakpoints)
     return text + "run\n";
 }
 
+std::string SerializeBreakpoints(const std::vector<Editor::Bookmark>& breakpoints,
+                                 const std::string& folder)
+{
+    const std::string prefix = folder.empty() || folder.back() == '/' ? folder : folder + "/";
+    std::string text;
+    for (const Editor::Bookmark& mark : breakpoints)
+    {
+        const bool inside = !prefix.empty() && mark.path.compare(0, prefix.size(), prefix) == 0;
+        text += std::to_string(mark.line) + "\t" +
+                (inside ? mark.path.substr(prefix.size()) : mark.path) + "\n";
+    }
+    return text;
+}
+
+std::vector<Editor::Bookmark> ParseBreakpoints(const std::string& text, const std::string& folder)
+{
+    const std::string prefix = folder.empty() || folder.back() == '/' ? folder : folder + "/";
+    std::vector<Editor::Bookmark> found;
+    size_t begin = 0;
+    while (begin < text.size())
+    {
+        size_t end = text.find('\n', begin);
+        end = end == std::string::npos ? text.size() : end;
+        const std::string row = text.substr(begin, end - begin);
+        begin = end + 1;
+        const size_t tab = row.find('\t');
+        if (tab == std::string::npos || tab == 0 || tab + 1 >= row.size() ||
+            row.find_first_not_of("0123456789") < tab)
+        {
+            continue;
+        }
+        Editor::Bookmark mark;
+        size_t line = 0;
+        if (std::from_chars(row.data(), row.data() + tab, line).ec != std::errc())
+        {
+            continue;
+        }
+        mark.line = std::min<size_t>(line, 10000000);
+        mark.path = row.substr(tab + 1);
+        if (mark.path[0] != '/')
+        {
+            mark.path = prefix + mark.path;
+        }
+        found.push_back(std::move(mark));
+    }
+    return found;
+}
+
 std::string SerializeSession(const Session& session)
 {
     std::string text = std::string(SessionMagic) + "\n";

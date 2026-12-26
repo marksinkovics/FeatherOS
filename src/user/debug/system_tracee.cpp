@@ -3,14 +3,80 @@
 #include "user/syscall.h"
 
 #include <algorithm>
+#include <fcntl.h>
 #include <signal.h>
+#include <unistd.h>
 
 namespace FeatherOS::Debug
 {
 
+namespace
+{
+
+// Spawn hands the child this process's descriptors and directory, so they are swapped for the
+// call. Only the debugger's own thread spawns, and the others never touch descriptors 0-2.
+class SpawnEnvironment
+{
+public:
+    SpawnEnvironment(int input, int output, const std::string& directory)
+    {
+        if (input >= 0)
+        {
+            Redirect(STDIN_FILENO, input, 0);
+        }
+        if (output >= 0)
+        {
+            Redirect(STDOUT_FILENO, output, 1);
+            Redirect(STDERR_FILENO, output, 2);
+        }
+        if (!directory.empty() && getcwd(previous_, sizeof(previous_)) != nullptr &&
+            chdir(directory.c_str()) == 0)
+        {
+            moved_ = true;
+        }
+    }
+    SpawnEnvironment(const SpawnEnvironment&) = delete;
+    SpawnEnvironment& operator=(const SpawnEnvironment&) = delete;
+    ~SpawnEnvironment()
+    {
+        if (moved_ && chdir(previous_) != 0)
+        {
+            chdir("/");
+        }
+        for (int index = 0; index < 3; ++index)
+        {
+            if (saved_[index] >= 0)
+            {
+                dup2(saved_[index], index);
+                close(saved_[index]);
+            }
+        }
+    }
+
+private:
+    void Redirect(int target, int source, int slot)
+    {
+        saved_[slot] = dup(target);
+        if (saved_[slot] >= 0)
+        {
+            fcntl(saved_[slot], F_SETFD, FD_CLOEXEC);
+        }
+        dup2(source, target);
+    }
+
+    int saved_[3] = {-1, -1, -1};
+    char previous_[1024] = {};
+    bool moved_ = false;
+};
+
+} // namespace
+
 bool SystemTracee::Start(const std::string& command_line)
 {
-    process_ = User::Spawn(command_line.c_str(), User::SpawnTraced);
+    {
+        SpawnEnvironment environment(input_, output_, directory_);
+        process_ = User::Spawn(command_line.c_str(), User::SpawnTraced);
+    }
     if (process_ >= User::SyscallErrorBase)
     {
         process_ = 0;
@@ -119,6 +185,14 @@ void SystemTracee::Kill()
     uint64_t status = 0;
     User::Wait(process_, &status, 0);
     process_ = 0;
+}
+
+void SystemTracee::Interrupt()
+{
+    if (const uint64_t process = process_; process != 0)
+    {
+        kill(static_cast<pid_t>(process), SIGKILL);
+    }
 }
 
 } // namespace FeatherOS::Debug

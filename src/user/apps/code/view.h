@@ -1,6 +1,7 @@
 #ifndef FEATHEROS_USER_APPS_CODE_VIEW_H
 #define FEATHEROS_USER_APPS_CODE_VIEW_H
 
+#include "debug_panel.h"
 #include "model.h"
 #include "tree.h"
 #include "tree_view.h"
@@ -129,9 +130,24 @@ public:
     // The gutter's click: a breakpoint on the 0-based line of a file with a path.
     void ToggleBreakpoint(size_t line);
     Editor::Bookmarks& Breakpoints();
-    // Builds, then runs the run target under fdb in a Terminal window, stopping at main and at the
-    // breakpoints.
+    // Builds, then runs the run target under the debugger in the Debug tab, stopping at the
+    // breakpoints; while the program is stopped it continues instead.
     bool StartDebug();
+    // The same under fdb in a Terminal window, stopping at main and at the breakpoints.
+    bool StartDebugInTerminal();
+    void DebugStop();
+    void DebugStepOver();
+    void DebugStepInto();
+    void DebugFinish();
+    void DebugRunToCursor();
+    void ToggleCaretBreakpoint();
+    void SetDebugBackend(DebugPanel::BackendFactory factory);
+    DebugPanel& Debugger();
+    // The path of a file the debug information names, as the editor can open it.
+    std::string ResolveSource(const std::string& file) const;
+    // The project's breakpoint file, `.code/breakpoints`.
+    void LoadBreakpoints();
+    void SaveBreakpoints() const;
     UI::ListView& BookmarkList();
     void OpenBookmark(size_t row);
 
@@ -154,6 +170,10 @@ private:
     void ShowSearchStatus();
     void FillBookmarks();
     void ApplyBookmarkLines();
+    void LaunchDebug();
+    void SyncBreakpoints();
+    void ShowExecution(const std::string& file, size_t line);
+    void ClearExecution();
     void JumpToLocation(const std::string& path, size_t line, size_t column);
     void Build();
     void BuildMenus();
@@ -291,6 +311,11 @@ private:
     Editor::Bookmarks m_bookmarks;
     Editor::Bookmarks m_breakpoints;
     UI::PushButton* m_debug_button = nullptr;
+    std::unique_ptr<DebugPanel> m_debug;
+    UI::Box* m_debug_body = nullptr;
+    bool m_debug_pending = false;
+    std::string m_execution_path;
+    size_t m_execution_line = 0;
     UI::ListView* m_bookmark_list = nullptr;
     Editor::BackgroundCommand m_git;
     std::vector<std::string> m_git_command;

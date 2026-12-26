@@ -76,6 +76,7 @@ TOGGLES = (
     "CODE_CHECK_TEST",
     "CODE_LSP_TEST",
     "CODE_CMAKE_TEST",
+    "CODE_DEBUG_TEST",
     "DEV_UX_TEST",
     "BINTOOLS_TEST",
     "CODE_EDITOR_TEST",
@@ -992,6 +993,9 @@ CASES = [
     # code editor: check on save, search, bookmarks, git panel (E4, E5).
     # code editor: CMake configure, build and run of a project (hello-cpp).
     *Both(894, "code_cmake", CODE_CMAKE_TEST=ON),
+    # code editor: the in-process debugger, x86-64 only (the debug
+    # reader on the device is checked there).
+    Case("906_x86_64_code_debug", "x86_64", CODE_DEBUG_TEST=ON),
     *Both(808, "code_check", CODE_CHECK_TEST=ON),
     # clang from that disk (L2).
     *Both(612, "clang", CLANG_TEST=ON),
@@ -1381,6 +1385,11 @@ LLVM_TOOL_ACTIONS = (
     ("CMAKE_TEST", "llvm-tools"),
     ("CMAKE_TEST", "ninja"),
     ("CMAKE_TEST", "cmake"),
+    ("CODE_DEBUG_TEST", "sdk"),
+    ("CODE_DEBUG_TEST", "clang"),
+    ("CODE_DEBUG_TEST", "lld"),
+    ("CODE_DEBUG_TEST", "llvm-tools"),
+    ("CODE_DEBUG_TEST", "ninja"),
     ("CODE_CMAKE_TEST", "sdk"),
     ("CODE_CMAKE_TEST", "clang"),
     ("CODE_CMAKE_TEST", "lld"),

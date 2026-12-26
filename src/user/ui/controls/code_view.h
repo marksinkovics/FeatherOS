@@ -70,6 +70,10 @@ public:
     // Lines (0-based, sorted) that carry a breakpoint: a red dot at the gutter's left edge.
     void SetBreakpointLines(std::vector<size_t> lines);
     const std::vector<size_t>& BreakpointLines() const;
+    // The line a debugged program is stopped on (0-based): an arrow in the gutter and a tinted
+    // line; nullopt for none.
+    void SetExecutionLine(std::optional<size_t> line);
+    std::optional<size_t> ExecutionLine() const;
 
     size_t Caret() const;
     size_t Anchor() const;
@@ -195,6 +199,7 @@ private:
     std::vector<Editor::Diagnostic> m_diagnostics;
     std::vector<size_t> m_bookmark_lines;
     std::vector<size_t> m_breakpoint_lines;
+    std::optional<size_t> m_execution_line;
     std::function<void(size_t)> m_on_gutter;
     std::function<void()> m_on_changed;
     std::function<void()> m_on_caret;

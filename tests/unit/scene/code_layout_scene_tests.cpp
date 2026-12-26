@@ -411,6 +411,28 @@ void CheckNoBackend(int32_t scale)
     CHECK_FALSE(rig.view->Builds().Active());
 }
 
+void CheckDebugPanel(int32_t scale)
+{
+    Rig rig(scale);
+    rig.view->ShowBuildTab(3);
+    REQUIRE(rig.scene.WaitIdle());
+    for (const char* button : {"Continue", "Step Over", "Step Into", "Finish", "Stop", "Restart"})
+    {
+        INFO(button);
+        CHECK(rig.scene.Exists(std::string("code/Button:") + button));
+    }
+    CHECK(rig.scene.Exists("code/Label:Not running"));
+    CHECK(rig.scene.Exists("code/Label:Call Stack"));
+    CHECK(rig.scene.Exists("code/Label:Variables"));
+    CHECK(rig.scene.Exists("code/Label:Output"));
+    CHECK_FALSE(rig.view->Debugger().Active());
+    CHECK_FALSE(rig.view->Debugger().StopButton().Enabled());
+    CHECK_FALSE(rig.view->Debugger().ContinueButton().Enabled());
+    rig.view->ShowBuildTab(0);
+    REQUIRE(rig.scene.WaitIdle());
+    CHECK_FALSE(rig.scene.Exists("code/Button:Step Over"));
+}
+
 void CheckUx(int32_t scale)
 {
     SECTION("an opened file takes the empty Untitled tab and the welcome card goes")
@@ -492,6 +514,16 @@ TEST_CASE("code build: panel and diagnostics at 100%", "[scene][code][build]")
 TEST_CASE("code build: panel and diagnostics at 200%", "[scene][code][build]")
 {
     CheckBuild(2000);
+}
+
+TEST_CASE("code debug: the panel at 100%", "[scene][code][debug]")
+{
+    CheckDebugPanel(1000);
+}
+
+TEST_CASE("code debug: the panel at 200%", "[scene][code][debug]")
+{
+    CheckDebugPanel(2000);
 }
 
 TEST_CASE("code build: a project without a backend", "[scene][code][build]")

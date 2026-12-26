@@ -456,3 +456,11 @@ TEST_CASE("code: a gutter click toggles a breakpoint that persists and feeds the
     }
     Cleanup(folder);
 }
+
+TEST_CASE("code: the breakpoint file keeps relative paths and drops bad rows", "[code]")
+{
+    const std::vector<FeatherOS::Editor::Bookmark> marks = {{"/p/a.c", 3}, {"/q/b.c", 0}};
+    const std::string text = SerializeBreakpoints(marks, "/p");
+    CHECK(text == "3\ta.c\n0\t/q/b.c\n");
+    CHECK(ParseBreakpoints(text + "x\ty\n\n5\n", "/p") == marks);
+}

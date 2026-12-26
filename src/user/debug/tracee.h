@@ -67,6 +67,9 @@ public:
     virtual bool Step() = 0;
     virtual StopEvent Wait() = 0;
     virtual void Kill() = 0;
+    // Ends the program from another thread while Wait is blocked: only signals it, Wait then
+    // reports the exit.
+    virtual void Interrupt() {}
 };
 
 } // namespace FeatherOS::Debug

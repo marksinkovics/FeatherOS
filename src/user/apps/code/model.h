@@ -84,6 +84,11 @@ struct Session
 // The fdb commands of a debug run: a stop at main, each breakpoint (0-based lines) as
 // `break <path>:<line>`, then run.
 std::string DebugScript(const std::vector<Editor::Bookmark>& breakpoints);
+// The project's `.code/breakpoints`: one "line<TAB>path" per breakpoint (0-based line), the path
+// relative to the folder when it is inside it.
+std::string SerializeBreakpoints(const std::vector<Editor::Bookmark>& breakpoints,
+                                 const std::string& folder);
+std::vector<Editor::Bookmark> ParseBreakpoints(const std::string& text, const std::string& folder);
 
 std::string SerializeSession(const Session& session);
 Session ParseSession(std::string_view text);

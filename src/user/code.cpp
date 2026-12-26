@@ -1,6 +1,7 @@
 #include "user/apps/code/view.h"
 #include "user/command_line.h"
 #include "user/desktop/client/connection.h"
+#include "user/editor/system_debug_backend.h"
 #include "user/desktop/client/socket_peer.h"
 #include "user/ui/application.h"
 #include "user/ui/document.h"
@@ -82,6 +83,9 @@ int main(int argc, char** argv)
                 host->SetTitle(title.c_str());
             }
         });
+    view->SetDebugBackend(
+        [](const std::vector<std::string>& argv, const std::string& folder)
+        { return std::make_unique<FeatherOS::Editor::SystemDebugBackend>(argv, folder); });
     window->SetCloseHandler([&view] { view->RequestClose(); });
     application.SetMenus(view->Menus());
     window->SetOnKeyboardGained([&application, &view] { application.SetMenus(view->Menus()); });

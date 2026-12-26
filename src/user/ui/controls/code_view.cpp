@@ -172,6 +172,21 @@ const std::vector<size_t>& CodeView::BreakpointLines() const
     return m_breakpoint_lines;
 }
 
+void CodeView::SetExecutionLine(std::optional<size_t> line)
+{
+    if (line == m_execution_line)
+    {
+        return;
+    }
+    m_execution_line = line;
+    Invalidate();
+}
+
+std::optional<size_t> CodeView::ExecutionLine() const
+{
+    return m_execution_line;
+}
+
 void CodeView::SetShowGutter(bool show)
 {
     m_show_gutter = show;
@@ -1410,6 +1425,10 @@ void CodeView::PaintLine(Graphics::Canvas& canvas, const Theme& theme, size_t li
     {
         canvas.FillRectangle({0, top, width, height}, theme.raised);
     }
+    if (m_execution_line == line)
+    {
+        canvas.FillRectangle({0, top, width, height}, Graphics::WithAlpha(theme.accent, 56));
+    }
     if (!m_matches.empty())
     {
         auto it = std::lower_bound(m_matches.begin(), m_matches.end(), start,
@@ -1545,6 +1564,20 @@ void CodeView::PaintGutter(Graphics::Canvas& canvas, const Theme& theme, size_t 
             canvas.FillRoundedRectangle(
                 {left + Px(2), LineTop(line) + (LineHeight() - size) / 2, size, size}, size / 2,
                 theme.bad);
+        }
+        if (m_execution_line == line)
+        {
+            // A right-pointing arrow: columns that shrink to the tip.
+            const int32_t unit = Px(1);
+            const int32_t arrow = 9;
+            const int32_t x = left + Px(11);
+            const int32_t y = LineTop(line) + (LineHeight() - arrow * unit) / 2;
+            for (int32_t column = 0; column < (arrow + 1) / 2; ++column)
+            {
+                const int32_t span = arrow - column * 2;
+                canvas.FillRectangle({x + column * unit, y + column * unit, unit, span * unit},
+                                     theme.accent);
+            }
         }
         if (const Editor::Diagnostic* diagnostic = DiagnosticOnLine(line))
         {

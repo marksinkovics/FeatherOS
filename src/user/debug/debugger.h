@@ -31,6 +31,50 @@ struct Breakpoint
     bool temporary;
 };
 
+struct FrameInfo
+{
+    uint64_t pc;
+    // The frame's own frame pointer, which the locals of an outer frame are read through.
+    uint64_t frame_pointer;
+    std::string function;
+    std::string file;
+    uint32_t line;
+};
+
+struct VariableInfo
+{
+    std::string name;
+    std::string type;
+    std::string value;
+    bool parameter;
+};
+
+struct RegisterInfo
+{
+    std::string name;
+    uint64_t value;
+};
+
+enum class StopReason
+{
+    None,
+    Breakpoint,
+    Step,
+    Signal,
+    Exited,
+    Signaled,
+    Crashed,
+    Lost,
+};
+
+struct LastStop
+{
+    StopReason reason = StopReason::None;
+    // The exit status for Exited, the signal number for Signaled.
+    uint64_t value = 0;
+    int breakpoint = 0;
+};
+
 class Debugger : private EvalContext
 {
 public:
@@ -73,8 +117,34 @@ public:
         return breakpoints_;
     }
 
-    // The frames of the stopped program: program counters, innermost first.
-    std::vector<uint64_t> Backtrace();
+    // The frames of the stopped program: program counters, innermost first. frame_pointers, when
+    // given, receives each frame's frame pointer.
+    std::vector<uint64_t> Backtrace(std::vector<uint64_t>* frame_pointers = nullptr);
+
+    // Structured access for a front end; the commands above stay the text interface.
+    bool Start();
+    bool ContinueProgram();
+    void StepOver();
+    // Steps to the next source line, into a call that has line information.
+    void StepInto();
+    void FinishFrame();
+    // Runs until `file`:`line` (1-based) or another stop; false when the line has no code.
+    bool RunToLine(const std::string& file, uint32_t line, std::string* error);
+    // The id of the new breakpoint, 0 with `*error` set.
+    int AddLineBreakpoint(const std::string& file, uint32_t line, std::string* error);
+    bool RemoveBreakpoint(int id)
+    {
+        return DeleteBreakpoint(id);
+    }
+    void Kill();
+    std::vector<FrameInfo> Frames();
+    // The arguments and locals visible at the frame's program counter; frame 0 is the innermost.
+    std::vector<VariableInfo> Variables(size_t frame);
+    std::vector<RegisterInfo> RegisterValues();
+    const LastStop& Stop() const
+    {
+        return last_stop_;
+    }
     // Reads what the program sees: the breakpoint instructions inserted in its text are hidden.
     bool ReadMemory(uint64_t address, void* buffer, size_t length) override;
     // The text of "name+offset" for a runtime address, or empty.
@@ -111,7 +181,7 @@ private:
     void InfoLine(const std::string& argument);
     void InfoVariables(bool parameters);
     void PrintExpression(const std::string& format, const std::string& expression);
-    void Next();
+    void Next(bool into = false);
     bool FrameScope(Scope* scope);
     void Print(const std::string& text)
     {
@@ -141,6 +211,7 @@ private:
     // The next bare list centres on the stop; set at every stop.
     bool list_center_ = false;
     int history_ = 0;
+    LastStop last_stop_;
 };
 
 std::string Hex(uint64_t value);

@@ -432,7 +432,7 @@ void Debugger::PrintExpression(const std::string& format, const std::string& exp
           FormatValue(scope, value, letter == 'x' || letter == 'd' ? letter : 0, true) + "\n");
 }
 
-void Debugger::Next()
+void Debugger::Next(bool into)
 {
     User::TraceRegisters registers;
     if (!running_ || !tracee_.GetRegisters(&registers))
@@ -469,6 +469,17 @@ void Debugger::Next()
             }
             const bool inside = function != nullptr && pc >= base_ + function->low &&
                                 pc < base_ + function->high && pc != base_ + function->low;
+            const Function* entered =
+                into && !inside && pc >= base_ ? dwarf_->FunctionAt(pc - base_) : nullptr;
+            if (entered != nullptr && dwarf_->LineRange(pc - base_, &range) && range.line != 0)
+            {
+                // Run through the prologue's line to the first line of the body.
+                function = entered;
+                begin = base_ + range.begin;
+                end = base_ + range.end;
+                line = range.line;
+                continue;
+            }
             if (!inside)
             {
                 uint64_t ret = 0;
@@ -533,6 +544,197 @@ void Debugger::Next()
         Print("next: gave up after " + std::to_string(MaximumNextSteps) + " steps.\n");
     }();
     quiet_ = false;
+}
+
+bool Debugger::Start()
+{
+    return Run();
+}
+
+bool Debugger::ContinueProgram()
+{
+    return Resume(false);
+}
+
+void Debugger::StepOver()
+{
+    Next(false);
+}
+
+void Debugger::StepInto()
+{
+    Next(true);
+}
+
+void Debugger::FinishFrame()
+{
+    if (running_)
+    {
+        Finish();
+    }
+}
+
+void Debugger::Kill()
+{
+    if (running_)
+    {
+        tracee_.Kill();
+        running_ = false;
+        for (Breakpoint& breakpoint : breakpoints_)
+        {
+            breakpoint.inserted = false;
+        }
+    }
+}
+
+int Debugger::AddLineBreakpoint(const std::string& file, uint32_t line, std::string* error)
+{
+    return AddBreakpoint(file + ":" + std::to_string(line), false, error);
+}
+
+bool Debugger::RunToLine(const std::string& file, uint32_t line, std::string* error)
+{
+    LineLocation location;
+    if (!running_ || dwarf_ == nullptr || !dwarf_->FindLine(file, line, &location))
+    {
+        *error = "No code at " + file + ":" + std::to_string(line) + ".";
+        return false;
+    }
+    Breakpoint breakpoint = {};
+    breakpoint.address = location.address;
+    breakpoint.relative = true;
+    breakpoint.temporary = true;
+    if (InsertNew(breakpoint, true, error) == 0)
+    {
+        return false;
+    }
+    Resume(false);
+    while (DeleteBreakpoint(0))
+    {
+    }
+    return true;
+}
+
+std::vector<FrameInfo> Debugger::Frames()
+{
+    std::vector<uint64_t> pointers;
+    const std::vector<uint64_t> pcs = Backtrace(&pointers);
+    std::vector<FrameInfo> frames;
+    for (size_t index = 0; index < pcs.size(); ++index)
+    {
+        FrameInfo frame = {pcs[index], pointers[index], "", "", 0};
+        // A caller's return address can already belong to the next line.
+        const uint64_t look = pcs[index] - (index > 0 ? 1 : 0);
+        if (dwarf_ != nullptr && look >= base_)
+        {
+            if (const Function* function = dwarf_->FunctionAt(look - base_))
+            {
+                frame.function = function->name;
+            }
+            LineInfo info;
+            if (dwarf_->LookupLine(look - base_, &info) && info.line != 0)
+            {
+                frame.file = dwarf_->FilePath(info.file);
+                frame.line = info.line;
+            }
+        }
+        if (frame.function.empty() && look >= base_)
+        {
+            if (const Symbol* symbol = symbols_.Lookup(look - base_))
+            {
+                frame.function = symbol->name;
+            }
+        }
+        frames.push_back(std::move(frame));
+    }
+    return frames;
+}
+
+std::vector<VariableInfo> Debugger::Variables(size_t frame)
+{
+    std::vector<VariableInfo> rows;
+    const std::vector<FrameInfo> frames = Frames();
+    if (dwarf_ == nullptr || frame >= frames.size())
+    {
+        return rows;
+    }
+    // An outer frame is read through its frame pointer; the registers are the innermost
+    // frame's.
+    class OuterFrame : public EvalContext
+    {
+    public:
+        OuterFrame(Debugger& debugger, uint64_t frame_pointer)
+            : debugger_(debugger), frame_pointer_(frame_pointer)
+        {
+        }
+        bool ReadMemory(uint64_t address, void* buffer, size_t length) override
+        {
+            return debugger_.ReadMemory(address, buffer, length);
+        }
+        bool ReadRegister(uint32_t number, uint64_t* value) override
+        {
+            if (number < debugger_.arch_.dwarf_register_count &&
+                (debugger_.arch_.dwarf_registers[number] == debugger_.arch_.fp ||
+                 debugger_.arch_.dwarf_registers[number] == debugger_.arch_.sp))
+            {
+                *value = frame_pointer_;
+                return true;
+            }
+            return debugger_.ReadRegister(number, value);
+        }
+        bool NamedRegister(const std::string& name, uint64_t* value) override
+        {
+            return debugger_.NamedRegister(name, value);
+        }
+        std::string Describe(uint64_t address) const override
+        {
+            return debugger_.Describe(address);
+        }
+
+    private:
+        Debugger& debugger_;
+        uint64_t frame_pointer_;
+    };
+    OuterFrame outer(*this, frames[frame].frame_pointer);
+    const uint64_t pc = frames[frame].pc - base_ - (frame > 0 ? 1 : 0);
+    const Scope scope{dwarf_, dwarf_->FunctionAt(pc), pc, base_,
+                      frame > 0 ? static_cast<EvalContext*>(&outer) : this};
+    if (scope.function == nullptr)
+    {
+        return rows;
+    }
+    for (const Variable& variable : dwarf_->Variables(*scope.function, pc))
+    {
+        VariableInfo row = {variable.name, TypeName(*dwarf_, variable.type), "",
+                            variable.parameter};
+        Value value;
+        std::string error;
+        if (ReadVariable(scope, variable, &value, &error))
+        {
+            row.value = FormatValue(scope, value, 0, false);
+        }
+        else
+        {
+            row.value = !error.empty() && error[0] == '<' ? error : "<" + error + ">";
+        }
+        rows.push_back(std::move(row));
+    }
+    return rows;
+}
+
+std::vector<RegisterInfo> Debugger::RegisterValues()
+{
+    std::vector<RegisterInfo> rows;
+    User::TraceRegisters registers;
+    if (!running_ || !tracee_.GetRegisters(&registers))
+    {
+        return rows;
+    }
+    for (uint32_t index = 0; index < arch_.register_count; ++index)
+    {
+        rows.push_back({arch_.names[index], registers.values[index]});
+    }
+    return rows;
 }
 
 } // namespace FeatherOS::Debug

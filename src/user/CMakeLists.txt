@@ -109,7 +109,9 @@ add_library(featheros_user_support STATIC
     power_button.cpp
     admin_actions.cpp
     apps/files/copy.cpp
+    editor/debug_session.cpp
     editor/document.cpp
+    editor/system_debug_backend.cpp
     editor/lexer.cpp
     editor/search.cpp
     editor/diagnostics.cpp
@@ -148,6 +150,7 @@ add_library(featheros_user_support STATIC
     apps/code/model.cpp
     apps/code/tree.cpp
     apps/code/tree_view.cpp
+    apps/code/debug_panel.cpp
     apps/code/view.cpp
     apps/notes/model.cpp
     apps/notes/view.cpp

@@ -328,9 +328,10 @@ bool Debugger::DeleteBreakpoint(int id)
     return false;
 }
 
-std::vector<uint64_t> Debugger::Backtrace()
+std::vector<uint64_t> Debugger::Backtrace(std::vector<uint64_t>* frame_pointers)
 {
     std::vector<uint64_t> frames;
+    std::vector<uint64_t> pointers;
     User::TraceRegisters registers;
     if (!running_ || !tracee_.GetRegisters(&registers))
     {
@@ -340,6 +341,7 @@ std::vector<uint64_t> Debugger::Backtrace()
     const uint64_t stack = registers.values[arch_.sp];
     uint64_t frame = registers.values[arch_.fp];
     frames.push_back(pc);
+    pointers.push_back(frame);
     const Symbol* symbol = pc >= base_ ? symbols_.Lookup(pc - base_) : nullptr;
     const uint64_t offset = symbol != nullptr ? pc - base_ - symbol->address : 0;
     uint64_t pending = 0;
@@ -393,6 +395,7 @@ std::vector<uint64_t> Debugger::Backtrace()
     if (have_pending && pending != 0)
     {
         frames.push_back(pending);
+        pointers.push_back(frame);
     }
     while (frames.size() < MaximumBacktraceFrames && frame != 0 && (frame & 7) == 0)
     {
@@ -402,11 +405,16 @@ std::vector<uint64_t> Debugger::Backtrace()
             break;
         }
         frames.push_back(pair[1]);
+        pointers.push_back(pair[0]);
         if (pair[0] <= frame)
         {
             break;
         }
         frame = pair[0];
+    }
+    if (frame_pointers != nullptr)
+    {
+        *frame_pointers = std::move(pointers);
     }
     return frames;
 }
@@ -420,27 +428,32 @@ void Debugger::Report(const StopEvent& event, bool single)
         {
             breakpoint.inserted = false;
         }
+        last_stop_ = {StopReason::Lost, event.value, 0};
         if (event.kind == StopKind::Failed)
         {
             Print("Lost the program (error " + Hex(event.value) + ").\n");
         }
         else if (User::IsSignalExit(event.value))
         {
+            last_stop_ = {StopReason::Signaled, event.value - User::ExitStatusSignalBase, 0};
             Print("Program terminated by signal " +
                   std::to_string(event.value - User::ExitStatusSignalBase) + ".\n");
         }
         else if (event.value == User::ExitStatusFault ||
                  event.value == User::ExitStatusKernelAccessFault)
         {
+            last_stop_ = {StopReason::Crashed, event.value, 0};
             Print("Program crashed (CPU fault).\n");
         }
         else
         {
+            last_stop_ = {StopReason::Exited, event.value, 0};
             Print("Program exited with status " + std::to_string(event.value) + ".\n");
         }
         return;
     }
     User::TraceRegisters registers;
+    last_stop_ = {StopReason::Step, 0, 0};
     if (!tracee_.GetRegisters(&registers))
     {
         Print("Program stopped; registers unavailable.\n");
@@ -454,6 +467,10 @@ void Debugger::Report(const StopEvent& event, bool single)
     {
         ++hit->hits;
         stopped_breakpoint_ = hit->id;
+        if (!hit->temporary)
+        {
+            last_stop_ = {StopReason::Breakpoint, 0, hit->id};
+        }
         if (!hit->temporary)
         {
             Print("Breakpoint " + std::to_string(hit->id) + ", " + where + "\n");
@@ -471,6 +488,7 @@ void Debugger::Report(const StopEvent& event, bool single)
     else
     {
         foreign_trap_ = true;
+        last_stop_ = {StopReason::Signal, 0, 0};
         Print("Program received SIGTRAP at " + where + "\n");
         PrintSource(pc);
     }
@@ -540,6 +558,7 @@ bool Debugger::Run()
     }
     running_ = true;
     foreign_trap_ = false;
+    last_stop_ = {};
     base_ = tracee_.ImageBase();
     for (Breakpoint& breakpoint : breakpoints_)
     {
@@ -822,6 +841,10 @@ bool Debugger::Execute(const std::string& input)
     else if (command == "next" || command == "n")
     {
         Next();
+    }
+    else if (command == "stepin")
+    {
+        Next(true);
     }
     else if (command == "finish" || command == "fin")
     {

@@ -3,6 +3,8 @@
 
 #include "user/debug/tracee.h"
 
+#include <atomic>
+
 namespace FeatherOS::Debug
 {
 
@@ -10,6 +12,17 @@ namespace FeatherOS::Debug
 class SystemTracee : public Tracee
 {
 public:
+    // Descriptors the program gets as standard input (read) and as standard output and error
+    // (write), and the directory it starts in; -1 and empty keep this process's own.
+    void SetStdio(int input, int output)
+    {
+        input_ = input;
+        output_ = output;
+    }
+    void SetDirectory(const std::string& directory)
+    {
+        directory_ = directory;
+    }
     bool Start(const std::string& command_line) override;
     uint64_t ImageBase() override;
     bool GetRegisters(User::TraceRegisters* registers) override;
@@ -20,9 +33,13 @@ public:
     bool Step() override;
     StopEvent Wait() override;
     void Kill() override;
+    void Interrupt() override;
 
 private:
-    uint64_t process_ = 0;
+    std::atomic<uint64_t> process_{0};
+    int input_ = -1;
+    int output_ = -1;
+    std::string directory_;
 };
 
 } // namespace FeatherOS::Debug

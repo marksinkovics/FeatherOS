@@ -26,6 +26,10 @@ constexpr int32_t TitleHeight = 40;
 constexpr int32_t SideWidth = 280;
 constexpr int32_t ActivityWidth = 44;
 constexpr int32_t BuildPanelHeight = 176;
+constexpr int32_t DebugPanelHeight = 240;
+constexpr uint16_t KeyF9 = 67;
+constexpr uint16_t KeyF10 = 68;
+constexpr uint16_t KeyF11 = 69;
 constexpr int32_t StatusHeight = 30;
 constexpr uint64_t TreeRefreshMs = 1500;
 constexpr int32_t FindCardWidth = 430;
@@ -454,7 +458,7 @@ void View::Build()
     auto build_header = std::make_unique<UI::Box>(Direction::Row);
     build_header->SetSpacing(Margin);
     auto build_tabs = std::make_unique<UI::TabBar>();
-    for (const char* name : {"Build", "Terminal", "Problems"})
+    for (const char* name : {"Build", "Terminal", "Problems", "Debug"})
     {
         build_tabs->AddTab(name);
     }
@@ -548,6 +552,15 @@ void View::Build()
     problems_scroll->SetContent(std::move(problems_list));
     m_problems_scroll = problems_scroll.get();
     build_body->Add(std::move(problems_scroll));
+    DebugPanel::Hooks hooks;
+    hooks.show = [this](const std::string& file, size_t line) { ShowExecution(file, line); };
+    hooks.cleared = [this] { ClearExecution(); };
+    hooks.reveal = [this] { ShowBuildTab(3); };
+    m_debug = std::make_unique<DebugPanel>(m_window, std::move(hooks));
+    auto debug_body = m_debug->BuildBody();
+    debug_body->SetVisible(false);
+    m_debug_body = debug_body.get();
+    build_body->Add(std::move(debug_body));
     build->Add(std::move(build_body));
     m_build_panel = build.get();
     column->Add(std::move(build));
@@ -628,6 +641,11 @@ void View::Build()
         m_window.AddShortcut(KeyPeriod, command, [this] { StopBuild(); });
     }
     m_window.AddShortcut(KeyF5, 0, [this] { StartDebug(); });
+    m_window.AddShortcut(KeyF5, Mod(UI::Modifier::Shift), [this] { DebugStop(); });
+    m_window.AddShortcut(KeyF10, 0, [this] { DebugStepOver(); });
+    m_window.AddShortcut(KeyF11, 0, [this] { DebugStepInto(); });
+    m_window.AddShortcut(KeyF11, Mod(UI::Modifier::Shift), [this] { DebugFinish(); });
+    m_window.AddShortcut(KeyF9, 0, [this] { ToggleCaretBreakpoint(); });
     m_window.AddShortcut(KeyEscape, 0, [this] { HideBars(); });
 }
 
@@ -669,9 +687,24 @@ void View::BuildMenus()
     UI::MenuModel* build = m_menus.AddMenu("Build");
     build->AddItem("Build", [this] { StartBuild(false); }).shortcut = "Super+B";
     build->AddItem("Run", [this] { StartBuild(true); }).shortcut = "Super+R";
-    build->AddItem("Debug", [this] { StartDebug(); }).shortcut = "F5";
     build->AddItem("Stop", [this] { StopBuild(); }).shortcut = "Super+.";
     build->AddItem("Clean Build Folder", [this] { CleanBuild(); }).shortcut = "Super+Shift+K";
+    UI::MenuModel* debug = m_menus.AddMenu("Debug");
+    debug->AddItem("Start / Continue", [this] { StartDebug(); }).shortcut = "F5";
+    debug->AddItem("Step Over", [this] { DebugStepOver(); }).shortcut = "F10";
+    debug->AddItem("Step Into", [this] { DebugStepInto(); }).shortcut = "F11";
+    debug->AddItem("Step Out", [this] { DebugFinish(); }).shortcut = "Shift+F11";
+    debug->AddItem("Run to Cursor", [this] { DebugRunToCursor(); });
+    debug->AddItem("Stop", [this] { DebugStop(); }).shortcut = "Shift+F5";
+    debug->AddItem("Restart",
+                   [this]
+                   {
+                       std::string error;
+                       m_debug->Restart(&error);
+                   });
+    debug->AddSeparator();
+    debug->AddItem("Toggle Breakpoint", [this] { ToggleCaretBreakpoint(); }).shortcut = "F9";
+    debug->AddItem("Debug in Terminal", [this] { StartDebugInTerminal(); });
     UI::MenuModel* view = m_menus.AddMenu("View");
     view->AddItem("Toggle Build Panel", [this] { ToggleBuildPanel(); }).shortcut = "Super+J";
 }
@@ -729,6 +762,7 @@ void View::Start(const std::vector<std::string>& paths, const std::string& sessi
             Session session = ParseSession(text);
             m_bookmarks.Set(std::move(session.bookmarks));
             m_breakpoints.Set(std::move(session.breakpoints));
+            SyncBreakpoints();
             m_check_on_save = session.check_on_save;
             m_check_box->SetChecked(m_check_on_save);
             if (paths.empty())
@@ -786,6 +820,7 @@ void View::SetFolder(const std::string& path)
     m_lsp.SetFolder(path, NowMs());
     m_lsp_found.clear();
     m_builds.SetFolder(path);
+    LoadBreakpoints();
     m_backend_chip->SetText(m_builds.Plan().Chip());
     m_tree.SetRoot(path);
     m_folder_label->SetText(path == "/" ? "/" : BaseName(path));
@@ -1344,6 +1379,8 @@ void View::ShowBuildTab(size_t tab)
     m_build_tabs->SetSelected(tab);
     m_output_scroll->SetVisible(tab == 0);
     m_problems_scroll->SetVisible(tab == 2);
+    m_debug_body->SetVisible(tab == 3);
+    m_build_panel->SetFixedHeight(tab == 3 ? DebugPanelHeight : BuildPanelHeight);
     m_build_panel->SetVisible(true);
 }
 
@@ -1427,6 +1464,14 @@ void View::PollBuild()
 {
     const bool changed = m_builds.Tick(NowMs());
     const bool active = m_builds.Active();
+    if (!active && m_debug_pending)
+    {
+        m_debug_pending = false;
+        if (m_builds.GetState() == Editor::BuildSession::State::Succeeded)
+        {
+            LaunchDebug();
+        }
+    }
     if (!active && m_poll_timer != 0)
     {
         m_window.CancelTimer(m_poll_timer);
@@ -2198,10 +2243,197 @@ void View::ToggleBreakpoint(size_t line)
     }
     m_breakpoints.Toggle(tab->path, line);
     ApplyBookmarkLines();
+    SyncBreakpoints();
+    SaveBreakpoints();
     StoreSession();
 }
 
+void View::ToggleCaretBreakpoint()
+{
+    ToggleBreakpoint(m_code->CaretLine());
+}
+
+void View::SyncBreakpoints()
+{
+    std::vector<Editor::DebugLocation> locations;
+    for (const Editor::Bookmark& mark : m_breakpoints.All())
+    {
+        locations.push_back({mark.path, mark.line});
+    }
+    m_debug->SetBreakpoints(std::move(locations));
+}
+
+void View::LoadBreakpoints()
+{
+    if (m_folder.empty())
+    {
+        return;
+    }
+    std::string text;
+    if (!ReadAll(m_folder + "/.code/breakpoints", &text))
+    {
+        return;
+    }
+    std::vector<Editor::Bookmark> all = m_breakpoints.All();
+    for (const Editor::Bookmark& mark : ParseBreakpoints(text, m_folder))
+    {
+        if (std::find(all.begin(), all.end(), mark) == all.end())
+        {
+            all.push_back(mark);
+        }
+    }
+    m_breakpoints.Set(std::move(all));
+    ApplyBookmarkLines();
+    SyncBreakpoints();
+}
+
+void View::SaveBreakpoints() const
+{
+    if (m_folder.empty())
+    {
+        return;
+    }
+    const std::string directory = m_folder + "/.code";
+    mkdir(directory.c_str(), 0755);
+    if (FILE* file = fopen((directory + "/breakpoints").c_str(), "w"))
+    {
+        const std::string text = SerializeBreakpoints(m_breakpoints.All(), m_folder);
+        fwrite(text.data(), 1, text.size(), file);
+        fclose(file);
+    }
+}
+
+void View::SetDebugBackend(DebugPanel::BackendFactory factory)
+{
+    m_debug->SetBackendFactory(std::move(factory));
+}
+
+DebugPanel& View::Debugger()
+{
+    return *m_debug;
+}
+
+std::string View::ResolveSource(const std::string& file) const
+{
+    if (file.empty() || (file[0] == '/' && PathExists(file)))
+    {
+        return file;
+    }
+    std::string tail = file;
+    while (tail.compare(0, 2, "./") == 0 || tail.compare(0, 3, "../") == 0)
+    {
+        tail.erase(0, tail.find('/') + 1);
+    }
+    if (!m_folder.empty() && PathExists(m_folder + "/" + tail))
+    {
+        return m_folder + "/" + tail;
+    }
+    const std::string suffix = "/" + tail;
+    auto ends = [&](const std::string& path)
+    {
+        return path.size() > suffix.size() &&
+               path.compare(path.size() - suffix.size(), suffix.size(), suffix) == 0;
+    };
+    for (const auto& tab : m_tabs)
+    {
+        if (ends(tab->path))
+        {
+            return tab->path;
+        }
+    }
+    for (const Editor::Bookmark& mark : m_breakpoints.All())
+    {
+        if (ends(mark.path))
+        {
+            return mark.path;
+        }
+    }
+    return file;
+}
+
+void View::ShowExecution(const std::string& file, size_t line)
+{
+    m_execution_path = ResolveSource(file);
+    m_execution_line = line;
+    if (!m_execution_path.empty() && PathExists(m_execution_path))
+    {
+        JumpToLocation(m_execution_path, line + 1, 0);
+    }
+    ApplyBookmarkLines();
+}
+
+void View::ClearExecution()
+{
+    m_execution_path.clear();
+    ApplyBookmarkLines();
+}
+
 bool View::StartDebug()
+{
+    if (m_debug->Session().GetState() == Editor::DebugSession::State::Stopped)
+    {
+        return m_debug->Continue();
+    }
+    if (m_builds.Active() || m_debug->Active())
+    {
+        return false;
+    }
+    m_debug_pending = true;
+    if (!StartBuild(false))
+    {
+        m_debug_pending = false;
+        return false;
+    }
+    return true;
+}
+
+void View::LaunchDebug()
+{
+    const Editor::RunTarget target = m_builds.Target();
+    std::string error;
+    if (target.argv.empty())
+    {
+        error = target.error;
+    }
+    else if (m_debug->Begin(target.argv, m_folder, &error))
+    {
+        return;
+    }
+    ShowBuildTab(0);
+    m_output_doc.Load(m_builds.Output() + "\n" + (error.empty() ? "Cannot debug" : error) + "\n");
+    m_output->DocumentChanged();
+}
+
+void View::DebugStop()
+{
+    m_debug->Stop();
+}
+
+void View::DebugStepOver()
+{
+    m_debug->StepOver();
+}
+
+void View::DebugStepInto()
+{
+    m_debug->StepInto();
+}
+
+void View::DebugFinish()
+{
+    m_debug->Finish();
+}
+
+void View::DebugRunToCursor()
+{
+    const Tab* tab = Active();
+    if (tab != nullptr && !tab->path.empty())
+    {
+        m_debug->RunToCursor(tab->path, m_code->CaretLine());
+    }
+}
+
+bool View::StartDebugInTerminal()
 {
     if (m_builds.Active())
     {
@@ -2231,6 +2463,10 @@ void View::ApplyBookmarkLines()
     const Tab* tab = Active();
     m_code->SetBookmarkLines(tab != nullptr ? m_bookmarks.LinesIn(tab->path)
                                             : std::vector<size_t>());
+    m_code->SetExecutionLine(tab != nullptr && !m_execution_path.empty() &&
+                                     tab->path == m_execution_path
+                                 ? std::optional<size_t>(m_execution_line)
+                                 : std::nullopt);
 }
 
 void View::FillBookmarks()

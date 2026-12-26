@@ -16,6 +16,7 @@ from smoke.cases.cmake import Cmake, CmakeC
 from smoke.cases.code_build import CodeBuild
 from smoke.cases.code_check import CodeCheck
 from smoke.cases.code_cmake import CodeCmake
+from smoke.cases.code_debug import CodeDebug
 from smoke.cases.code_editor import CodeEditor
 from smoke.cases.code_lsp import CodeLsp
 from smoke.cases.compositor import Compositor
@@ -454,6 +455,11 @@ SWITCHES = {
         CodeBuild,
         "Build a C project from the code editor on the device, read the "
         "error in Problems, fix it, build again and run the program",
+    ),
+    "code-debug": (
+        CodeDebug,
+        "Debug a C project inside the code editor on the device: a "
+        "breakpoint, the Debug tab, call stack, locals, step over, exit",
     ),
     "code-cmake": (
         CodeCmake,

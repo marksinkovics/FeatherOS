@@ -36,20 +36,19 @@ SCRIPT = (
     "click Tab Build --window code",
     "advance 300",
     "dump",
-    "click Button Debug --window code",
-    "advance 10000",
+    "advance 500",
     "dump",
 )
 ERRORS = ("PATH lacks", "toolrun:", "ld.lld: error", "LLVM ERROR", "Alert ")
 
 
 class CodeBuild(Case):
+    Version = VERSION
     timeout = 1500
     serial_input = True
     passed = (
         "code built a C project with ninja and cc on the device, listed the "
-        "error in Problems and marked it, built the fixed file, ran it and "
-        "opened it under fdb in a Terminal window"
+        "error in Problems and marked it, built the fixed file and ran it"
     )
 
     def __init__(self, args):
@@ -72,12 +71,15 @@ class CodeBuild(Case):
         self.staging = Path(tempfile.mkdtemp(prefix="code-build-staging-"))
         project = self.staging / "work" / "proj"
         (project / ".code").mkdir(parents=True)
-        (project / "main.c").write_text(BROKEN)
-        (project / "build.ninja").write_text(BUILD_NINJA)
+        source, ninja, breakpoints = self.Source()
+        (project / "main.c").write_text(source)
+        (project / "build.ninja").write_text(ninja)
         (project / ".code" / "run").write_text("./app\n")
+        if breakpoints:
+            (project / ".code" / "breakpoints").write_text(breakpoints)
         toolchain_disk.BuildDisk(
             self.image,
-            VERSION,
+            self.Version,
             programs=tools,
             staging=self.staging,
             size_mib=384,
@@ -85,6 +87,9 @@ class CodeBuild(Case):
             clang_headers=TOOLS.parent / "deps/llvm/clang/lib/Headers",
             dev_ux=self.args.arch,
         )
+
+    def Source(self):
+        return BROKEN, BUILD_NINJA, ""
 
     def Stop(self):
         self.image.unlink(missing_ok=True)
@@ -135,7 +140,6 @@ class CodeBuild(Case):
             "the marked code view": r'TextArea "Code".*\{[^}]*Invalid',
             "the program output": r'TextArea "Build output" =".*ZQ',
             "the finished run": r'Label "Done"',
-            "the debugger's terminal window": r'^== terminal "Terminal"',
             "the script end": rf"^uitest: \[{len(SCRIPT)}\] exit 0",
         }
         missing = [

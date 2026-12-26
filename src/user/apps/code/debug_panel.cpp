@@ -1,0 +1,450 @@
+#include "debug_panel.h"
+
+#include <algorithm>
+#include <stdio.h>
+
+namespace FeatherOS::CodeApp
+{
+
+namespace
+{
+
+constexpr int32_t Margin = 6;
+constexpr uint32_t PollMs = 50;
+constexpr int IdleTicks = 4;
+
+std::string BaseName(const std::string& path)
+{
+    const size_t slash = path.rfind('/');
+    return slash == std::string::npos ? path : path.substr(slash + 1);
+}
+
+std::string Hex(uint64_t value)
+{
+    char text[24];
+    snprintf(text, sizeof(text), "0x%llx", static_cast<unsigned long long>(value));
+    return text;
+}
+
+} // namespace
+
+DebugPanel::DebugPanel(UI::Window& window, Hooks hooks)
+    : m_window(window), m_hooks(std::move(hooks)),
+      m_session([this]() -> std::unique_ptr<Editor::DebugBackend>
+                { return m_backend_factory ? m_backend_factory(m_argv, m_folder) : nullptr; })
+{
+}
+
+std::unique_ptr<UI::Box> DebugPanel::BuildBody()
+{
+    using Direction = UI::Box::Direction;
+    UI::LayoutParams grows;
+    grows.stretch = 1;
+    UI::LayoutParams centered;
+    centered.align = UI::Align::Center;
+
+    auto body = std::make_unique<UI::Box>(Direction::Column);
+    body->SetLayout(grows);
+    body->SetSpacing(Margin / 2);
+    body->SetLabel("Debug");
+
+    auto toolbar = std::make_unique<UI::Box>(Direction::Row);
+    toolbar->SetSpacing(Margin);
+    auto button =
+        [&](UI::PushButton*& slot, const char* text, const char* tip, std::function<void()> action)
+    {
+        auto made = std::make_unique<UI::PushButton>(text);
+        made->SetTip(tip);
+        made->SetOnActivated(std::move(action));
+        made->SetLayout(centered);
+        slot = made.get();
+        toolbar->Add(std::move(made));
+    };
+    button(m_continue, "Continue", "Continue (F5)", [this] { Continue(); });
+    button(m_over, "Step Over", "Step Over (F10)", [this] { StepOver(); });
+    button(m_into, "Step Into", "Step Into (F11)", [this] { StepInto(); });
+    button(m_finish, "Finish", "Step Out (Shift+F11)", [this] { Finish(); });
+    button(m_stop, "Stop", "Stop (Shift+F5)", [this] { Stop(); });
+    button(m_restart, "Restart", "Restart (Super+Shift+F5)",
+           [this]
+           {
+               std::string error;
+               Restart(&error);
+           });
+    auto registers = std::make_unique<UI::CheckBox>("Registers");
+    registers->SetOnToggled([this](bool on) { ShowRegisters(on); });
+    registers->SetLayout(centered);
+    m_registers_toggle = registers.get();
+    toolbar->Add(std::move(registers));
+    auto status = std::make_unique<UI::Label>("Not running", UI::TypeRole::Body);
+    status->SetTone(UI::Tone::Muted);
+    status->SetLayout(centered);
+    m_status = status.get();
+    toolbar->Add(std::move(status));
+    body->Add(std::move(toolbar));
+
+    auto columns = std::make_unique<UI::Box>(Direction::Row);
+    columns->SetLayout(grows);
+    columns->SetSpacing(Margin);
+
+    auto column = [&](const char* title, UI::Label** title_slot)
+    {
+        auto box = std::make_unique<UI::Box>(Direction::Column);
+        box->SetLayout(grows);
+        auto label = std::make_unique<UI::Label>(title, UI::TypeRole::Body);
+        label->SetTone(UI::Tone::Muted);
+        if (title_slot != nullptr)
+        {
+            *title_slot = label.get();
+        }
+        box->Add(std::move(label));
+        return box;
+    };
+    auto list = [&](UI::ListView*& slot, UI::ScrollView*& scroll_slot, const char* label)
+    {
+        auto scroll = std::make_unique<UI::ScrollView>();
+        scroll->SetLabel(label);
+        scroll->SetLayout(grows);
+        auto view = std::make_unique<UI::ListView>(m_window);
+        view->SetLabel(label);
+        slot = view.get();
+        scroll->SetContent(std::move(view));
+        scroll_slot = scroll.get();
+        return scroll;
+    };
+
+    UI::ScrollView* stack_scroll = nullptr;
+    auto stack_column = column("Call Stack", nullptr);
+    stack_column->Add(list(m_stack, stack_scroll, "Call Stack"));
+    m_stack->SetOnChanged(
+        [this](size_t row)
+        {
+            if (!m_filling)
+            {
+                m_session.SelectFrame(row);
+                Poll();
+            }
+        });
+    columns->Add(std::move(stack_column));
+
+    auto variables_column = column("Variables", &m_variables_title);
+    variables_column->Add(list(m_variables, m_variables_scroll, "Variables"));
+    variables_column->Add(list(m_registers, m_registers_scroll, "Registers"));
+    m_registers_scroll->SetVisible(false);
+    columns->Add(std::move(variables_column));
+
+    auto output_column = column("Output", nullptr);
+    auto output_scroll = std::make_unique<UI::ScrollView>();
+    output_scroll->SetLabel("Program output");
+    output_scroll->SetLayout(grows);
+    auto output = std::make_unique<UI::CodeView>(m_window);
+    output->SetLabel("Program output");
+    output->SetReadOnly(true);
+    output->SetShowGutter(false);
+    output->SetDocument(&m_output_doc);
+    m_output = output.get();
+    output_scroll->SetContent(std::move(output));
+    m_output_scroll = output_scroll.get();
+    output_column->Add(std::move(output_scroll));
+    auto input = std::make_unique<UI::TextField>(m_window);
+    input->SetLabel("Program input");
+    input->SetPlaceholder("Send a line to the program");
+    input->SetOnActivated([this] { SendInput(); });
+    m_input = input.get();
+    output_column->Add(std::move(input));
+    columns->Add(std::move(output_column));
+    body->Add(std::move(columns));
+    UpdateButtons();
+    return body;
+}
+
+void DebugPanel::SetBackendFactory(BackendFactory factory)
+{
+    m_backend_factory = std::move(factory);
+}
+
+bool DebugPanel::Begin(std::vector<std::string> argv, const std::string& folder, std::string* error)
+{
+    m_argv = std::move(argv);
+    m_folder = folder;
+    if (!(m_session.Active() ? m_session.Restart(error) : m_session.Start(error)))
+    {
+        return false;
+    }
+    m_shown_output = SIZE_MAX;
+    m_shown_generation = 0;
+    m_was_stopped = false;
+    StartTimer();
+    if (m_hooks.reveal)
+    {
+        m_hooks.reveal();
+    }
+    Refresh();
+    return true;
+}
+
+bool DebugPanel::Restart(std::string* error)
+{
+    if (m_argv.empty())
+    {
+        *error = "nothing was run yet";
+        return false;
+    }
+    const bool started = m_session.Restart(error);
+    m_shown_output = SIZE_MAX;
+    m_shown_generation = 0;
+    m_was_stopped = false;
+    StartTimer();
+    Refresh();
+    return started;
+}
+
+void DebugPanel::Stop()
+{
+    m_session.Stop();
+    StartTimer();
+    Poll();
+}
+
+bool DebugPanel::Continue()
+{
+    const bool done = m_session.Continue();
+    Refresh();
+    return done;
+}
+
+bool DebugPanel::StepOver()
+{
+    const bool done = m_session.StepOver();
+    Refresh();
+    return done;
+}
+
+bool DebugPanel::StepInto()
+{
+    const bool done = m_session.StepInto();
+    Refresh();
+    return done;
+}
+
+bool DebugPanel::Finish()
+{
+    const bool done = m_session.Finish();
+    Refresh();
+    return done;
+}
+
+bool DebugPanel::RunToCursor(const std::string& file, size_t line)
+{
+    const bool done = m_session.RunToCursor(file, line);
+    Refresh();
+    return done;
+}
+
+void DebugPanel::SetBreakpoints(std::vector<Editor::DebugLocation> breakpoints)
+{
+    m_session.SetBreakpoints(std::move(breakpoints));
+}
+
+bool DebugPanel::Active() const
+{
+    return m_session.Active();
+}
+
+bool DebugPanel::CanStart() const
+{
+    return !m_session.Active();
+}
+
+Editor::DebugSession& DebugPanel::Session()
+{
+    return m_session;
+}
+
+void DebugPanel::StartTimer()
+{
+    m_idle_ticks = 0;
+    if (m_timer == 0)
+    {
+        m_timer = m_window.AddRepeating(PollMs, [this] { Poll(); });
+    }
+}
+
+void DebugPanel::Poll()
+{
+    const bool changed = m_session.Tick();
+    if (changed)
+    {
+        Refresh();
+    }
+    if (m_session.Active() || changed)
+    {
+        m_idle_ticks = 0;
+    }
+    else if (++m_idle_ticks >= IdleTicks && m_timer != 0)
+    {
+        m_window.CancelTimer(m_timer);
+        m_timer = 0;
+    }
+}
+
+void DebugPanel::Refresh()
+{
+    const bool stopped = m_session.GetState() == Editor::DebugSession::State::Stopped;
+    if (m_session.Generation() != m_shown_generation)
+    {
+        m_shown_generation = m_session.Generation();
+        FillStack();
+        FillVariables();
+        FillRegisters();
+        if (stopped && !m_session.CurrentFile().empty())
+        {
+            if (!m_was_stopped && m_hooks.reveal)
+            {
+                m_hooks.reveal();
+            }
+            if (m_hooks.show)
+            {
+                m_hooks.show(m_session.CurrentFile(), m_session.CurrentLine());
+            }
+        }
+        else if (m_hooks.cleared)
+        {
+            m_hooks.cleared();
+        }
+    }
+    m_was_stopped = stopped;
+    FillOutput();
+    UpdateButtons();
+    m_status->SetText(m_session.GetState() == Editor::DebugSession::State::Idle
+                          ? std::string("Not running")
+                          : m_session.Summary());
+}
+
+void DebugPanel::FillStack()
+{
+    m_filling = true;
+    m_stack->Clear();
+    for (size_t index = 0; index < m_session.Frames().size(); ++index)
+    {
+        const Editor::DebugFrame& frame = m_session.Frames()[index];
+        std::string row = "#" + std::to_string(index) + " " +
+                          (frame.function.empty() ? Hex(frame.pc) : frame.function);
+        if (!frame.file.empty())
+        {
+            row += "  " + BaseName(frame.file) + ":" + std::to_string(frame.line);
+        }
+        m_stack->AddItem(row);
+    }
+    if (!m_session.Frames().empty())
+    {
+        m_stack->SetSelected(m_session.SelectedFrame());
+    }
+    m_filling = false;
+}
+
+void DebugPanel::FillVariables()
+{
+    m_variables->Clear();
+    for (const Editor::DebugVariable& variable : m_session.Variables())
+    {
+        m_variables->AddItem(variable.name + " = " + variable.value + "   (" + variable.type + ")");
+    }
+    if (m_session.Variables().empty() &&
+        m_session.GetState() == Editor::DebugSession::State::Stopped)
+    {
+        m_variables->AddItem("No variables here");
+    }
+}
+
+void DebugPanel::FillRegisters()
+{
+    m_registers->Clear();
+    for (const Editor::DebugRegister& entry : m_session.Registers())
+    {
+        m_registers->AddItem(entry.name + " = " + Hex(entry.value));
+    }
+}
+
+void DebugPanel::FillOutput()
+{
+    const std::string& text = m_session.Output();
+    if (text.size() == m_shown_output)
+    {
+        return;
+    }
+    m_shown_output = text.size();
+    m_output_doc.Load(text);
+    m_output->DocumentChanged();
+    m_output_scroll->ScrollTo(0, 1 << 28);
+}
+
+void DebugPanel::UpdateButtons()
+{
+    const bool stopped = m_session.GetState() == Editor::DebugSession::State::Stopped;
+    for (UI::PushButton* button : {m_continue, m_over, m_into, m_finish})
+    {
+        button->SetEnabled(stopped);
+    }
+    m_stop->SetEnabled(m_session.Active());
+    m_restart->SetEnabled(!m_argv.empty());
+}
+
+void DebugPanel::ShowRegisters(bool on)
+{
+    m_registers_scroll->SetVisible(on);
+    m_variables_scroll->SetVisible(!on);
+    m_variables_title->SetText(on ? "Registers" : "Variables");
+}
+
+void DebugPanel::SendInput()
+{
+    if (m_input->Text().empty())
+    {
+        return;
+    }
+    m_session.SendInput(m_input->Text() + "\n");
+    m_input->SetText("");
+}
+
+UI::ListView& DebugPanel::CallStack()
+{
+    return *m_stack;
+}
+
+UI::ListView& DebugPanel::Variables()
+{
+    return *m_variables;
+}
+
+UI::ListView& DebugPanel::Registers()
+{
+    return *m_registers;
+}
+
+UI::CodeView& DebugPanel::Output()
+{
+    return *m_output;
+}
+
+UI::TextField& DebugPanel::Input()
+{
+    return *m_input;
+}
+
+UI::PushButton& DebugPanel::ContinueButton()
+{
+    return *m_continue;
+}
+
+UI::PushButton& DebugPanel::StopButton()
+{
+    return *m_stop;
+}
+
+UI::Label& DebugPanel::Status()
+{
+    return *m_status;
+}
+
+} // namespace FeatherOS::CodeApp

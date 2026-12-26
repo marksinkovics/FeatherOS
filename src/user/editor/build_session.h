@@ -40,6 +40,8 @@ public:
     void SetFolder(const std::string& folder);
     const std::string& Folder() const;
     const BuildPlan& Plan() const;
+    // What Run would start for the folder, with `error` set when there is nothing.
+    RunTarget Target() const;
 
     // False when nothing was started; `Output` then ends with the reason.
     // `run_prefix` goes before the run target's command line, to run it under another program.

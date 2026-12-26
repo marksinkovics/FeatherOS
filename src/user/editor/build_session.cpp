@@ -218,6 +218,11 @@ bool BuildSession::BeginRun(uint64_t now_ms)
     return true;
 }
 
+RunTarget BuildSession::Target() const
+{
+    return ResolveRunTarget(m_folder, m_read, m_exists);
+}
+
 void BuildSession::Stop(uint64_t now_ms)
 {
     if (!Active())
