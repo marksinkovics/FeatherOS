@@ -34,6 +34,8 @@ struct AppName
     UI::AppId app;
 };
 
+constexpr Graphics::Color CodeColor = 0xFF5A5FB0;
+
 // The keys of the prototype's APPS.
 constexpr AppName AppNames[] = {
     {"files", UI::AppId::Files},
@@ -97,6 +99,10 @@ Wm::FrameStyle StyleOf(const UI::Theme& theme, Wm::ButtonLayout layout, int32_t 
 
 UI::GlyphId GlyphForApp(const char* app_id)
 {
+    if (app_id != nullptr && strcmp(app_id, "code") == 0)
+    {
+        return UI::GlyphId::Code;
+    }
     if (app_id != nullptr)
     {
         for (const AppName& entry : AppNames)
@@ -112,6 +118,13 @@ UI::GlyphId GlyphForApp(const char* app_id)
 
 UI::AppTile TileForApp(const char* app_id, const UI::Theme& theme)
 {
+    if (app_id != nullptr && strcmp(app_id, "code") == 0)
+    {
+        UI::AppTile tile = UI::MakeAppTile(UI::AppId::Elements, theme);
+        tile.glyph = UI::GlyphId::Code;
+        tile.color = CodeColor;
+        return tile;
+    }
     if (app_id != nullptr)
     {
         for (const AppName& entry : AppNames)

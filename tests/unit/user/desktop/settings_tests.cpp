@@ -65,7 +65,7 @@ TEST_CASE("the defaults are the table's", "[settings]")
     CHECK(settings.buttons_left);
     CHECK(settings.wallpaper_ridges);
     CHECK(settings.workspaces == 4);
-    CHECK(settings.dock_items.size() == 9);
+    CHECK(settings.dock_items.size() == 10);
     CHECK(settings.dock_items.front() == "files");
     CHECK(settings.dock_size == 44);
     CHECK_FALSE(settings.dnd);
@@ -322,7 +322,7 @@ TEST_CASE("a bad value is the caller's default", "[settings]")
 TEST_CASE("an empty dock list is a list, a missing one is the default", "[settings]")
 {
     CHECK(Parse("dock.items=\n").dock_items.empty());
-    CHECK(Parse("motion=on\n").dock_items.size() == 9);
+    CHECK(Parse("motion=on\n").dock_items.size() == 10);
     CHECK(Parse("dock.items=a,b,c\n").dock_items.size() == 3);
     std::string sixteen = "dock.items=";
     for (int i = 0; i < 16; ++i)
@@ -331,7 +331,7 @@ TEST_CASE("an empty dock list is a list, a missing one is the default", "[settin
     }
     CHECK(Parse(sixteen + "\n").dock_items.size() == 16);
     std::vector<std::string> problems;
-    CHECK(Parse(sixteen + ",b\n", &problems).dock_items.size() == 9);
+    CHECK(Parse(sixteen + ",b\n", &problems).dock_items.size() == 10);
     CHECK(problems.size() == 1);
 }
 

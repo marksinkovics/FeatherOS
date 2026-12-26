@@ -267,3 +267,41 @@ TEST_CASE("build session: cmake configures, builds, reports and cleans", "[edito
     unlink((folder + "/CMakeLists.txt").c_str());
     rmdir(folder.c_str());
 }
+
+TEST_CASE("build session: clean runs the tool's own clean for make and ninja", "[editor][build]")
+{
+    const std::string folder = TempFolder();
+    const std::string bin = folder + "/bin";
+    mkdir(bin.c_str(), 0755);
+    Script(bin + "/make", "#!/bin/sh\necho \"make $*\" > \"$2/cleaned\"\n");
+    Script(bin + "/ninja", "#!/bin/sh\necho \"ninja $*\" > \"$2/cleaned\"\n");
+    const std::string path = getenv("PATH") != nullptr ? getenv("PATH") : "/usr/bin:/bin";
+    setenv("PATH", (bin + ":" + path).c_str(), 1);
+
+    Write(folder + "/Makefile", "all:\n");
+    BuildSession session(Exists, Read);
+    session.SetFolder(folder);
+    REQUIRE(session.Clean(0));
+    Pump(session);
+    CHECK(session.GetState() == BuildSession::State::Succeeded);
+    CHECK(session.Output().find("$ make -C " + folder + " clean") != std::string::npos);
+    CHECK(Exists(folder + "/cleaned"));
+    unlink((folder + "/cleaned").c_str());
+    unlink((folder + "/Makefile").c_str());
+
+    Write(folder + "/build.ninja", "rule x\n");
+    session.SetFolder(folder);
+    REQUIRE(session.Clean(0));
+    Pump(session);
+    CHECK(session.GetState() == BuildSession::State::Succeeded);
+    CHECK(session.Output().find("$ ninja -C " + folder + " -t clean") != std::string::npos);
+
+    setenv("PATH", path.c_str(), 1);
+    for (const char* name : {"/cleaned", "/build.ninja", "/bin/make", "/bin/ninja", "/bin"})
+    {
+        const std::string target = folder + name;
+        unlink(target.c_str());
+    }
+    rmdir(bin.c_str());
+    rmdir(folder.c_str());
+}

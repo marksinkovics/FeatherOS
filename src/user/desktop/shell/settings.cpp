@@ -381,9 +381,9 @@ std::string_view BaseFolder(const std::string& path)
 
 const std::vector<std::string>& DefaultDockItems()
 {
-    static const std::vector<std::string> items = {"files",    "terminal",    "notes",
-                                                   "calc",     "featherfall", "wickdeep",
-                                                   "settings", "tasks",       "elements"};
+    static const std::vector<std::string> items = {"files", "terminal",    "code",     "notes",
+                                                   "calc",  "featherfall", "wickdeep", "settings",
+                                                   "tasks", "elements"};
     return items;
 }
 

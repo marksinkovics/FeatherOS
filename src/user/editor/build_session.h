@@ -44,7 +44,8 @@ public:
     // False when nothing was started; `Output` then ends with the reason.
     bool Start(bool then_run, uint64_t now_ms);
     void Stop(uint64_t now_ms);
-    // Removes the plan's build folder; false when there is none or it could not be removed.
+    // Removes the plan's build folder, or runs the tool's own clean for a make or ninja file in the
+    // project folder; false when there is nothing to clean or it could not start.
     bool Clean(uint64_t now_ms);
     // Reads the child's output; true when anything shown changed.
     bool Tick(uint64_t now_ms);
@@ -84,6 +85,7 @@ private:
     State m_state = State::Idle;
     bool m_then_run = false;
     bool m_preparing = false;
+    bool m_cleaning = false;
     std::string m_output;
     std::string m_partial;
     std::vector<LineKind> m_kinds;

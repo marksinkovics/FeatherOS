@@ -105,7 +105,7 @@ Hierarchy comes from size and color; bold (Inter Bold, `sans-bold-20` to `-48`) 
     | Category | Apps |
     |---|---|
     | System | Files `#3D78B0`, Terminal `#34465C`, Task Manager `#2F6F8F`, Trash `#4A5563` |
-    | Accessories | Notes `#B0832A`, Calculator `#9A7B4F`, UI Elements `#A86A3C`, Viewer `#6A8F3C`, Screenshot `#4B6B8A` |
+    | Accessories | Notes `#B0832A`, Calculator `#9A7B4F`, UI Elements `#A86A3C`, Viewer `#6A8F3C`, Screenshot `#4B6B8A`, Code `#5A5FB0` |
     | Games | Featherfall `#6F55A8`, Wickdeep `#8F4A6E` |
     | Settings | System Settings `#555D68` |
 

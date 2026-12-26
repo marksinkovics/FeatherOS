@@ -47,7 +47,7 @@ std::string Project(bool with_makefile = false)
 
 struct Rig
 {
-    explicit Rig(int32_t scale, bool with_makefile = false)
+    explicit Rig(int32_t scale, bool with_makefile = false, bool open_file = true)
         : scene(scale == 1000 ? 1200 : 2400, scale == 1000 ? 760 : 1500, scale)
     {
         root = Project(with_makefile);
@@ -59,7 +59,15 @@ struct Rig
         view = std::make_unique<Code::View>(
             *window, [&application, window] { application.Close(window); },
             [](const std::string&) {});
-        view->Start({root, root + "/main.c"}, "");
+        if (open_file)
+        {
+            view->Start({root, root + "/main.c"}, "");
+        }
+        else
+        {
+            view->Start({}, "");
+            view->SetFolder(root);
+        }
         REQUIRE(scene.WaitIdle());
     }
 
@@ -403,7 +411,78 @@ void CheckNoBackend(int32_t scale)
     CHECK_FALSE(rig.view->Builds().Active());
 }
 
+void CheckUx(int32_t scale)
+{
+    SECTION("an opened file takes the empty Untitled tab and the welcome card goes")
+    {
+        Rig rig(scale, false, false);
+        Code::View& view = *rig.view;
+        CHECK(view.TabCount() == 1);
+        CHECK(rig.scene.Exists("code/Button:Open Folder..."));
+        CHECK(rig.scene.Exists("code/Button:Open File..."));
+        REQUIRE(view.OpenPath(rig.root + "/main.c"));
+        REQUIRE(rig.scene.WaitIdle());
+        CHECK(view.TabCount() == 1);
+        CHECK(view.Active()->name == "main.c");
+        CHECK_FALSE(rig.scene.Exists("code/Button:Open Folder..."));
+    }
+
+    SECTION("an Untitled tab with text stays when a file opens")
+    {
+        Rig rig(scale, false, false);
+        Code::View& view = *rig.view;
+        rig.scene.Key(45, 0);
+        REQUIRE(rig.scene.WaitIdle());
+        REQUIRE(view.OpenPath(rig.root + "/main.c"));
+        CHECK(view.TabCount() == 2);
+        CHECK(view.ActiveTab() == 1);
+    }
+
+    SECTION("the toolbar keeps Build, Run, Stop and Clean; the activity sits in the status bar")
+    {
+        Rig rig(scale, true);
+        for (const char* name : {"Build", "Run", "Clean"})
+        {
+            CHECK(rig.scene.Exists(std::string("code/Button:") + name));
+        }
+        CHECK_FALSE(rig.scene.Exists("code/Button:Stop"));
+        const UI::Rectangle title = rig.scene.ScreenOf(rig.scene.Find("code/Button:Clean"));
+        const UI::Rectangle problems = rig.scene.ScreenOf(rig.scene.Find("code/Label:0 errors"));
+        CHECK(title.y < problems.y);
+        rig.Click("code/Button:Build");
+        REQUIRE(rig.Finish());
+        const UI::Rectangle state = rig.scene.ScreenOf(rig.scene.Find("code/Label:Failed"));
+        CHECK(state.y == problems.y);
+    }
+
+    SECTION("Clean runs make clean and the build folder shows in the tree")
+    {
+        Rig rig(scale);
+        std::ofstream(rig.root + "/Makefile")
+            << "all:\n\t@mkdir -p build\n\t@echo built\nclean:\n\t@rm -rf build\n";
+        rig.Key("Super+B");
+        REQUIRE(rig.Finish());
+        CHECK(rig.view->Tree().IndexOf(rig.root + "/build") != FeatherOS::CodeApp::FileTree::None);
+        rig.Key("Super+Shift+K");
+        REQUIRE(rig.Finish());
+        CHECK(rig.view->Builds().GetState() == FeatherOS::Editor::BuildSession::State::Succeeded);
+        CHECK(rig.view->Builds().Output().find("$ make -C " + rig.root + " clean") !=
+              std::string::npos);
+        CHECK(rig.view->Tree().IndexOf(rig.root + "/build") == FeatherOS::CodeApp::FileTree::None);
+    }
+}
+
 } // namespace
+
+TEST_CASE("code editor ux at 100%", "[scene][code][ux]")
+{
+    CheckUx(1000);
+}
+
+TEST_CASE("code editor ux at 200%", "[scene][code][ux]")
+{
+    CheckUx(2000);
+}
 
 TEST_CASE("code build: panel and diagnostics at 100%", "[scene][code][build]")
 {

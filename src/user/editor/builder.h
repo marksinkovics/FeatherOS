@@ -32,6 +32,9 @@ struct BuildPlan
     std::string directory;
     // The folder a clean removes; empty when there is nothing to clean.
     std::string clean_path;
+    // A clean that runs the tool itself (`make clean`, `ninja -t clean`) when there is no folder to
+    // remove.
+    std::vector<std::string> clean_argv;
     std::string note;
 
     bool Runnable() const;

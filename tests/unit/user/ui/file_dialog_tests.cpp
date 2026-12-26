@@ -445,7 +445,7 @@ TEST_CASE("a file dialog waits behind another dialog and opens after it", "[docu
     CHECK(rig.Rows().size() == 4);
 }
 
-TEST_CASE("the box fits a small window and the places are buttons", "[document-dialog]")
+TEST_CASE("the box fits a small window and the places are a sidebar list", "[document-dialog]")
 {
     Rig rig({300, 220});
     rig.Open(rig.Options());
@@ -454,14 +454,75 @@ TEST_CASE("the box fits a small window and the places are buttons", "[document-d
     CHECK(box.y >= 0);
     CHECK(box.width <= 300 - 32);
     CHECK(box.height <= 220 - 32);
-    for (const char* place : {"Home", "Root", "System", "Temporary"})
-    {
-        CHECK(rig.Dialog().Find(UI::Role::Button, place) != nullptr);
-    }
-    Press(rig.Dialog().Find(UI::Role::Button, "Root"));
+    auto* places = static_cast<UI::ListView*>(rig.Dialog().Find(UI::Role::List, "Places"));
+    REQUIRE(places != nullptr);
+    REQUIRE(places->ItemCount() >= 4);
+    CHECK(places->ItemText(0) == "Home");
+    CHECK(places->ItemText(1) == "Root");
+    CHECK(places->ItemText(2) == "System");
+    CHECK(places->ItemText(3) == "Temporary");
+    CHECK(places->Selected() == 0);
+    rig.window.SetFocus(places);
+    rig.driver.Tap(108);
     rig.Listed();
     CHECK(rig.Field("Path").Text() == "/");
     CHECK(rig.Rows() == std::vector<std::string>{"home"});
+}
+
+TEST_CASE("Back and Forward walk the visited folders and Up goes to the parent",
+          "[document-dialog]")
+{
+    Rig rig;
+    rig.Open(rig.Options());
+    auto* back = rig.Dialog().Find(UI::Role::Button, "Back");
+    auto* forward = rig.Dialog().Find(UI::Role::Button, "Forward");
+    REQUIRE(back != nullptr);
+    REQUIRE(forward != nullptr);
+    CHECK_FALSE(back->Enabled());
+    rig.Choose(0);
+    CHECK(rig.Field("Path").Text() == "/home/docs");
+    CHECK(back->Enabled());
+    Press(back);
+    rig.Listed();
+    CHECK(rig.Field("Path").Text() == "/home");
+    CHECK(forward->Enabled());
+    Press(forward);
+    rig.Listed();
+    CHECK(rig.Field("Path").Text() == "/home/docs");
+    Press(rig.Dialog().Find(UI::Role::Button, "Up"));
+    rig.Listed();
+    CHECK(rig.Field("Path").Text() == "/home");
+}
+
+TEST_CASE("New Folder makes a folder, lists it and selects it", "[document-dialog]")
+{
+    Rig rig;
+    rig.Open(rig.Options());
+    Press(rig.Dialog().Find(UI::Role::Button, "New Folder"));
+    rig.Listed();
+    CHECK(rig.Rows() ==
+          std::vector<std::string>{"New Folder", "docs", "a.txt  (1 B)", "b.txt  (3 B)",
+                                   "pic.png  (1 B)"});
+    CHECK(rig.List().Selected() == 0);
+    Press(rig.Dialog().Find(UI::Role::Button, "New Folder"));
+    rig.Listed();
+    CHECK(rig.Rows()[1] == "New Folder 2");
+}
+
+TEST_CASE("the filter narrows the listing and a new folder clears it", "[document-dialog]")
+{
+    Rig rig;
+    rig.Open(rig.Options());
+    rig.window.SetFocus(&rig.Field("Filter"));
+    rig.driver.Type("B.T");
+    rig.Listed();
+    CHECK(rig.Rows() == std::vector<std::string>{"b.txt  (3 B)"});
+    for (int step = 0; step < 3; ++step)
+    {
+        rig.driver.Tap(KeyBackspace);
+    }
+    rig.Listed();
+    CHECK(rig.Rows().size() == 4);
 }
 
 TEST_CASE("Tab leaves the list for the buttons and stays in the dialog", "[document-dialog]")
@@ -498,6 +559,19 @@ TEST_CASE("the folder dialog lists folders only and Choose gives the shown folde
     REQUIRE(answers.size() == 1);
     CHECK(answers[0] == "/home/docs");
     CHECK_FALSE(rig.window.DialogOpen());
+}
+
+TEST_CASE("the folder dialog gives the folder selected in the list", "[document-dialog]")
+{
+    Rig rig;
+    std::vector<std::string> answers;
+    rig.window.ShowFolderDialog(rig.Options(),
+                                [&](const std::string& path) { answers.push_back(path); });
+    rig.Listed();
+    rig.List().SetSelected(0);
+    Press(rig.Dialog().Find(UI::Role::Button, "Choose"));
+    REQUIRE(answers.size() == 1);
+    CHECK(answers[0] == "/home/docs");
 }
 
 TEST_CASE("the folder dialog answers empty on Cancel", "[document-dialog]")

@@ -161,7 +161,8 @@ private:
     void OutputCaretMoved();
     void SaveForBuild();
     void ShowOutput(bool follow);
-    void Place(std::unique_ptr<Tab> tab);
+    // An opened file takes the place of an empty untitled tab.
+    void Place(std::unique_ptr<Tab> tab, bool reuse_untitled = false);
     void Activate(size_t index);
     void SaveState();
     void RebuildTabs();
@@ -181,6 +182,7 @@ private:
     void UpdateCurrent();
     void SyncTree();
     void AfterSave();
+    void RefreshTree();
     void GoUp();
     void ReplaceOne();
     void ReplaceEverything();
@@ -214,6 +216,11 @@ private:
     UI::PushButton* m_build_button = nullptr;
     UI::PushButton* m_run_button = nullptr;
     UI::PushButton* m_stop_button = nullptr;
+    UI::PushButton* m_clean_button = nullptr;
+    UI::Panel* m_welcome = nullptr;
+    bool m_project_chosen = false;
+    uint64_t m_tree_refreshed_ms = 0;
+    UI::ProgressBar* m_activity_bar = nullptr;
     UI::TabBar* m_build_tabs = nullptr;
     size_t m_build_tab = 0;
     UI::Label* m_backend_chip = nullptr;

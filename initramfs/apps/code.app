@@ -1,7 +1,7 @@
 name=Code
 short=Code
 description=Edit source code
-icon=note
+icon=code
 color=#5a5fb0
 command=/system/code
 category=Accessories

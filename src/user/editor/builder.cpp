@@ -46,6 +46,7 @@ BuildPlan DetectBackend(const std::string& folder, const ExistsFn& exists, const
         plan.name = "ninja";
         plan.file = "build.ninja";
         plan.argv = {"ninja", "-C", folder};
+        plan.clean_argv = {"ninja", "-C", folder, "-t", "clean"};
     }
     else if (has("Makefile"))
     {
@@ -53,6 +54,7 @@ BuildPlan DetectBackend(const std::string& folder, const ExistsFn& exists, const
         plan.name = "make";
         plan.file = "Makefile";
         plan.argv = {"make", "-C", folder};
+        plan.clean_argv = {"make", "-C", folder, "clean"};
     }
     else if (has("feather.build"))
     {

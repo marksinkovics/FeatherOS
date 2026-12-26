@@ -9,8 +9,10 @@
 #include "controls/label.h"
 #include "controls/list_view.h"
 #include "controls/scroll_view.h"
+#include "controls/toolbar.h"
 #include "controls/text_field.h"
 #include "directory_lister.h"
+#include "file_places.h"
 #include "layout.h"
 #include "window.h"
 
@@ -26,8 +28,9 @@ namespace FeatherOS::UI
 namespace
 {
 
-constexpr int32_t DialogWidth = 560;
-constexpr int32_t DialogHeight = 400;
+constexpr int32_t DialogWidth = 720;
+constexpr int32_t DialogHeight = 460;
+constexpr int32_t PlacesWidth = 150;
 constexpr int32_t PaneGap = 8;
 constexpr uint16_t KeyBackspace = 14;
 constexpr uint16_t KeyPeriod = 52;
@@ -137,6 +140,8 @@ public:
 class FileDialog : public std::enable_shared_from_this<FileDialog>
 {
 public:
+    using Direction = Box::Direction;
+
     FileDialog(Window& window, const FileDialogOptions& options, bool save,
                std::function<void(std::unique_ptr<Document>)> done,
                std::function<void(const std::string&)> folder_done = nullptr)
@@ -163,38 +168,90 @@ public:
         m_pane = pane.get();
         pane->on_key = [self](const KeyEvent& event) { return self->OnKey(event); };
 
-        auto places = std::make_unique<Flow>();
-        places->SetSpacing(6, 6);
-        const std::pair<const char*, std::string> targets[] = {
-            {"Home", m_options.home}, {"Root", "/"}, {"System", "/system"}, {"Temporary", "/tmp"}};
-        for (const auto& target : targets)
-        {
-            auto button = std::make_unique<PushButton>(target.first, ButtonKind::Quiet);
-            const std::string path = target.second;
-            button->SetOnActivated([self, path] { self->Navigate(path); });
-            places->Add(std::move(button));
-        }
-        pane->Add(std::move(places));
-
+        auto toolbar = std::make_unique<Toolbar>();
+        toolbar->SetLabel("Navigation");
+        auto back = std::make_unique<PushButton>(std::string_view{}, ButtonKind::Quiet);
+        back->SetGlyph(GlyphId::Back);
+        back->SetLabel("Back");
+        back->SetOnActivated([self] { self->GoBack(); });
+        m_back_button = back.get();
+        toolbar->AddLeading(std::move(back));
+        auto forward = std::make_unique<PushButton>(std::string_view{}, ButtonKind::Quiet);
+        forward->SetGlyph(GlyphId::Forward);
+        forward->SetLabel("Forward");
+        forward->SetOnActivated([self] { self->GoForward(); });
+        m_forward_button = forward.get();
+        toolbar->AddLeading(std::move(forward));
+        auto up = std::make_unique<PushButton>("Up", ButtonKind::Quiet);
+        up->SetOnActivated([self] { self->Navigate(Parent(self->m_folder)); });
+        toolbar->AddLeading(std::move(up));
         auto path = std::make_unique<TextField>(m_window);
         path->SetLabel("Path");
         m_path = path.get();
         path->SetOnActivated([self] { self->Navigate(self->m_path->Text()); });
-        pane->Add(std::move(path));
+        toolbar->SetMiddle(std::move(path));
+        auto filter = std::make_unique<TextField>(m_window);
+        filter->SetLabel("Filter");
+        filter->SetPlaceholder("Filter");
+        filter->SetOnChanged(
+            [self]
+            {
+                if (self->m_lister != nullptr &&
+                    self->m_lister->GetState() != DirectoryLister::State::Reading)
+                {
+                    self->Refill();
+                }
+            });
+        m_filter = filter.get();
+        toolbar->AddTrailing(std::move(filter));
+        auto make = std::make_unique<PushButton>("New Folder", ButtonKind::Quiet);
+        make->SetOnActivated([self] { self->NewFolder(); });
+        toolbar->AddTrailing(std::move(make));
+        pane->Add(std::move(toolbar));
+
+        auto body = std::make_unique<Box>(Direction::Row);
+        body->SetSpacing(PaneGap);
+        LayoutParams grows;
+        grows.stretch = 1;
+        body->SetLayout(grows);
+        const std::string mounts = m_options.files == nullptr ? ReadMounts() : std::string();
+        m_places = BuildFilePlaces(m_options.home, mounts);
+        auto side = std::make_unique<ListView>(m_window);
+        side->SetLabel("Places");
+        for (const FilePlace& place : m_places)
+        {
+            side->AddItem(DisplayFileName(place.label), place.glyph);
+        }
+        side->SetOnChanged(
+            [self](size_t index)
+            {
+                if (index < self->m_places.size())
+                {
+                    self->Navigate(self->m_places[index].path);
+                }
+            });
+        m_side = side.get();
+        auto side_scroll = std::make_unique<ScrollView>();
+        side_scroll->SetLabel("Places");
+        side_scroll->SetScrollAxes(false, true);
+        side_scroll->SetFocusable(false);
+        side_scroll->SetPreferredSize({PlacesWidth, 0});
+        side_scroll->SetContent(std::move(side));
+        body->Add(std::move(side_scroll));
 
         auto list = std::make_unique<ListView>(m_window);
         list->SetLabel("Files");
         m_list = list.get();
         list->SetOnActivated([self](size_t index) { self->Activated(index); });
+        list->SetOnChanged([self](size_t) { self->Picked(); });
         auto scroll = std::make_unique<ScrollView>();
         scroll->SetLabel("Files");
         scroll->SetScrollAxes(false, true);
         scroll->SetFocusable(false);
         scroll->SetContent(std::move(list));
-        LayoutParams grows;
-        grows.stretch = 1;
         scroll->SetLayout(grows);
-        pane->Add(std::move(scroll));
+        body->Add(std::move(scroll));
+        pane->Add(std::move(body));
 
         auto status = std::make_unique<Label>("", TypeRole::Body, Tone::Muted);
         m_status = status.get();
@@ -257,7 +314,14 @@ private:
         }
     }
 
-    bool Navigate(const std::string& requested)
+    enum class Move : uint8_t
+    {
+        Push,
+        Back,
+        Forward,
+    };
+
+    bool Navigate(const std::string& requested, Move move = Move::Push)
     {
         std::string wanted = requested;
         if (wanted.empty())
@@ -286,13 +350,145 @@ private:
             SetStatus("That is a file, not a folder.");
             return false;
         }
+        if (!m_folder.empty() && real != m_folder)
+        {
+            if (move == Move::Push)
+            {
+                m_back.push_back(m_folder);
+                m_forward.clear();
+            }
+            else if (move == Move::Back)
+            {
+                m_forward.push_back(m_folder);
+            }
+            else
+            {
+                m_back.push_back(m_folder);
+            }
+        }
         m_folder = real;
         if (m_path != nullptr)
         {
             m_path->SetText(DisplayFileName(m_folder, 4 * FileDialogNameBytes));
         }
+        if (m_filter != nullptr && !m_filter->Text().empty())
+        {
+            m_filter->SetText("");
+        }
+        SyncPlaces();
         StartListing();
         return true;
+    }
+
+    void GoBack()
+    {
+        if (m_back.empty())
+        {
+            return;
+        }
+        const std::string target = m_back.back();
+        m_back.pop_back();
+        Navigate(target, Move::Back);
+        SyncPlaces();
+    }
+
+    void GoForward()
+    {
+        if (m_forward.empty())
+        {
+            return;
+        }
+        const std::string target = m_forward.back();
+        m_forward.pop_back();
+        Navigate(target, Move::Forward);
+        SyncPlaces();
+    }
+
+    void SyncPlaces()
+    {
+        if (m_back_button != nullptr)
+        {
+            m_back_button->SetEnabled(!m_back.empty());
+            m_forward_button->SetEnabled(!m_forward.empty());
+        }
+        if (m_side == nullptr)
+        {
+            return;
+        }
+        size_t row = ListView::None;
+        size_t best = 0;
+        for (size_t index = 0; index < m_places.size(); ++index)
+        {
+            const std::string& place = m_places[index].path;
+            const bool inside =
+                m_folder == place ||
+                (m_folder.size() > place.size() && m_folder.compare(0, place.size(), place) == 0 &&
+                 (place == "/" || m_folder[place.size()] == '/'));
+            if (inside && place.size() >= best && (place != "/" || row == ListView::None))
+            {
+                best = place.size();
+                row = index;
+            }
+        }
+        m_side->SetSelected(row);
+    }
+
+    void NewFolder()
+    {
+        if (m_folder.empty())
+        {
+            return;
+        }
+        for (int number = 1; number < 100; ++number)
+        {
+            const std::string name =
+                number == 1 ? "New Folder" : "New Folder " + std::to_string(number);
+            FileStatus status;
+            if (m_files.Stat(Join(m_folder, name), true, &status) == FileError::None)
+            {
+                continue;
+            }
+            if (m_files.MakeDirectory(Join(m_folder, name), 0755) != FileError::None)
+            {
+                SetStatus("The folder was not created.");
+                return;
+            }
+            m_new_folder = name;
+            StartListing();
+            return;
+        }
+    }
+
+    void Picked()
+    {
+        if (m_folder_done && m_list != nullptr && m_lister != nullptr)
+        {
+            SetStatus("Choose opens " + DisplayFileName(FolderTarget(), 4 * FileDialogNameBytes));
+        }
+    }
+
+    std::string FolderTarget() const
+    {
+        const DirectoryEntry* entry = Selected();
+        return entry != nullptr && entry->kind == EntryKind::Directory ? Join(m_folder, entry->name)
+                                                                       : m_folder;
+    }
+
+    bool Matches(const std::string& name) const
+    {
+        if (m_filter == nullptr || m_filter->Text().empty())
+        {
+            return true;
+        }
+        auto lower = [](std::string text)
+        {
+            for (char& letter : text)
+            {
+                letter = static_cast<char>(tolower(static_cast<unsigned char>(letter)));
+            }
+            return text;
+        };
+        return lower(name).find(lower(m_filter->Text())) != std::string::npos;
     }
 
     void StartListing()
@@ -340,7 +536,7 @@ private:
         for (size_t index = 0; index < entries.size(); ++index)
         {
             const DirectoryEntry& entry = entries[index];
-            if (entry.hidden && !m_hidden)
+            if ((entry.hidden && !m_hidden) || !Matches(entry.name))
             {
                 continue;
             }
@@ -380,8 +576,7 @@ private:
         }
         else if (m_folder_done)
         {
-            SetStatus("Choose picks this folder: " +
-                      DisplayFileName(m_folder, 4 * FileDialogNameBytes));
+            SetStatus("Choose opens " + DisplayFileName(FolderTarget(), 4 * FileDialogNameBytes));
         }
         else if (m_shown.empty())
         {
@@ -390,6 +585,19 @@ private:
         else
         {
             SetStatus("");
+        }
+        if (!m_new_folder.empty())
+        {
+            for (size_t row = 0; row < m_shown.size(); ++row)
+            {
+                if (entries[m_shown[row]].name == m_new_folder)
+                {
+                    m_list->SetSelected(row);
+                    SetStatus("Created " + m_new_folder);
+                    break;
+                }
+            }
+            m_new_folder.clear();
         }
         // A list without rows is not a Tab stop, so the focus waits for the first listing.
         if (!m_save && !m_focused && m_list->ItemCount() > 0)
@@ -511,11 +719,15 @@ private:
         std::string name;
         if (m_folder_done)
         {
-            const std::string chosen = m_folder;
+            const std::string chosen = FolderTarget();
             Place() = chosen;
             m_lister.reset();
             StopTimer();
             m_list = nullptr;
+            m_side = nullptr;
+            m_filter = nullptr;
+            m_back_button = nullptr;
+            m_forward_button = nullptr;
             m_path = nullptr;
             m_status = nullptr;
             m_ok = nullptr;
@@ -535,6 +747,10 @@ private:
         m_lister.reset();
         StopTimer();
         m_list = nullptr;
+        m_side = nullptr;
+        m_filter = nullptr;
+        m_back_button = nullptr;
+        m_forward_button = nullptr;
         m_name = nullptr;
         m_path = nullptr;
         m_status = nullptr;
@@ -640,6 +856,14 @@ private:
     TextField* m_name = nullptr;
     ListView* m_list = nullptr;
     Label* m_status = nullptr;
+    TextField* m_filter = nullptr;
+    ListView* m_side = nullptr;
+    PushButton* m_back_button = nullptr;
+    PushButton* m_forward_button = nullptr;
+    std::vector<FilePlace> m_places;
+    std::vector<std::string> m_back;
+    std::vector<std::string> m_forward;
+    std::string m_new_folder;
     PushButton* m_ok = nullptr;
 };
 

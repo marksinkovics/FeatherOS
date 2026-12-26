@@ -463,6 +463,7 @@ add_library(featheros_user_support STATIC
     ui/portal_client.cpp
     ui/fade.cpp
     ui/file_dialog.cpp
+    ui/file_places.cpp
     ui/drag.cpp
     ui/file_list.cpp
     ui/fonts.cpp

@@ -74,6 +74,7 @@ bool BuildSession::Start(bool then_run, uint64_t now_ms)
     m_plan = DetectBackend(m_folder, m_exists, m_newer);
     Reset(now_ms);
     m_then_run = then_run;
+    m_cleaning = false;
     m_preparing = !m_plan.prepare.empty();
     if (!m_plan.Runnable())
     {
@@ -154,6 +155,25 @@ bool BuildSession::Clean(uint64_t now_ms)
     m_plan = DetectBackend(m_folder, m_exists, m_newer);
     Reset(now_ms);
     m_then_run = false;
+    if (m_plan.clean_path.empty() && !m_plan.clean_argv.empty())
+    {
+        std::string command;
+        for (const std::string& word : m_plan.clean_argv)
+        {
+            command += (command.empty() ? "" : " ") + word;
+        }
+        Say("$ " + command, LineKind::Plain);
+        std::string error;
+        if (!m_process.Start(m_plan.clean_argv, m_folder, ToolEnvironment(), &error))
+        {
+            Finish(State::Failed, error, now_ms);
+            return false;
+        }
+        m_cleaning = true;
+        m_preparing = false;
+        m_state = State::Building;
+        return true;
+    }
     if (m_plan.clean_path.empty() || !m_exists(m_plan.clean_path))
     {
         Say("nothing to clean in " + m_folder, LineKind::Failed);
@@ -309,6 +329,19 @@ bool BuildSession::Tick(uint64_t now_ms)
         m_partial.clear();
     }
     const int status = m_process.ExitStatus();
+    if (m_state == State::Building && m_cleaning)
+    {
+        m_cleaning = false;
+        if (status == 0)
+        {
+            Finish(State::Succeeded, "Cleaned " + m_folder, now_ms);
+        }
+        else
+        {
+            Finish(State::Failed, "Clean failed (exit " + std::to_string(status) + ")", now_ms);
+        }
+        return true;
+    }
     if (m_state == State::Building && m_preparing && status == 0)
     {
         m_preparing = false;

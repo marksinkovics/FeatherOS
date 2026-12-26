@@ -27,6 +27,7 @@ constexpr int32_t SideWidth = 280;
 constexpr int32_t ActivityWidth = 44;
 constexpr int32_t BuildPanelHeight = 176;
 constexpr int32_t StatusHeight = 30;
+constexpr uint64_t TreeRefreshMs = 1500;
 constexpr int32_t FindCardWidth = 430;
 constexpr uint16_t KeyEscape = 1;
 constexpr uint16_t KeyR = 19;
@@ -38,6 +39,7 @@ constexpr uint16_t KeyS = 31;
 constexpr uint16_t KeyF = 33;
 constexpr uint16_t KeyG = 34;
 constexpr uint16_t KeyJ = 36;
+constexpr uint16_t KeyK = 37;
 constexpr uint16_t KeyL = 38;
 constexpr uint16_t KeyX = 45;
 constexpr uint16_t KeyC = 46;
@@ -217,6 +219,19 @@ void View::Build()
     run_button->SetLayout(centered);
     m_run_button = run_button.get();
     title->Add(std::move(run_button));
+    auto stop_button = std::make_unique<UI::PushButton>("Stop", UI::ButtonKind::Quiet);
+    stop_button->SetTip("Stop (Super+.)");
+    stop_button->SetOnActivated([this] { StopBuild(); });
+    stop_button->SetLayout(centered);
+    stop_button->SetVisible(false);
+    m_stop_button = stop_button.get();
+    title->Add(std::move(stop_button));
+    auto clean_button = std::make_unique<UI::PushButton>("Clean", UI::ButtonKind::Quiet);
+    clean_button->SetTip("Clean Build Folder (Super+Shift+K)");
+    clean_button->SetOnActivated([this] { CleanBuild(); });
+    clean_button->SetLayout(centered);
+    m_clean_button = clean_button.get();
+    title->Add(std::move(clean_button));
     content->Add(std::move(title));
 
     auto body = std::make_unique<UI::Box>(Direction::Row);
@@ -270,6 +285,13 @@ void View::Build()
     up->SetOnActivated([this] { GoUp(); });
     up->SetLayout(centered);
     header->Add(std::move(up));
+    auto open_folder = std::make_unique<UI::PushButton>("", UI::ButtonKind::Quiet);
+    open_folder->SetGlyph(UI::GlyphId::Folder);
+    open_folder->SetLabel("Open Folder");
+    open_folder->SetTip("Open Folder... (Super+Shift+O)");
+    open_folder->SetOnActivated([this] { OpenFolderDialog(); });
+    open_folder->SetLayout(centered);
+    header->Add(std::move(open_folder));
     code_pane->Add(std::move(header));
     auto tree_scroll = std::make_unique<UI::ScrollView>();
     tree_scroll->SetLabel("Folder");
@@ -398,6 +420,23 @@ void View::Build()
     card->Add(std::move(third));
     m_find_card = card.get();
     overlay->Add(std::move(card));
+
+    auto welcome = std::make_unique<UI::Panel>(Direction::Column, UI::Panel::Fill::Raised);
+    welcome->SetCard(true);
+    welcome->SetFixedWidth(FindCardWidth);
+    welcome->SetPadding({Margin * 2, Margin * 2, Margin * 2, Margin * 2});
+    welcome->SetSpacing(Margin);
+    welcome->SetLabel("Welcome");
+    welcome->Add(std::make_unique<UI::Label>("Open a project to start", UI::TypeRole::Body));
+    auto welcome_folder =
+        std::make_unique<UI::PushButton>("Open Folder...", UI::ButtonKind::Primary);
+    welcome_folder->SetOnActivated([this] { OpenFolderDialog(); });
+    welcome->Add(std::move(welcome_folder));
+    auto welcome_file = std::make_unique<UI::PushButton>("Open File...");
+    welcome_file->SetOnActivated([this] { OpenDialog(); });
+    welcome->Add(std::move(welcome_file));
+    m_welcome = welcome.get();
+    overlay->Add(std::move(welcome));
     column->Add(std::move(overlay));
 
     auto build = std::make_unique<UI::Panel>(Direction::Column, UI::Panel::Fill::Sunken);
@@ -430,13 +469,14 @@ void View::Build()
         label->SetTone(tone);
         label->SetLayout(centered);
         slot = label.get();
-        build_header->Add(std::move(label));
+        return label;
     };
-    chip(m_backend_chip, UI::Tone::Muted);
-    chip(m_state_chip, UI::Tone::Text);
-    chip(m_error_chip, UI::Tone::Bad);
-    chip(m_warning_chip, UI::Tone::Warn);
-    chip(m_elapsed_chip, UI::Tone::Muted);
+    auto backend_chip = chip(m_backend_chip, UI::Tone::Muted);
+    build_header->Add(std::move(backend_chip));
+    auto state_chip = chip(m_state_chip, UI::Tone::Text);
+    auto error_chip = chip(m_error_chip, UI::Tone::Bad);
+    auto warning_chip = chip(m_warning_chip, UI::Tone::Warn);
+    auto elapsed_chip = chip(m_elapsed_chip, UI::Tone::Muted);
     auto check_box = std::make_unique<UI::CheckBox>("Check on save");
     check_box->SetChecked(m_check_on_save);
     check_box->SetOnToggled(
@@ -451,13 +491,6 @@ void View::Build()
     check_box->SetLayout(centered);
     m_check_box = check_box.get();
     build_header->Add(std::move(check_box));
-    auto stop_button = std::make_unique<UI::PushButton>("Stop", UI::ButtonKind::Quiet);
-    stop_button->SetTip("Stop (Super+.)");
-    stop_button->SetOnActivated([this] { StopBuild(); });
-    stop_button->SetLayout(centered);
-    stop_button->SetVisible(false);
-    m_stop_button = stop_button.get();
-    build_header->Add(std::move(stop_button));
     build->Add(std::move(build_header));
     auto build_body = std::make_unique<UI::Box>(Direction::Column);
     build_body->SetLayout(grows);
@@ -534,6 +567,16 @@ void View::Build()
     auto spacer = std::make_unique<UI::Box>(Direction::Row);
     spacer->SetLayout(grows);
     status->Add(std::move(spacer));
+    auto busy = std::make_unique<UI::ProgressBar>();
+    busy->SetIndeterminate(true);
+    busy->SetLayout(centered);
+    busy->SetVisible(false);
+    m_activity_bar = busy.get();
+    status->Add(std::move(error_chip));
+    status->Add(std::move(warning_chip));
+    status->Add(std::move(state_chip));
+    status->Add(std::move(busy));
+    status->Add(std::move(elapsed_chip));
     cell(m_saved, UI::Tone::Muted);
     auto problems = std::make_unique<UI::Label>("0 errors", UI::TypeRole::Body);
     problems->SetTone(UI::Tone::Muted);
@@ -556,6 +599,7 @@ void View::Build()
         m_window.AddShortcut(KeyS, command | shift, [this] { ChooseName({}); });
         m_window.AddShortcut(KeyO, command, [this] { OpenDialog(); });
         m_window.AddShortcut(KeyO, command | shift, [this] { OpenFolderDialog(); });
+        m_window.AddShortcut(KeyK, command | shift, [this] { CleanBuild(); });
         m_window.AddShortcut(KeyT, command, [this] { NewTab(); });
         m_window.AddShortcut(KeyN, command, [this] { NewTab(); });
         m_window.AddShortcut(KeyW, command, [this] { CloseActive(); });
@@ -617,7 +661,7 @@ void View::BuildMenus()
     build->AddItem("Build", [this] { StartBuild(false); }).shortcut = "Super+B";
     build->AddItem("Run", [this] { StartBuild(true); }).shortcut = "Super+R";
     build->AddItem("Stop", [this] { StopBuild(); }).shortcut = "Super+.";
-    build->AddItem("Clean", [this] { CleanBuild(); });
+    build->AddItem("Clean Build Folder", [this] { CleanBuild(); }).shortcut = "Super+Shift+K";
     UI::MenuModel* view = m_menus.AddMenu("View");
     view->AddItem("Toggle Build Panel", [this] { ToggleBuildPanel(); }).shortcut = "Super+J";
 }
@@ -710,6 +754,7 @@ void View::Start(const std::vector<std::string>& paths, const std::string& sessi
     {
         Place(::FeatherOS::CodeApp::NewTab());
     }
+    m_project_chosen = !folder.empty() || (!m_tabs.empty() && m_tabs.back()->file != nullptr);
     if (folder.empty())
     {
         const char* home = getenv("HOME");
@@ -756,11 +801,16 @@ void View::SyncTree()
     m_tree_view->SetOpenPath(path);
 }
 
-void View::AfterSave()
+void View::RefreshTree()
 {
     m_tree.Refresh();
     m_tree_view->Rebuild();
     SyncTree();
+}
+
+void View::AfterSave()
+{
+    RefreshTree();
     if (m_saving_for_build)
     {
         return;
@@ -815,7 +865,7 @@ bool View::OpenPath(const std::string& given)
         Fail("The file was not opened", error);
         return false;
     }
-    Place(std::move(tab));
+    Place(std::move(tab), true);
     return true;
 }
 
@@ -851,13 +901,27 @@ void View::Adopt(std::unique_ptr<UI::Document> document)
         }
     }
     const std::string path = tab->path;
-    Place(std::move(tab));
+    Place(std::move(tab), true);
     FollowFile(path);
 }
 
-void View::Place(std::unique_ptr<Tab> tab)
+void View::Place(std::unique_ptr<Tab> tab, bool reuse_untitled)
 {
     SaveState();
+    if (reuse_untitled)
+    {
+        for (size_t index = 0; index < m_tabs.size(); ++index)
+        {
+            const Tab& old = *m_tabs[index];
+            if (old.file == nullptr && old.path.empty() && old.text.Size() == 0)
+            {
+                m_code->SetDocument(nullptr);
+                m_tabs[index] = std::move(tab);
+                Activate(index);
+                return;
+            }
+        }
+    }
     m_tabs.push_back(std::move(tab));
     Activate(m_tabs.size() - 1);
 }
@@ -966,6 +1030,8 @@ void View::Refresh()
     m_indent->SetText(parts.indent);
     m_saved->SetText(parts.saved);
     m_file_label->SetText(TabTitle(*tab));
+    m_welcome->SetVisible(!m_project_chosen && m_tabs.size() == 1 && tab->file == nullptr &&
+                          tab->text.Size() == 0);
     UpdateCurrent();
     const std::string title = WindowTitle(tab);
     if (title != m_shown_title)
@@ -1102,6 +1168,7 @@ void View::OpenFolderDialog()
                               {
                                   if (!path.empty())
                                   {
+                                      m_project_chosen = true;
                                       SetFolder(path);
                                   }
                               });
@@ -1323,8 +1390,13 @@ void View::CleanBuild()
     m_shown_problems = SIZE_MAX;
     m_shown_output = SIZE_MAX;
     ShowBuildTab(0);
-    m_builds.Clean(NowMs());
+    const bool started = m_builds.Clean(NowMs());
     m_marked_generation = m_builds.Generation();
+    if (started && m_builds.Active() && m_poll_timer == 0)
+    {
+        m_poll_timer = m_window.AddRepeating(PollMs, [this] { PollBuild(); });
+    }
+    RefreshTree();
     UpdateBuildPanel();
 }
 
@@ -1346,6 +1418,12 @@ void View::PollBuild()
     {
         m_window.CancelTimer(m_poll_timer);
         m_poll_timer = 0;
+    }
+    const uint64_t now = NowMs();
+    if (!active || now - m_tree_refreshed_ms >= TreeRefreshMs)
+    {
+        m_tree_refreshed_ms = now;
+        RefreshTree();
     }
     if (changed || !active)
     {
@@ -1394,7 +1472,22 @@ void View::UpdateBuildPanel()
     m_warning_chip->SetText(Plural(m_builds.Warnings(), "warning"));
     m_warning_chip->SetVisible(m_builds.Warnings() != 0);
     m_elapsed_chip->SetText(std::to_string(m_builds.ElapsedMs(now) / 1000) + " s");
-    m_stop_button->SetVisible(m_builds.Active());
+    const bool active = m_builds.Active();
+    m_stop_button->SetVisible(active);
+    m_build_button->SetEnabled(!active);
+    m_run_button->SetEnabled(!active);
+    m_clean_button->SetEnabled(!active);
+    m_activity_bar->SetVisible(active);
+    if (m_builds.ProgressTotal() != 0)
+    {
+        m_activity_bar->SetIndeterminate(false);
+        m_activity_bar->SetValue(static_cast<int32_t>(
+            m_builds.ProgressDone() * UI::ProgressBar::Full / m_builds.ProgressTotal()));
+    }
+    else
+    {
+        m_activity_bar->SetIndeterminate(true);
+    }
     FillProblems();
 }
 
