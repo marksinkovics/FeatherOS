@@ -21,6 +21,7 @@ from smoke.cases.code_debug import (
     CodeDebugClick,
     CodeDebugCpp,
     CodeDebugRelease,
+    CodeDebugStep,
 )
 from smoke.cases.code_editor import CodeEditor
 from smoke.cases.code_lsp import CodeLsp
@@ -480,6 +481,11 @@ SWITCHES = {
         CodeDebugRelease,
         "Select Release in the code editor, build it into build-release, "
         "then Debug builds the Debug configuration and stops at a breakpoint",
+    ),
+    "code-debug-step": (
+        CodeDebugStep,
+        "Step Over, Step Into, Finish and Continue in the code editor on "
+        "hello-cpp, checking the current line after every step",
     ),
     "code-cmake": (
         CodeCmake,

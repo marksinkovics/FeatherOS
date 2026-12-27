@@ -80,6 +80,7 @@ TOGGLES = (
     "CODE_DEBUG_CPP_TEST",
     "CODE_DEBUG_CLICK_TEST",
     "CODE_DEBUG_RELEASE_TEST",
+    "CODE_DEBUG_STEP_TEST",
     "DEV_UX_TEST",
     "BINTOOLS_TEST",
     "CODE_EDITOR_TEST",
@@ -1004,6 +1005,7 @@ CASES = [
     Case(
         "913_x86_64_code_debug_release", "x86_64", CODE_DEBUG_RELEASE_TEST=ON
     ),
+    Case("914_x86_64_code_debug_step", "x86_64", CODE_DEBUG_STEP_TEST=ON),
     *Both(808, "code_check", CODE_CHECK_TEST=ON),
     # clang from that disk (L2).
     *Both(612, "clang", CLANG_TEST=ON),
@@ -1426,6 +1428,12 @@ LLVM_TOOL_ACTIONS = (
     ("CODE_DEBUG_RELEASE_TEST", "llvm-tools"),
     ("CODE_DEBUG_RELEASE_TEST", "ninja"),
     ("CODE_DEBUG_RELEASE_TEST", "cmake"),
+    ("CODE_DEBUG_STEP_TEST", "sdk"),
+    ("CODE_DEBUG_STEP_TEST", "clang"),
+    ("CODE_DEBUG_STEP_TEST", "lld"),
+    ("CODE_DEBUG_STEP_TEST", "llvm-tools"),
+    ("CODE_DEBUG_STEP_TEST", "ninja"),
+    ("CODE_DEBUG_STEP_TEST", "cmake"),
     ("CODE_CMAKE_TEST", "sdk"),
     ("CODE_CMAKE_TEST", "clang"),
     ("CODE_CMAKE_TEST", "lld"),

@@ -588,6 +588,7 @@ void Debugger::Finish()
         Print(error + "\n");
         return;
     }
+    Trace("finish: run to return address " + Hex(frames[1]) + " from " + Position(frames[0]));
     Print("Run till exit from #0 " + Hex(frames[0]) + " " + Describe(frames[0]) +
           Where(frames[0], false) + "\n");
     while (Resume(false) && tracee_.GetRegisters(&registers) &&

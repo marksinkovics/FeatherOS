@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -436,4 +437,79 @@ TEST_CASE("debugger: a command script runs line by line and stops at quit", "[de
     CHECK(debugger.Running());
     CHECK_FALSE(debugger.ExecuteScript("quit\nbreak beta\n"));
     CHECK(All(lines).find("break beta") == std::string::npos);
+}
+
+namespace
+{
+
+// Steps in `compute` of the clang fixture: line 43 calls add; its rows run 0x400153-0x400169.
+struct StepFixture
+{
+    StepFixture(std::vector<uint64_t> pcs) : tracee(ArchX86_64())
+    {
+        const std::string bytes =
+            ReadWhole(std::string(FEATHEROS_DWARF_FIXTURES) + "/fixture_clang_x86_64.fixture");
+        std::vector<uint8_t> image(bytes.begin(), bytes.end());
+        REQUIRE(table.Load(image.data(), image.size()));
+        REQUIRE(dwarf.Load(std::move(image)));
+        for (uint64_t& pc : pcs)
+        {
+            pc += Base;
+        }
+        // Continue skips the first entry: the program's start.
+        pcs.insert(pcs.begin(), Base + 0x400130);
+        tracee.script = std::move(pcs);
+        const uint64_t ret = Base + 0x400166;
+        for (size_t i = 0; i < 8; ++i)
+        {
+            tracee.memory[0x7000 + i] = static_cast<uint8_t>(ret >> (8 * i));
+        }
+        debugger = std::make_unique<Debugger>(tracee, ArchX86_64(), table,
+                                              [&](const std::string& s) { lines.push_back(s); });
+        debugger->SetDebugInfo(&dwarf);
+        debugger->SetCommandLine("prog");
+        REQUIRE(debugger->Execute("break fixture.c:43"));
+        REQUIRE(debugger->Execute("run"));
+        lines.clear();
+        tracee.continued = 0;
+    }
+
+    SymbolTable table;
+    DwarfInfo dwarf;
+    FakeTracee tracee;
+    std::vector<std::string> lines;
+    std::unique_ptr<Debugger> debugger;
+};
+
+} // namespace
+
+TEST_CASE("debugger: step over runs a call to its return address and stops on the next line",
+          "[debugger]")
+{
+    StepFixture fixture({0x400153, 0x400156, 0x400161, 0x4000f0, 0x400166, 0x400169});
+    fixture.debugger->StepOver();
+    const std::string text = All(fixture.lines);
+    CHECK(text.find("fixture.c:41") != std::string::npos);
+    CHECK(fixture.debugger->Stop().reason == StopReason::Step);
+    CHECK(fixture.debugger->Running());
+    CHECK(fixture.tracee.Pc() == Base + 0x400169);
+    // One Continue, to the temporary breakpoint at the return address; none past the line.
+    CHECK(fixture.tracee.continued == 1);
+}
+
+TEST_CASE("debugger: step into enters a call that has line information", "[debugger]")
+{
+    StepFixture fixture({0x400153, 0x400156, 0x400161, 0x4000f0, 0x4000fa});
+    fixture.debugger->StepInto();
+    CHECK(All(fixture.lines).find("fixture.c:30") != std::string::npos);
+    CHECK(fixture.tracee.Pc() == Base + 0x4000fa);
+    CHECK(fixture.tracee.continued == 0);
+}
+
+TEST_CASE("debugger: step over does not run on when the program ends mid-line", "[debugger]")
+{
+    StepFixture fixture({0x400153, 0x400156});
+    fixture.debugger->StepOver();
+    CHECK(fixture.debugger->Stop().reason == StopReason::Exited);
+    CHECK_FALSE(fixture.debugger->Running());
 }

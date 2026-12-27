@@ -310,3 +310,64 @@ class CodeDebugRelease(CodeDebugCpp):
     def Extra(self, project):
         (project / ".code").mkdir()
         (project / ".code" / "config").write_text("Release\n")
+
+
+def _frame(function, line):
+    item = f"'#0 {function}  main.cpp:{line}'"
+    return f"wait ListItem {item} --window code --timeout 60000"
+
+
+STEP_SCRIPT = (
+    "wait TextArea Code --window code --timeout 600000",
+    "click Button Debug --window code",
+    "advance 5000",
+    "click Tab Debug --window code",
+    "wait Label 'Stopped at breakpoint' --window code --timeout 400000",
+    _frame("main", 15),
+    # line 15 calls operator<< and endl: Step Over runs to the return
+    "click Button 'Step Over' --window code",
+    _frame("main", 16),
+    "click Button 'Step Over' --window code",
+    _frame("main", 17),
+    "click Button 'Step Over' --window code",
+    _frame("main", 18),
+    # line 18 calls Square: Step Over stays in main, then loops to line 17
+    "click Button 'Step Over' --window code",
+    _frame("main", 17),
+    "click Button 'Step Over' --window code",
+    _frame("main", 18),
+    "click Button 'Step Into' --window code",
+    _frame("Square", 4),
+    "dump",
+    "click Button Finish --window code",
+    _frame("main", 18),
+    "dump",
+    "click Button Continue --window code",
+    "wait Label 'Exited with status 0' --window code --timeout 60000",
+    "advance 500",
+    "dump",
+)
+STEP_SCRIPT_PATH = "/tmp/code-debug-step"
+
+
+class CodeDebugStep(CodeDebugCpp):
+    passed = (
+        "code stepped hello-cpp line by line: Step Over across libc++ calls "
+        "and a loop, Step Into a function, Finish, then ran to the exit"
+    )
+
+    Version = "code-debug-step-disk-v1"
+    timeout = 800
+    ScriptLines = STEP_SCRIPT
+    ScriptPath = STEP_SCRIPT_PATH
+    ImageName = "code-debug-step.img"
+    Needs = {
+        "the stop at the breakpoint": r'Label "Stopped at breakpoint"',
+        "the step into Square": r'ListItem "#0 Square  main\.cpp:4"',
+        "the exit": r'Label "Exited with status 0"',
+    }
+
+    def Extra(self, project):
+        (project / ".code").mkdir()
+        # 0-based: line 15 of main.cpp, `std::cout << line << std::endl;`
+        (project / ".code" / "breakpoints").write_text("14\tmain.cpp\n")

@@ -134,6 +134,7 @@ bool SystemDebugBackend::Launch(std::string* error)
                                                        std::lock_guard<std::mutex> guard(m_lock);
                                                        m_messages += text;
                                                    });
+    m_debugger->SetTrace(true);
     std::string command_line = m_program;
     for (size_t index = 1; index < m_argv.size(); ++index)
     {

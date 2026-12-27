@@ -124,6 +124,11 @@ public:
     // Structured access for a front end; the commands above stay the text interface.
     bool Start();
     bool ContinueProgram();
+    // Logs every decision of next, step and finish ([step] lines) through the output.
+    void SetTrace(bool on)
+    {
+        trace_ = on;
+    }
     void StepOver();
     // Steps to the next source line, into a call that has line information.
     void StepInto();
@@ -187,6 +192,14 @@ private:
     {
         output_(text);
     }
+    void Trace(const std::string& text)
+    {
+        if (trace_)
+        {
+            output_("[step] " + text + "\n");
+        }
+    }
+    std::string Position(uint64_t pc);
 
     Tracee& tracee_;
     const ArchInfo& arch_;
@@ -206,6 +219,7 @@ private:
     std::map<uint32_t, std::vector<std::string>> sources_;
     // Suppresses the "Stopped at" line while next steps instruction by instruction.
     bool quiet_ = false;
+    bool trace_ = false;
     uint32_t list_file_ = 0;
     uint32_t list_next_ = 0;
     // The next bare list centres on the stop; set at every stop.

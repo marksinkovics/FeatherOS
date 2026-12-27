@@ -432,6 +432,11 @@ void Debugger::PrintExpression(const std::string& format, const std::string& exp
           FormatValue(scope, value, letter == 'x' || letter == 'd' ? letter : 0, true) + "\n");
 }
 
+std::string Debugger::Position(uint64_t pc)
+{
+    return "pc=" + Hex(pc) + " " + Describe(pc) + Where(pc, false);
+}
+
 void Debugger::Next(bool into)
 {
     User::TraceRegisters registers;
@@ -452,7 +457,10 @@ void Debugger::Next(bool into)
     uint64_t begin = base_ + range.begin;
     uint64_t end = base_ + range.end;
     uint32_t line = range.line;
+    bool entering = false;
     quiet_ = true;
+    Trace(std::string(into ? "step into" : "step over") + " from " + Position(pc) + " line " +
+          std::to_string(line) + " range " + Hex(begin) + "-" + Hex(end));
     [&]
     {
         for (int steps = 0; steps < MaximumNextSteps; ++steps)
@@ -463,6 +471,8 @@ void Debugger::Next(bool into)
                 return;
             }
             pc = registers.values[arch_.pc];
+            Trace("single-step to " + Position(pc) +
+                  (stopped_breakpoint_ != 0 ? " (breakpoint)" : ""));
             if (stopped_breakpoint_ != 0)
             {
                 return;
@@ -475,6 +485,7 @@ void Debugger::Next(bool into)
             {
                 // Run through the prologue's line to the first line of the body.
                 function = entered;
+                entering = true;
                 begin = base_ + range.begin;
                 end = base_ + range.end;
                 line = range.line;
@@ -494,6 +505,7 @@ void Debugger::Next(bool into)
                 if (ret > before && ret <= before + 16)
                 {
                     const uint64_t call_sp = registers.values[arch_.sp];
+                    Trace("call: run to return address " + Hex(ret) + " (temporary breakpoint)");
                     std::string error;
                     if (AddBreakpoint(Hex(ret), true, &error) == 0)
                     {
@@ -508,6 +520,8 @@ void Debugger::Next(bool into)
                             return;
                         }
                         pc = registers.values[arch_.pc];
+                        Trace("stopped at " + Position(pc) +
+                              " sp=" + Hex(registers.values[arch_.sp]));
                         if (pc != ret || stopped_breakpoint_ != 0)
                         {
                             DeleteBreakpoint(0);
@@ -517,15 +531,37 @@ void Debugger::Next(bool into)
                     }
                     DeleteBreakpoint(0);
                 }
+                else
+                {
+                    Trace("left the function, no call recognised: return address " + Hex(ret));
+                }
+            }
+            LineInfo here;
+            // A new function stops where its body starts, also when the whole function is one
+            // line.
+            if (entering && pc >= base_ && dwarf_->LookupLine(pc - base_, &here) &&
+                here.prologue_end && here.begin == pc - base_)
+            {
+                Trace("body of " + Position(pc));
+                PrintStop(pc);
+                return;
             }
             if (pc >= begin && pc < end)
             {
                 continue;
             }
-            LineInfo here;
             if (pc < base_ || !dwarf_->LookupLine(pc - base_, &here) || here.line == 0)
             {
+                // Compiler-generated code (line 0, e.g. between two calls of a statement) belongs
+                // to the line being stepped; only leaving the function ends the stepping.
+                if (function != nullptr && pc >= base_ + function->low &&
+                    pc < base_ + function->high)
+                {
+                    Trace("line 0 at " + Position(pc) + ": still in the line");
+                    continue;
+                }
                 quiet_ = false;
+                Trace("no line information at " + Position(pc) + ": continuing");
                 Resume(false);
                 return;
             }
@@ -533,6 +569,7 @@ void Debugger::Next(bool into)
             if (current != function ||
                 (here.begin == pc - base_ && here.statement && here.line != line))
             {
+                Trace("new line " + std::to_string(here.line) + " at " + Position(pc));
                 PrintStop(pc);
                 return;
             }
