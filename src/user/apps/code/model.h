@@ -77,6 +77,8 @@ struct Session
     std::string folder;
     bool panel_open = true;
     bool check_on_save = true;
+    // The "Reopen Last Project on Launch" preference.
+    bool reopen = true;
     std::vector<Editor::Bookmark> bookmarks;
     std::vector<Editor::Bookmark> breakpoints;
 };

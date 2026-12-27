@@ -457,6 +457,64 @@ TEST_CASE("code: a gutter click toggles a breakpoint that persists and feeds the
     Cleanup(folder);
 }
 
+TEST_CASE("code: opening another folder closes the tabs and swaps the breakpoints", "[code]")
+{
+    const std::string first = Folder();
+    const std::string second = Folder();
+    Write(first + "/a.c", "one\ntwo\n");
+    Write(second + "/b.c", "x\ny\n");
+    mkdir((second + "/.code").c_str(), 0755);
+    Write(second + "/.code/breakpoints", "1\tb.c\n");
+    Rig rig;
+    rig.Start({first + "/a.c"});
+    rig.view->ToggleBreakpoint(0);
+    REQUIRE(rig.view->Breakpoints().All().size() == 1);
+    rig.view->OpenProject(second);
+    rig.driver.Settle();
+    CHECK(rig.view->FolderPath() == second);
+    CHECK(rig.view->TabCount() == 1);
+    CHECK(rig.view->Active()->path.empty());
+    CHECK(rig.view->Breakpoints().All() == std::vector<Editor::Bookmark>{{second + "/b.c", 1}});
+    CHECK(rig.view->Code().BreakpointLines().empty());
+    rig.view->OpenProject(first);
+    CHECK(rig.view->Breakpoints().All() == std::vector<Editor::Bookmark>{{first + "/a.c", 0}});
+    Cleanup(first);
+    Cleanup(second);
+}
+
+TEST_CASE("code: reopen last project is a setting and an argument wins", "[code]")
+{
+    const std::string folder = Folder();
+    const std::string other = Folder();
+    Write(folder + "/a.c", "one\n");
+    Write(other + "/o.c", "o\n");
+    const std::string session = folder + "/session";
+    {
+        Rig rig;
+        rig.Start({folder + "/a.c"}, session);
+        rig.view->StoreSession();
+    }
+    {
+        Rig rig;
+        rig.Start({}, session);
+        CHECK(rig.view->FolderPath() == folder);
+        CHECK(rig.view->Active()->path == folder + "/a.c");
+    }
+    Session off = ParseSession(Read(session));
+    off.reopen = false;
+    Write(session, SerializeSession(off));
+    {
+        Rig rig;
+        rig.Start({}, session);
+        CHECK(rig.view->FolderPath() != folder);
+        CHECK(rig.view->Active()->path.empty());
+    }
+    CHECK_FALSE(ParseSession(SerializeSession(off)).reopen);
+    CHECK(ParseSession(SerializeSession(Session{})).reopen);
+    Cleanup(folder);
+    Cleanup(other);
+}
+
 TEST_CASE("code: the breakpoint file keeps relative paths and drops bad rows", "[code]")
 {
     const std::vector<FeatherOS::Editor::Bookmark> marks = {{"/p/a.c", 3}, {"/q/b.c", 0}};

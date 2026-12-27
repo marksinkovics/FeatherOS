@@ -34,6 +34,8 @@ class CodeView : public Widget
 public:
     static constexpr int32_t PaddingY = 4;
     static constexpr int32_t GutterPadding = 6;
+    // Extra gutter width so a breakpoint tag fits around the line number.
+    static constexpr int32_t BreakpointRoom = 14;
     static constexpr uint32_t BlinkMs = 500;
     static constexpr uint32_t AutoScrollMs = 50;
 
@@ -67,7 +69,8 @@ public:
     // Lines (0-based, sorted) that carry a bookmark: an accent bar at the gutter's right edge.
     void SetBookmarkLines(std::vector<size_t> lines);
     const std::vector<size_t>& BookmarkLines() const;
-    // Lines (0-based, sorted) that carry a breakpoint: a red dot at the gutter's left edge.
+    // Lines (0-based, sorted) that carry a breakpoint: an arrow-shaped red tag around the line
+    // number.
     void SetBreakpointLines(std::vector<size_t> lines);
     const std::vector<size_t>& BreakpointLines() const;
     // The line a debugged program is stopped on (0-based): an arrow in the gutter and a tinted

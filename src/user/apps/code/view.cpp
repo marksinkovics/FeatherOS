@@ -659,6 +659,14 @@ void View::BuildMenus()
     file->AddItem("Save", [this] { SaveActive(); }).shortcut = "Super+S";
     file->AddItem("Save As...", [this] { ChooseName({}); }).shortcut = "Super+Shift+S";
     file->AddSeparator();
+    file->AddCheckItem("Reopen Last Project on Launch", m_reopen_last,
+                       [this]
+                       {
+                           m_reopen_last = !m_reopen_last;
+                           SyncReopenItem();
+                           StoreSession();
+                       });
+    m_reopen_row = file->Count() - 1;
     file->AddItem("Close Tab", [this] { CloseActive(); }).shortcut = "Super+W";
     UI::MenuModel* edit = m_menus.AddMenu("Edit");
     edit->AddItem("Undo", [this] { m_code->Undo(); }).shortcut = "Super+Z";
@@ -761,11 +769,11 @@ void View::Start(const std::vector<std::string>& paths, const std::string& sessi
             close(file);
             Session session = ParseSession(text);
             m_bookmarks.Set(std::move(session.bookmarks));
-            m_breakpoints.Set(std::move(session.breakpoints));
-            SyncBreakpoints();
+            m_reopen_last = session.reopen;
+            SyncReopenItem();
             m_check_on_save = session.check_on_save;
             m_check_box->SetChecked(m_check_on_save);
-            if (paths.empty())
+            if (paths.empty() && session.reopen)
             {
                 folder = session.folder;
                 restore = std::move(session.tabs);
@@ -1214,11 +1222,49 @@ void View::OpenFolderDialog()
                               {
                                   if (!path.empty())
                                   {
-                                      m_project_chosen = true;
-                                      SetFolder(path);
-                                      Refresh();
+                                      OpenProject(path);
                                   }
                               });
+}
+
+void View::SyncReopenItem()
+{
+    m_menus.MenuAt(0).At(m_reopen_row).checked = m_reopen_last;
+}
+
+void View::OpenProject(const std::string& path)
+{
+    for (size_t index = 0; index < m_tabs.size(); ++index)
+    {
+        if (m_tabs[index]->text.Dirty() && !m_tabs[index]->discard)
+        {
+            Guard(index, [this, path] { OpenProject(path); });
+            return;
+        }
+    }
+    ClearProject();
+    m_project_chosen = true;
+    SetFolder(path);
+    Refresh();
+}
+
+void View::ClearProject()
+{
+    m_debug->Stop();
+    m_code->SetDocument(nullptr);
+    for (const std::unique_ptr<Tab>& tab : m_tabs)
+    {
+        m_lsp.Close(tab->path);
+    }
+    m_tabs.clear();
+    m_breakpoints.Set({});
+    m_bookmarks.Set({});
+    m_execution_path.clear();
+    m_search_list->Clear();
+    m_git_changes.clear();
+    m_git_list->Clear();
+    Place(::FeatherOS::CodeApp::NewTab());
+    FillBookmarks();
 }
 
 void View::Remove(size_t index)
@@ -1288,6 +1334,7 @@ void View::StoreSession()
     session.folder = m_folder;
     session.panel_open = m_build_panel->Visible();
     session.check_on_save = m_check_on_save;
+    session.reopen = m_reopen_last;
     session.bookmarks = m_bookmarks.All();
     session.breakpoints = m_breakpoints.All();
     for (size_t index = 0; index < m_tabs.size(); ++index)

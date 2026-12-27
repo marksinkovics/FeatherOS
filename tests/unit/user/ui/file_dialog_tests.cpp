@@ -33,6 +33,7 @@ constexpr uint16_t KeyEscape = 1;
 constexpr uint16_t KeyBackspace = 14;
 constexpr uint16_t KeyTab = 15;
 constexpr uint16_t KeyEnter = 28;
+constexpr uint16_t KeyDown = 108;
 constexpr uint16_t KeyPeriod = 52;
 constexpr uint8_t Super = 16;
 constexpr uint8_t Shift = 1;
@@ -568,7 +569,9 @@ TEST_CASE("the folder dialog gives the folder selected in the list", "[document-
     rig.window.ShowFolderDialog(rig.Options(),
                                 [&](const std::string& path) { answers.push_back(path); });
     rig.Listed();
-    rig.List().SetSelected(0);
+    rig.window.SetFocus(&rig.List());
+    rig.driver.Tap(KeyDown);
+    CHECK(rig.Field("Path").Text() == "/home/docs");
     Press(rig.Dialog().Find(UI::Role::Button, "Choose"));
     REQUIRE(answers.size() == 1);
     CHECK(answers[0] == "/home/docs");

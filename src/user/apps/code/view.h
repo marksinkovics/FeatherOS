@@ -100,6 +100,9 @@ public:
     void CloseTab(size_t index);
     std::string FolderPath() const;
     void SetFolder(const std::string& path);
+    // Opens another project: closes every tab (asking about unsaved ones), clears its
+    // breakpoints and bookmarks, then shows the folder.
+    void OpenProject(const std::string& path);
     void StoreSession();
 
     void ShowPane(Pane pane);
@@ -199,6 +202,8 @@ private:
     void ChooseName(const std::function<void()>& proceed);
     void OpenDialog();
     void OpenFolderDialog();
+    void ClearProject();
+    void SyncReopenItem();
     void FollowFile(const std::string& path);
     void Remove(size_t index);
     void CloseAll();
@@ -297,6 +302,8 @@ private:
     ProblemSource m_problem_source = ProblemSource::Build;
     std::vector<Editor::Diagnostic> m_problem_items;
     bool m_check_on_save = true;
+    bool m_reopen_last = true;
+    size_t m_reopen_row = 0;
     bool m_saving_for_build = false;
     UI::CheckBox* m_check_box = nullptr;
     std::function<Editor::CheckPlan(const Tab&)> m_check_planner;

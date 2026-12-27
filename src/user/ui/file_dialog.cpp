@@ -463,7 +463,12 @@ private:
     {
         if (m_folder_done && m_list != nullptr && m_lister != nullptr)
         {
-            SetStatus("Choose opens " + DisplayFileName(FolderTarget(), 4 * FileDialogNameBytes));
+            const std::string target = DisplayFileName(FolderTarget(), 4 * FileDialogNameBytes);
+            SetStatus("Choose opens " + target);
+            if (m_path != nullptr)
+            {
+                m_path->SetText(target);
+            }
         }
     }
 

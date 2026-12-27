@@ -178,7 +178,7 @@ TEST_CASE("code view: no gutter and a tone per line for an output pane", "[edito
 {
     Rig rig("a\nb\n", Language::Plain);
     const int32_t with = rig.view->GutterWidth();
-    CHECK(with > 0);
+    CHECK(with >= 2 * rig.view->CellWidth() + UI::CodeView::BreakpointRoom);
     rig.view->SetShowGutter(false);
     CHECK(rig.view->GutterWidth() == 0);
     rig.view->SetLineTone([](size_t line) -> std::optional<UI::Tone>

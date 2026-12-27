@@ -217,6 +217,7 @@ std::string SerializeSession(const Session& session)
     text += "active\t" + std::to_string(session.active) + "\n";
     text += std::string("panel\t") + (session.panel_open ? "1" : "0") + "\n";
     text += std::string("check\t") + (session.check_on_save ? "1" : "0") + "\n";
+    text += std::string("reopen\t") + (session.reopen ? "1" : "0") + "\n";
     for (const Editor::Bookmark& mark : session.bookmarks)
     {
         text += "mark\t" + std::to_string(mark.line) + "\t" + mark.path + "\n";
@@ -262,6 +263,10 @@ Session ParseSession(std::string_view text)
         else if (line.starts_with("panel\t"))
         {
             session.panel_open = line.substr(6) != "0";
+        }
+        else if (line.starts_with("reopen\t"))
+        {
+            session.reopen = line.substr(7) != "0";
         }
         else if (line.starts_with("check\t"))
         {

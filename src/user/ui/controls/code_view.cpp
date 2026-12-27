@@ -415,7 +415,7 @@ int32_t CodeView::GutterWidth() const
         ++digits;
     }
     return Saturate(static_cast<int64_t>(digits) * static_cast<int64_t>(CellWidth()) +
-                    2 * int64_t{Px(GutterPadding)});
+                    2 * int64_t{Px(GutterPadding)} + int64_t{Px(BreakpointRoom)});
 }
 
 int32_t CodeView::TextLeft() const
@@ -1558,12 +1558,36 @@ void CodeView::PaintGutter(Graphics::Canvas& canvas, const Theme& theme, size_t 
     const size_t current = CaretLine();
     for (size_t line = first; line <= last; ++line)
     {
+        bool breakpoint_here = false;
         if (std::binary_search(m_breakpoint_lines.begin(), m_breakpoint_lines.end(), line))
         {
-            const int32_t size = Px(9);
-            canvas.FillRoundedRectangle(
-                {left + Px(2), LineTop(line) + (LineHeight() - size) / 2, size, size}, size / 2,
-                theme.bad);
+            // Xcode-style tag: a rounded body whose right side narrows to a point.
+            const int32_t height = LineHeight() - Px(2);
+            const int32_t point = height / 2;
+            const int32_t x = left + Px(2);
+            const int32_t width = gutter - Px(4);
+            const int32_t top = LineTop(line) + Px(1);
+            const Graphics::Color border = Graphics::Rgb(0x9a, 0x1c, 0x1c);
+            const auto tag = [&](int32_t inset, Graphics::Color color)
+            {
+                const int32_t body = width - point;
+                canvas.FillRoundedRectangle({x + inset, top + inset, body, height - 2 * inset},
+                                            Px(3), color);
+                for (int32_t column = 0; column < point; ++column)
+                {
+                    const int32_t span = height - 2 * inset - (height * column) / point;
+                    if (span > 0)
+                    {
+                        canvas.FillRectangle({x + body - Px(3) + inset + column,
+                                              top + inset + (height - 2 * inset - span) / 2, 1,
+                                              span},
+                                             color);
+                    }
+                }
+            };
+            tag(0, border);
+            tag(Px(1), theme.bad);
+            breakpoint_here = true;
         }
         if (m_execution_line == line)
         {
@@ -1598,7 +1622,9 @@ void CodeView::PaintGutter(Graphics::Canvas& canvas, const Theme& theme, size_t 
         canvas.DrawLayout(
             m_cache.Lay(number, style),
             {x, LineTop(line), static_cast<int32_t>(number.size()) * cell + cell, LineHeight()},
-            line == current ? theme.text : theme.muted);
+            breakpoint_here   ? Graphics::Rgb(0xff, 0xff, 0xff)
+            : line == current ? theme.text
+                              : theme.muted);
     }
 }
 
