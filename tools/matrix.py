@@ -1033,6 +1033,16 @@ CASES = [
         USB_STICK_PART="devperf",
         QEMU_MEMORY="8G",
     ),
+    # `validate quick` on a throttled dev stick: progress lines, an
+    # incremental report, under 90 s (PERF_STICK_IMAGE: a dev stick).
+    Case(
+        "910_x86_64_validate_quick",
+        "x86_64",
+        USB_STICK_TEST=ON,
+        X86_UEFI=ON,
+        USB_STICK_PART="validatequick",
+        QEMU_MEMORY="8G",
+    ),
     # Big programs fill read-only segments from page faults.
     *Both(810, "lazy_elf", LAZY_ELF_TEST=ON),
     # make -j4 and ninja -j4 equal the serial build; quotes in arguments.

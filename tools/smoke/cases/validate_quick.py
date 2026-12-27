@@ -1,0 +1,102 @@
+import os
+import re
+import struct
+import subprocess
+import tempfile
+from pathlib import Path
+
+from smoke.boot import PANIC_MARKER
+from smoke.cases.dev_perf import UsbStickDevPerf
+from smoke.cases.usb_stick import DEV_DONE
+from smoke.disk_checks import FindE2fsprogs
+from smoke.script import Lines, WaitFor
+
+# The quick run is meant to take well under 90 s on a throttled stick.
+QUICK_LIMIT_SECONDS = 90
+START = re.compile(r"^\[(\d+)/(\d+)\] (.+) \.\.\.\r?$", re.MULTILINE)
+RESULT = re.compile(
+    r"^(PASS|FAIL|SKIP|TIMEOUT) +(\d+)s +(.+?)\r?$", re.MULTILINE
+)
+
+
+class UsbStickValidateQuick(UsbStickDevPerf):
+    """`/opt/work/validate quick` on the dev stick (throttled USB drive when
+    PERF_STICK_IMAGE is set): every step prints its start line, the report
+    file holds every step, and the whole run stays short."""
+
+    passed = "ran validate quick on the stick with progress lines and a report"
+
+    def Start(self):
+        super().Start()
+        if not os.environ.get("PERF_STICK_IMAGE"):
+            return
+        # A reused stick image carries an older script: write this tree's.
+        with open(self.image, "rb") as image:
+            image.seek(1024)
+            entries = image.read(128 * 3)
+        first_lba = struct.unpack_from("<Q", entries, 128 * 2 + 32)[0]
+        script = (
+            Path(__file__).resolve().parents[2] / "usb_projects" / "validate"
+        )
+        commands = (
+            "rm /work/validate\n"
+            f"write {script} /work/validate\n"
+            "sif /work/validate mode 0100755\n"
+        )
+        with tempfile.NamedTemporaryFile("w", suffix=".cmd") as file:
+            file.write(commands)
+            file.flush()
+            subprocess.run(
+                [
+                    FindE2fsprogs("debugfs"),
+                    "-w",
+                    "-f",
+                    file.name,
+                    f"{self.image}?offset={first_lba * 512}",
+                ],
+                check=True,
+                capture_output=True,
+            )
+
+    def Script(self, session):
+        lines = [
+            "sleep 2",
+            os.environ.get("VALIDATE_COMMAND", "/opt/work/validate quick"),
+            "cat /opt/work/validate-report.txt",
+            f"echo {DEV_DONE}",
+            "",
+        ]
+        return [
+            WaitFor("Storage: sda3: ext4"),
+            *Lines("\n".join(lines).encode()),
+        ]
+
+    def Check(self, result):
+        output = result.output
+        (Path(self.args.build_dir) / "validate-session.txt").write_text(output)
+        if PANIC_MARKER in output:
+            return f"the kernel panicked{result.limit_note}"
+        text = output
+        if f"\n{DEV_DONE}" not in text:
+            return f"the session did not finish{result.limit_note}"
+        starts = START.findall(text)
+        results = RESULT.findall(text)
+        if len(starts) < 8 or len(results) < len(starts):
+            return (
+                f"{len(starts)} start lines and {len(results)} result lines"
+                f"{result.limit_note}"
+            )
+        for word, _, name in results:
+            if word in ("FAIL", "TIMEOUT"):
+                return f"{word} {name}{result.limit_note}"
+        if "validate: " not in text or ", 0 failed" not in text:
+            return f"validate quick reported a failure{result.limit_note}"
+        report = text.split("cat /opt/work/validate-report.txt", 1)[-1]
+        if report.count("\n=== ") < len(starts) or "\nPASS " not in report:
+            return f"the report file lacks steps{result.limit_note}"
+        total = sum(int(seconds) for _, seconds, _ in results)
+        if total > QUICK_LIMIT_SECONDS:
+            return f"quick took {total} s (limit {QUICK_LIMIT_SECONDS} s)"
+        self.image.unlink(missing_ok=True)
+        self.pristine.unlink(missing_ok=True)
+        return None

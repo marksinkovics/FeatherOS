@@ -1,13 +1,15 @@
 #!/bin/sh
-# usage: validate [quick|swift]   (default: every check; quick: no Swift; swift: Swift only)
-# One PASS/FAIL/SKIP line per check with its time; the full log goes to REPORT.
+# usage: validate [quick|swift]   (default: every check; quick: tools, one C++ build, fdb, git; swift: Swift only)
+# A start line per step, then PASS/FAIL/SKIP/TIMEOUT with its time; REPORT grows after each step.
+# The per-step limit is the second argument or VALIDATE_STEP_LIMIT (default 300 s).
 MODE=${1:-full}
+SELF=$0
 case "$MODE" in
-full | quick | swift) ;;
-*)
-    echo "usage: validate [quick|swift]"
-    exit 2
-    ;;
+    full | quick | swift | __step) ;;
+    *)
+        echo "usage: validate [quick|swift] [step limit in seconds]"
+        exit 2
+        ;;
 esac
 
 WORK=/opt/work
@@ -21,12 +23,13 @@ PASSED=0
 FAILED=0
 SKIPPED=0
 DETAIL=
-
-mkdir -p "$TMPDIR" || exit 1
-rm -rf "$SCRATCH"
-mkdir -p "$SCRATCH"
-: >"$REPORT"
-: >"$TIMES"
+STEP=0
+TOTAL=0
+COUNTING=
+STEP_LIMIT=${2:-${VALIDATE_STEP_LIMIT:-300}}
+HEARTBEAT=10
+DONE=$TMPDIR/validate-done.txt
+DETAILS=$TMPDIR/validate-detail.txt
 
 now() {
     u=$(uptime)
@@ -40,26 +43,76 @@ now() {
     echo $((h * 3600 + ${m:-0} * 60 + ${s:-0}))
 }
 
-# check <name> <function>: the function returns 0 (PASS), 77 (SKIP) or else FAIL; it may set DETAIL.
+# kill_tree <pid>: the process and its descendants, found through ps (parent column).
+kill_tree() {
+    kids=$(ps 2>/dev/null | awk -v p="$1" '$2 == p {print $1}')
+    for child in $kids; do
+        kill_tree "$child"
+    done
+    kill -KILL "$1" >/dev/null 2>&1
+}
+
+# check <name> <function> [limit seconds]: the function returns 0 (PASS), 77 (SKIP) or else
+# FAIL; it may set DETAIL. It runs in the background so a hang ends as TIMEOUT after the limit.
 check() {
     name=$1
+    limit=${3:-$STEP_LIMIT}
+    STEP=$((STEP + 1))
+    if [ -n "$COUNTING" ]; then
+        return 0
+    fi
     DETAIL=
+    printf '[%s/%s] %s ...\n' "$STEP" "$TOTAL" "$name"
+    echo "--- [$STEP/$TOTAL] $name: started" >>"$REPORT"
+    rm -f "$DONE" "$DETAILS"
     start=$(now)
-    "$2" >"$OUT" 2>&1
-    status=$?
+    sh "$SELF" __step "$2" >"$OUT" 2>&1 &
+    pid=$!
+    next=$HEARTBEAT
+    while [ ! -f "$DONE" ]; do
+        sleep 1 >/dev/null 2>&1
+        secs=$(($(now) - start))
+        if [ "$secs" -ge "$limit" ]; then
+            kill_tree "$pid"
+            echo 124 >"$DONE"
+            break
+        fi
+        if [ "$secs" -ge "$next" ]; then
+            printf '      still running, %ss\n' "$secs"
+            next=$((next + HEARTBEAT))
+        fi
+    done
+    read -r status <"$DONE"
+    if [ "$status" != 124 ]; then
+        read -r DETAIL <"$DETAILS"
+    fi
     secs=$(($(now) - start))
     {
         echo "=== $name (exit $status, ${secs}s)"
         cat "$OUT"
     } >>"$REPORT"
     case $status in
-    0) word=PASS ; PASSED=$((PASSED + 1)) ;;
-    77) word=SKIP ; SKIPPED=$((SKIPPED + 1)) ;;
-    *) word=FAIL ; FAILED=$((FAILED + 1)) ;;
+        0)
+            word=PASS
+            PASSED=$((PASSED + 1))
+            ;;
+        77)
+            word=SKIP
+            SKIPPED=$((SKIPPED + 1))
+            ;;
+        124)
+            word=TIMEOUT
+            FAILED=$((FAILED + 1))
+            ;;
+        *)
+            word=FAIL
+            FAILED=$((FAILED + 1))
+            ;;
     esac
     echo "$secs $name" >>"$TIMES"
     printf '%s  %4ss  %s  %s\n' "$word" "$secs" "$name" "$DETAIL"
-    if [ "$word" = FAIL ]; then
+    echo "$word ${secs}s $name" >>"$REPORT"
+    if [ "$word" != PASS ] && [ "$word" != SKIP ]; then
         tail -n 6 "$OUT" | sed 's/^/        | /'
     fi
 }
@@ -90,15 +143,15 @@ c_memory() {
 }
 
 c_xhci() {
-    lines=$(dmesg_text | grep -i "xhci\|USB: interrupts")
+    lines=$(dmesg_text | grep -i -e xhci -e "USB: interrupts")
     if [ -z "$lines" ]; then
         echo "no xhci line in dmesg (dmesg may need uid 0: sudo validate)"
         return 77
     fi
     echo "$lines"
     case "$lines" in
-    *"by polling"*) DETAIL="polling" ;;
-    *) DETAIL="interrupts" ;;
+        *"by polling"*) DETAIL="polling" ;;
+        *) DETAIL="interrupts" ;;
     esac
     return 0
 }
@@ -229,18 +282,10 @@ EOF
 }
 
 c_fdb() {
+    [ -x "$WORK/hello-cpp/build/hello" ] || return 1
     cd "$SCRATCH" || return 1
-    cat >dbg.cpp <<'EOF'
-#include <iostream>
-int main()
-{
-    std::cout << "dbg-done" << std::endl;
-    return 0;
-}
-EOF
-    c++ -g dbg.cpp -o dbg || return 1
     printf 'break main\nrun\nbt\ncontinue\nquit\n' >dbg.cmd
-    fdb ./dbg <dbg.cmd >dbg.out 2>&1
+    fdb "$WORK/hello-cpp/build/hello" <dbg.cmd >dbg.out 2>&1
     cat dbg.out
     grep main dbg.out >/dev/null
 }
@@ -269,32 +314,65 @@ c_git() {
     git log --oneline | grep first
 }
 
-echo "validate $MODE: $(date)"
-check "memory" c_memory
-check "xhci mode" c_xhci
-check "/opt mount" c_opt
-check "tools on PATH" c_tools
-
-if [ "$MODE" != swift ]; then
-    check "hello-cpp (make, run)" c_hello_cpp
-    check "hello-cmake (cmake+ninja, run)" c_hello_cmake
-    check "hello-ui-cpp (build only)" c_ui_cpp
-    check "C++ exception" c_exception
-    check "C++20 ranges" c_ranges
-    check "fdb on a -g build" c_fdb
-    check "ssh-keygen ed25519" c_ssh_keygen
-    check "clangd --version" c_clangd
-    check "git init, commit, status" c_git
-fi
-if [ "$MODE" != quick ]; then
-    check "hello-swift (make, run)" c_hello_swift
-    check "hello-ui-swift (build only)" c_ui_swift
+# The steps run as separate processes: this shell runs a subshell in the foreground even with &.
+if [ "$MODE" = __step ]; then
+    "$2"
+    status=$?
+    echo "$DETAIL" >"$DETAILS"
+    echo $status >"$DONE"
+    exit 0
 fi
 
-echo
-echo "validate: $PASSED passed, $FAILED failed, $SKIPPED skipped"
-echo "slowest:"
-sort -rn "$TIMES" | head -n 3 | sed 's/^/  /'
+mkdir -p "$TMPDIR" || exit 1
+rm -rf "$SCRATCH"
+mkdir -p "$SCRATCH"
+: >"$REPORT"
+: >"$TIMES"
+
+steps() {
+    check "memory" c_memory
+    check "xhci mode" c_xhci
+    check "/opt mount" c_opt
+    check "tools on PATH" c_tools
+
+    if [ "$MODE" != swift ]; then
+        check "hello-cpp (make, run)" c_hello_cpp
+        check "fdb on hello-cpp (-g)" c_fdb
+        check "ssh-keygen ed25519" c_ssh_keygen
+        check "clangd --version" c_clangd
+        check "git init, commit, status" c_git
+    fi
+    if [ "$MODE" = full ]; then
+        check "C++ exception" c_exception
+        check "C++20 ranges" c_ranges
+        check "hello-ui-cpp (build only)" c_ui_cpp
+        check "hello-cmake (cmake+ninja, run)" c_hello_cmake 900
+    fi
+    if [ "$MODE" != quick ]; then
+        check "hello-swift (make, run)" c_hello_swift 900
+        check "hello-ui-swift (build only)" c_ui_swift 900
+    fi
+}
+
+COUNTING=1
+steps
+TOTAL=$STEP
+STEP=0
+COUNTING=
+echo "validate $MODE: $(date), $TOTAL steps, $STEP_LIMIT s limit per step"
+echo "validate $MODE: $(date), $TOTAL steps" >"$REPORT"
+steps
+
+summary() {
+    echo
+    echo "validate: $PASSED passed, $FAILED failed, $SKIPPED skipped"
+    echo "slowest:"
+    sort -rn "$TIMES" | head -n 3 | sed 's/^/  /'
+}
+
+summary >"$OUT"
+cat "$OUT"
+cat "$OUT" >>"$REPORT"
 
 copied=
 logdir=$(awk '$3 == "fat16" || $3 == "vfat" {print $2}' /proc/mounts | head -n 1)
