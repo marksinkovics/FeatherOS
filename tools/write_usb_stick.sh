@@ -212,7 +212,7 @@ PY
 
 cleanup() {
     set +e
-    [ -z "$stick_mnt" ] || diskutil unmount "$stick_mnt" >/dev/null 2>&1
+    [ -z "$stick_mnt" ] || priv diskutil unmount "$stick_mnt" >/dev/null 2>&1
     [ -z "$img_disk" ] || hdiutil detach "/dev/$img_disk" >/dev/null 2>&1
     rm -rf "$stick_tmp"
 }
@@ -252,7 +252,8 @@ update_stick() {
         || die "cannot mount the image's ESP"
     [ "$dry_run" = 0 ] || mode=readOnly
     diskutil unmountDisk "/dev/$disk" >/dev/null
-    diskutil mount $mode -mountOptions noowners,nobrowse -mountPoint "$stick_tmp/stick" "/dev/${disk}s1" >/dev/null \
+    # macOS lets only root mount a physical disk's EFI partition.
+    priv diskutil mount $mode -mountOptions noowners,nobrowse -mountPoint "$stick_tmp/stick" "/dev/${disk}s1" >/dev/null \
         || die "cannot mount ${disk}s1"
     stick_mnt="$stick_tmp/stick"
 
@@ -269,8 +270,8 @@ update_stick() {
         if [ "$dry_run" = 1 ]; then
             echo "would update  $rel"
         else
-            mkdir -p "$(dirname "$dst")"
-            cp "$src" "$dst" || die "cannot write $dst"
+            priv mkdir -p "$(dirname "$dst")"
+            priv cp "$src" "$dst" || die "cannot write $dst"
             [ "$(sha "$src")" = "$(sha "$dst")" ] || die "$rel differs after the copy"
             echo "updated    $rel"
         fi
@@ -282,7 +283,7 @@ update_stick() {
     echo "$updated to update, $unchanged unchanged."
 
     run sync
-    diskutil unmount "$stick_mnt" >/dev/null || die "cannot unmount the ESP of $disk"
+    priv diskutil unmount "$stick_mnt" >/dev/null || die "cannot unmount the ESP of $disk"
     stick_mnt=""
 
     if [ "$tools" = 1 ]; then
