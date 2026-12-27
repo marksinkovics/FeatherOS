@@ -27,7 +27,21 @@ BuildSession::BuildSession(ExistsFn exists, ReadFn read, NewerFn newer)
 void BuildSession::SetFolder(const std::string& folder)
 {
     m_folder = folder;
-    m_plan = DetectBackend(folder, m_exists, m_newer, m_read);
+    m_plan = DetectBackend(folder, m_exists, m_newer, m_read, m_config);
+}
+
+void BuildSession::SetConfig(BuildConfig config)
+{
+    m_config = config;
+    if (!Active() && !m_folder.empty())
+    {
+        m_plan = DetectBackend(m_folder, m_exists, m_newer, m_read, m_config);
+    }
+}
+
+BuildConfig BuildSession::Config() const
+{
+    return m_config;
 }
 
 const std::string& BuildSession::Folder() const
@@ -52,6 +66,11 @@ void BuildSession::Say(const std::string& line, LineKind kind)
     m_diagnostic_of.push_back(SIZE_MAX);
 }
 
+void BuildSession::Annotate(const std::string& line, LineKind kind)
+{
+    Say(line, kind);
+}
+
 void BuildSession::Reset(uint64_t now_ms)
 {
     ++m_generation;
@@ -71,7 +90,7 @@ bool BuildSession::Start(bool then_run, uint64_t now_ms, std::vector<std::string
     {
         return false;
     }
-    m_plan = DetectBackend(m_folder, m_exists, m_newer, m_read);
+    m_plan = DetectBackend(m_folder, m_exists, m_newer, m_read, m_config);
     Reset(now_ms);
     m_then_run = then_run;
     m_run_prefix = std::move(run_prefix);
@@ -83,6 +102,7 @@ bool BuildSession::Start(bool then_run, uint64_t now_ms, std::vector<std::string
         m_state = State::Failed;
         return false;
     }
+    Say(m_plan.ConfigLine(), LineKind::Plain);
     return BeginBuild(now_ms);
 }
 
@@ -153,7 +173,7 @@ bool BuildSession::Clean(uint64_t now_ms)
     {
         return false;
     }
-    m_plan = DetectBackend(m_folder, m_exists, m_newer, m_read);
+    m_plan = DetectBackend(m_folder, m_exists, m_newer, m_read, m_config);
     Reset(now_ms);
     m_then_run = false;
     if (m_plan.clean_path.empty() && !m_plan.clean_argv.empty())
@@ -193,7 +213,7 @@ bool BuildSession::Clean(uint64_t now_ms)
 
 bool BuildSession::BeginRun(uint64_t now_ms)
 {
-    const RunTarget target = ResolveRunTarget(m_folder, m_read, m_exists);
+    const RunTarget target = ResolveRunTarget(m_folder, m_read, m_exists, m_config);
     if (target.argv.empty())
     {
         Finish(State::Failed, target.error, now_ms);
@@ -220,7 +240,7 @@ bool BuildSession::BeginRun(uint64_t now_ms)
 
 RunTarget BuildSession::Target() const
 {
-    return ResolveRunTarget(m_folder, m_read, m_exists);
+    return ResolveRunTarget(m_folder, m_read, m_exists, m_config);
 }
 
 void BuildSession::Stop(uint64_t now_ms)

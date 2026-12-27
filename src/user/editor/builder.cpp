@@ -2,6 +2,8 @@
 
 #include "diagnostics.h"
 
+#include <ctype.h>
+
 namespace FeatherOS::Editor
 {
 
@@ -155,10 +157,46 @@ std::string BuildPlan::Chip() const
     return Runnable() ? name + " . " + file : note;
 }
 
+std::string BuildPlan::ConfigLine() const
+{
+    std::string line = std::string("Configuration: ") + ConfigName(config);
+    if (!build_name.empty())
+    {
+        return line + " (" + build_name + "/)";
+    }
+    return config_note.empty() ? line : line + " (" + config_note + ")";
+}
+
+std::string BuildPlan::ConfigLabel() const
+{
+    std::string label = ConfigName(config);
+    if (build_name.empty() && !config_note.empty() && config == BuildConfig::Release)
+    {
+        label += " (" + config_note + ")";
+    }
+    return label;
+}
+
+const char* ConfigName(BuildConfig config)
+{
+    return config == BuildConfig::Release ? "Release" : "Debug";
+}
+
+BuildConfig ParseConfig(const std::string& text)
+{
+    std::string word = Trim(FirstLine(text));
+    for (char& letter : word)
+    {
+        letter = static_cast<char>(tolower(static_cast<unsigned char>(letter)));
+    }
+    return word == "release" ? BuildConfig::Release : BuildConfig::Debug;
+}
+
 BuildPlan DetectBackend(const std::string& folder, const ExistsFn& exists, const NewerFn& newer,
-                        const ReadFn& read)
+                        const ReadFn& read, BuildConfig config)
 {
     BuildPlan plan;
+    plan.config = config;
     auto has = [&](const char* name) { return exists(Child(folder, name)); };
     if (has("build.ninja"))
     {
@@ -167,6 +205,7 @@ BuildPlan DetectBackend(const std::string& folder, const ExistsFn& exists, const
         plan.file = "build.ninja";
         plan.argv = {"ninja", "-C", folder};
         plan.clean_argv = {"ninja", "-C", folder, "-t", "clean"};
+        plan.config_note = "ninja builds as build.ninja says";
     }
     else if (has("Makefile"))
     {
@@ -175,6 +214,7 @@ BuildPlan DetectBackend(const std::string& folder, const ExistsFn& exists, const
         plan.file = "Makefile";
         plan.argv = {"make", "-C", folder};
         plan.clean_argv = {"make", "-C", folder, "clean"};
+        plan.config_note = "make builds as the Makefile says";
     }
     else if (has("feather.build"))
     {
@@ -185,7 +225,9 @@ BuildPlan DetectBackend(const std::string& folder, const ExistsFn& exists, const
     }
     else if (has("CMakeLists.txt"))
     {
-        const std::string build = folder + "/build";
+        const bool release = config == BuildConfig::Release;
+        plan.build_name = release ? "build-release" : "build";
+        const std::string build = folder + "/" + plan.build_name;
         plan.backend = Backend::CMake;
         plan.name = "cmake";
         plan.file = "CMakeLists.txt";
@@ -194,21 +236,29 @@ BuildPlan DetectBackend(const std::string& folder, const ExistsFn& exists, const
         plan.clean_path = build;
         const bool configured = exists(build + "/build.ninja");
         std::string cache;
-        const bool untyped =
-            configured && read && read(build + "/CMakeCache.txt", &cache) &&
-            (cache.find("\nCMAKE_BUILD_TYPE:STRING=\n") != std::string::npos ||
-             cache.find("\nCMAKE_CXX_FLAGS_DEBUG:STRING=-g\n") != std::string::npos);
-        if (!configured || untyped ||
+        bool wrong_type = false;
+        if (configured && read && read(build + "/CMakeCache.txt", &cache))
+        {
+            const char* want = release ? "\nCMAKE_BUILD_TYPE:STRING=Release\n"
+                                       : "\nCMAKE_BUILD_TYPE:STRING=Debug\n";
+            wrong_type = cache.find(want) == std::string::npos ||
+                         (!release &&
+                          cache.find("\nCMAKE_CXX_FLAGS_DEBUG:STRING=-g\n") != std::string::npos);
+        }
+        if (!configured || wrong_type ||
             (newer && newer(folder + "/CMakeLists.txt", build + "/build.ninja")))
         {
             plan.prepare = {"cmake", "-G", "Ninja", "-S", folder, "-B", build};
-            if (!configured || untyped)
+            if (!configured || wrong_type)
             {
                 // The device's compiler config defaults to -O1, which folds locals away and
                 // drops lines; -O0 is not the CMake default for Debug.
-                plan.prepare.push_back("-DCMAKE_BUILD_TYPE=Debug");
-                plan.prepare.push_back("-DCMAKE_C_FLAGS_DEBUG=-O0 -g -fno-omit-frame-pointer");
-                plan.prepare.push_back("-DCMAKE_CXX_FLAGS_DEBUG=-O0 -g -fno-omit-frame-pointer");
+                const char* flags = release ? "-O2 -DNDEBUG" : "-O0 -g -fno-omit-frame-pointer";
+                const char* suffix = release ? "RELEASE=" : "DEBUG=";
+                plan.prepare.push_back(std::string("-DCMAKE_BUILD_TYPE=") +
+                                       (release ? "Release" : "Debug"));
+                plan.prepare.push_back(std::string("-DCMAKE_C_FLAGS_") + suffix + flags);
+                plan.prepare.push_back(std::string("-DCMAKE_CXX_FLAGS_") + suffix + flags);
             }
         }
     }
@@ -219,13 +269,25 @@ BuildPlan DetectBackend(const std::string& folder, const ExistsFn& exists, const
     return plan;
 }
 
-RunTarget ResolveRunTarget(const std::string& folder, const ReadFn& read, const ExistsFn& exists)
+RunTarget ResolveRunTarget(const std::string& folder, const ReadFn& read, const ExistsFn& exists,
+                           BuildConfig config)
 {
     RunTarget target;
     std::string text;
+    std::string build_name = "build";
+    if (config == BuildConfig::Release && exists(folder + "/CMakeLists.txt") &&
+        !exists(folder + "/build.ninja") && !exists(folder + "/Makefile") &&
+        exists(folder + "/build-release/build.ninja"))
+    {
+        build_name = "build-release";
+    }
     if (read(folder + "/.code/run", &text))
     {
-        const std::string line = Trim(FirstLine(text));
+        std::string line = Trim(FirstLine(text));
+        if (build_name != "build" && line.compare(0, 6, "build/") == 0)
+        {
+            line = build_name + line.substr(5);
+        }
         size_t start = 0;
         while (start < line.size())
         {
@@ -258,7 +320,7 @@ RunTarget ResolveRunTarget(const std::string& folder, const ReadFn& read, const 
             return target;
         }
     }
-    if (read(folder + "/build/build.ninja", &text))
+    if (read(folder + "/" + build_name + "/build.ninja", &text))
     {
         // `build app: CXX_EXECUTABLE_LINKER__app_Debug objects...`
         size_t at = 0;
@@ -275,8 +337,10 @@ RunTarget ResolveRunTarget(const std::string& folder, const ReadFn& read, const 
             const std::string name = Trim(text.substr(line + 6, colon - line - 6));
             if (!name.empty() && name.find(' ') == std::string::npos)
             {
-                target.argv = {ResolvePath(folder + "/build", name)};
-                target.label = "build/build.ninja: " + name;
+                target.argv = {ResolvePath(Child(folder, build_name), name)};
+                target.label = Child(build_name, "build.ninja");
+                target.label += ": ";
+                target.label += name;
                 return target;
             }
         }

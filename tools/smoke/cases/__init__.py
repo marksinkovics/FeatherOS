@@ -16,7 +16,12 @@ from smoke.cases.cmake import Cmake, CmakeC
 from smoke.cases.code_build import CodeBuild
 from smoke.cases.code_check import CodeCheck
 from smoke.cases.code_cmake import CodeCmake
-from smoke.cases.code_debug import CodeDebug, CodeDebugCpp
+from smoke.cases.code_debug import (
+    CodeDebug,
+    CodeDebugClick,
+    CodeDebugCpp,
+    CodeDebugRelease,
+)
 from smoke.cases.code_editor import CodeEditor
 from smoke.cases.code_lsp import CodeLsp
 from smoke.cases.compositor import Compositor
@@ -465,6 +470,16 @@ SWITCHES = {
         CodeDebugCpp,
         "Debug a CMake C++ project from the code editor on the device: Debug "
         "configures a debug build, stops at a breakpoint, exit status",
+    ),
+    "code-debug-click": (
+        CodeDebugClick,
+        "Debug a CMake C++ project from the code editor after a Clean, with "
+        "a breakpoint set by a real click in the gutter",
+    ),
+    "code-debug-release": (
+        CodeDebugRelease,
+        "Select Release in the code editor, build it into build-release, "
+        "then Debug builds the Debug configuration and stops at a breakpoint",
     ),
     "code-cmake": (
         CodeCmake,

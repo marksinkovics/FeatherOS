@@ -365,6 +365,8 @@ TEST_CASE("a breakpoint without code and a failed launch are reported", "[debug-
         REQUIRE(f.session.Start(&error));
         REQUIRE(f.Settle(DebugSession::State::Stopped));
         CHECK(f.session.Output().find("not set") != std::string::npos);
+        CHECK(f.session.Output().find("0 of 1 breakpoints set") != std::string::npos);
+        CHECK(f.session.Problem().find("breakpoint a.cpp:999 not set") == 0);
         REQUIRE(f.session.Unverified().size() == 1);
         CHECK(f.session.Unverified()[0].line == 998);
         f.session.SetBreakpoints({{"/p/a.cpp", 4}});
@@ -378,6 +380,7 @@ TEST_CASE("a breakpoint without code and a failed launch are reported", "[debug-
     REQUIRE(g.session.Start(&error));
     REQUIRE(g.Settle(DebugSession::State::Ended));
     CHECK(g.session.Output().find("no such program") != std::string::npos);
+    CHECK(g.session.Problem() == "cannot start the program: no such program");
     CHECK_FALSE(g.session.Exited());
 }
 

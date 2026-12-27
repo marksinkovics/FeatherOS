@@ -116,6 +116,8 @@ _usage() {
     printf 'CODE_BUILD_TEST=ON builds a C project from the code editor on the device (ninja and cc), reads the error in Problems, fixes it and runs the program.\n'
     printf 'CODE_CMAKE_TEST=ON runs a CMake project from the code editor on the device: configure with cmake -G Ninja, build with ninja, run the first executable target.\n'
     printf 'CODE_DEBUG_CPP_TEST=ON debugs a CMake C++ project inside the code editor on the device: Debug configures with -DCMAKE_BUILD_TYPE=Debug, builds, and stops at a gutter breakpoint from .code/breakpoints.\n'
+    printf 'CODE_DEBUG_CLICK_TEST=ON debugs the CMake C++ project after a Clean with a breakpoint set by a real gutter click.\n'
+    printf 'CODE_DEBUG_RELEASE_TEST=ON selects Release in the code editor, builds into build-release/ and checks that Debug still builds the Debug configuration and stops at a gutter breakpoint.\n'
     printf 'CODE_DEBUG_TEST=ON debugs a C project inside the code editor on the device: a breakpoint from .code/breakpoints, the Debug tab with call stack and locals, step over, continue to the exit status.\n'
     printf 'CODE_CHECK_TEST=ON runs the code editor'"'"'s check on save, project search, bookmarks and git panel on the device (cc -fsyntax-only, git status).\n'
     printf 'CODE_LSP_TEST=ON opens a broken C file in the code editor on the device with clangd (the clangd action) on the FEATHERTOOLS disk and checks the error clangd publishes in the Problems list (docs/plans/lsp.md).\n'
@@ -1712,6 +1714,12 @@ smoke_test() {
     if _is_on "${CODE_DEBUG_CPP_TEST:-OFF}"; then
         smoke_args+=(--expect-code-debug-cpp)
     fi
+    if _is_on "${CODE_DEBUG_CLICK_TEST:-OFF}"; then
+        smoke_args+=(--expect-code-debug-click)
+    fi
+    if _is_on "${CODE_DEBUG_RELEASE_TEST:-OFF}"; then
+        smoke_args+=(--expect-code-debug-release)
+    fi
     if _is_on "${CODE_CHECK_TEST:-OFF}"; then
         smoke_args+=(--expect-code-check)
     fi
@@ -2107,7 +2115,7 @@ for action in "${ACTIONS[@]}"; do
                 make_port
             fi
             if _is_on "${CMAKE_TEST:-OFF}" || _is_on "${CMAKE_C_TEST:-OFF}" \
-                || _is_on "${CODE_CMAKE_TEST:-OFF}" || _is_on "${CODE_DEBUG_TEST:-OFF}" || _is_on "${CODE_DEBUG_CPP_TEST:-OFF}"; then
+                || _is_on "${CODE_CMAKE_TEST:-OFF}" || _is_on "${CODE_DEBUG_TEST:-OFF}" || _is_on "${CODE_DEBUG_CPP_TEST:-OFF}" || _is_on "${CODE_DEBUG_CLICK_TEST:-OFF}" || _is_on "${CODE_DEBUG_RELEASE_TEST:-OFF}"; then
                 cmake_port
             fi
             if _is_on "${LLD_TEST:-OFF}" || _is_on "${SWIFT_EMBEDDED_TEST:-OFF}" \
@@ -2154,7 +2162,7 @@ for action in "${ACTIONS[@]}"; do
                 || _is_on "${CXX_EH_DEVICE_TEST:-OFF}" || _is_on "${CXX_CORPUS_TEST:-OFF}" \
                 || _is_on "${ONDEVICE_BUILD_TEST:-OFF}" || _is_on "${ONDEVICE_REAL_TEST:-OFF}" \
                 || _is_on "${ONDEVICE_TOOLKIT_TEST:-OFF}" || _is_on "${DEV_UX_TEST:-OFF}" \
-                || _is_on "${CODE_BUILD_TEST:-OFF}" || _is_on "${CODE_CHECK_TEST:-OFF}" || _is_on "${CODE_CMAKE_TEST:-OFF}" || _is_on "${CODE_DEBUG_TEST:-OFF}" || _is_on "${CODE_DEBUG_CPP_TEST:-OFF}" \
+                || _is_on "${CODE_BUILD_TEST:-OFF}" || _is_on "${CODE_CHECK_TEST:-OFF}" || _is_on "${CODE_CMAKE_TEST:-OFF}" || _is_on "${CODE_DEBUG_TEST:-OFF}" || _is_on "${CODE_DEBUG_CPP_TEST:-OFF}" || _is_on "${CODE_DEBUG_CLICK_TEST:-OFF}" || _is_on "${CODE_DEBUG_RELEASE_TEST:-OFF}" \
                 || _is_on "${BINTOOLS_TEST:-OFF}" || _is_on "${PERF_TEST:-OFF}" \
                 || _is_on "${LAZY_ELF_TEST:-OFF}" || _is_on "${PARALLEL_BUILD_TEST:-OFF}"; then
                 clang
@@ -2164,7 +2172,7 @@ for action in "${ACTIONS[@]}"; do
             fi
             if _is_on "${ONDEVICE_BUILD_TEST:-OFF}" || _is_on "${ONDEVICE_REAL_TEST:-OFF}" || _is_on "${ONDEVICE_TOOLKIT_TEST:-OFF}" \
                 || _is_on "${DEV_UX_TEST:-OFF}" || _is_on "${CODE_BUILD_TEST:-OFF}" \
-                || _is_on "${CODE_CHECK_TEST:-OFF}" || _is_on "${CODE_CMAKE_TEST:-OFF}" || _is_on "${CODE_DEBUG_TEST:-OFF}" || _is_on "${CODE_DEBUG_CPP_TEST:-OFF}" || _is_on "${PARALLEL_BUILD_TEST:-OFF}"; then
+                || _is_on "${CODE_CHECK_TEST:-OFF}" || _is_on "${CODE_CMAKE_TEST:-OFF}" || _is_on "${CODE_DEBUG_TEST:-OFF}" || _is_on "${CODE_DEBUG_CPP_TEST:-OFF}" || _is_on "${CODE_DEBUG_CLICK_TEST:-OFF}" || _is_on "${CODE_DEBUG_RELEASE_TEST:-OFF}" || _is_on "${PARALLEL_BUILD_TEST:-OFF}"; then
                 llvm_tools
                 ninja_port
             fi
@@ -2175,7 +2183,7 @@ for action in "${ACTIONS[@]}"; do
                 || _is_on "${CXX_CORPUS_TEST:-OFF}" || _is_on "${ONDEVICE_BUILD_TEST:-OFF}" \
                 || _is_on "${ONDEVICE_REAL_TEST:-OFF}" || _is_on "${ONDEVICE_TOOLKIT_TEST:-OFF}" \
                 || _is_on "${DEV_UX_TEST:-OFF}" || _is_on "${BINTOOLS_TEST:-OFF}" \
-                || _is_on "${CODE_BUILD_TEST:-OFF}" || _is_on "${CODE_CHECK_TEST:-OFF}" || _is_on "${CODE_CMAKE_TEST:-OFF}" || _is_on "${CODE_DEBUG_TEST:-OFF}" || _is_on "${CODE_DEBUG_CPP_TEST:-OFF}" || _is_on "${PERF_TEST:-OFF}" \
+                || _is_on "${CODE_BUILD_TEST:-OFF}" || _is_on "${CODE_CHECK_TEST:-OFF}" || _is_on "${CODE_CMAKE_TEST:-OFF}" || _is_on "${CODE_DEBUG_TEST:-OFF}" || _is_on "${CODE_DEBUG_CPP_TEST:-OFF}" || _is_on "${CODE_DEBUG_CLICK_TEST:-OFF}" || _is_on "${CODE_DEBUG_RELEASE_TEST:-OFF}" || _is_on "${PERF_TEST:-OFF}" \
                 || _is_on "${LAZY_ELF_TEST:-OFF}" || _is_on "${PARALLEL_BUILD_TEST:-OFF}"; then
                 sdk
                 lld

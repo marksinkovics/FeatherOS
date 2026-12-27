@@ -441,6 +441,9 @@ TEST_CASE("code: a gutter click toggles a breakpoint that persists and feeds the
         rig.driver.Settle();
         CHECK(rig.view->Breakpoints().Has(folder + "/a.c", 0));
         CHECK(rig.view->Code().BreakpointLines() == std::vector<size_t>{0});
+        REQUIRE(rig.view->Debugger().Session().Breakpoints().size() == 1);
+        CHECK(rig.view->Debugger().Session().Breakpoints()[0].file == folder + "/a.c");
+        CHECK(rig.view->Debugger().Session().Breakpoints()[0].line == 0);
         CHECK(rig.view->Code().CaretLine() == 0);
         rig.view->Code().SetSelection(8, 8);
         rig.view->ToggleBreakpoint(2);
@@ -455,6 +458,33 @@ TEST_CASE("code: a gutter click toggles a breakpoint that persists and feeds the
         CHECK(rig.view->Code().BreakpointLines() == std::vector<size_t>{2});
     }
     Cleanup(folder);
+}
+
+TEST_CASE("code: the Debug / Release choice is per project and shown", "[code]")
+{
+    const std::string first = Folder();
+    const std::string second = Folder();
+    Write(first + "/CMakeLists.txt", "project(x)\n");
+    Write(first + "/a.c", "one\n");
+    Write(second + "/CMakeLists.txt", "project(y)\n");
+    Rig rig;
+    rig.Start({first + "/a.c"});
+    CHECK(rig.view->Config() == Editor::BuildConfig::Debug);
+    CHECK(rig.view->ConfigBox().Selected() == 0);
+    CHECK(rig.view->ConfigLabel().Text() == "Debug");
+    rig.view->SetConfig(Editor::BuildConfig::Release);
+    CHECK(rig.view->ConfigBox().Selected() == 1);
+    CHECK(rig.view->ConfigLabel().Text() == "Release");
+    CHECK(rig.view->Builds().Plan().build_name == "build-release");
+    CHECK(Read(first + "/.code/config") == "Release\n");
+    rig.view->OpenProject(second);
+    CHECK(rig.view->Config() == Editor::BuildConfig::Debug);
+    CHECK(rig.view->ConfigBox().Selected() == 0);
+    rig.view->OpenProject(first);
+    CHECK(rig.view->Config() == Editor::BuildConfig::Release);
+    CHECK(rig.view->ConfigBox().Selected() == 1);
+    Cleanup(first);
+    Cleanup(second);
 }
 
 TEST_CASE("code: opening another folder closes the tabs and swaps the breakpoints", "[code]")

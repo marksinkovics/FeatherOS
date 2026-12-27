@@ -78,6 +78,8 @@ TOGGLES = (
     "CODE_CMAKE_TEST",
     "CODE_DEBUG_TEST",
     "CODE_DEBUG_CPP_TEST",
+    "CODE_DEBUG_CLICK_TEST",
+    "CODE_DEBUG_RELEASE_TEST",
     "DEV_UX_TEST",
     "BINTOOLS_TEST",
     "CODE_EDITOR_TEST",
@@ -998,6 +1000,10 @@ CASES = [
     # reader on the device is checked there).
     Case("906_x86_64_code_debug", "x86_64", CODE_DEBUG_TEST=ON),
     Case("908_x86_64_code_debug_cpp", "x86_64", CODE_DEBUG_CPP_TEST=ON),
+    Case("912_x86_64_code_debug_click", "x86_64", CODE_DEBUG_CLICK_TEST=ON),
+    Case(
+        "913_x86_64_code_debug_release", "x86_64", CODE_DEBUG_RELEASE_TEST=ON
+    ),
     *Both(808, "code_check", CODE_CHECK_TEST=ON),
     # clang from that disk (L2).
     *Both(612, "clang", CLANG_TEST=ON),
@@ -1408,6 +1414,18 @@ LLVM_TOOL_ACTIONS = (
     ("CODE_DEBUG_CPP_TEST", "llvm-tools"),
     ("CODE_DEBUG_CPP_TEST", "ninja"),
     ("CODE_DEBUG_CPP_TEST", "cmake"),
+    ("CODE_DEBUG_CLICK_TEST", "sdk"),
+    ("CODE_DEBUG_CLICK_TEST", "clang"),
+    ("CODE_DEBUG_CLICK_TEST", "lld"),
+    ("CODE_DEBUG_CLICK_TEST", "llvm-tools"),
+    ("CODE_DEBUG_CLICK_TEST", "ninja"),
+    ("CODE_DEBUG_CLICK_TEST", "cmake"),
+    ("CODE_DEBUG_RELEASE_TEST", "sdk"),
+    ("CODE_DEBUG_RELEASE_TEST", "clang"),
+    ("CODE_DEBUG_RELEASE_TEST", "lld"),
+    ("CODE_DEBUG_RELEASE_TEST", "llvm-tools"),
+    ("CODE_DEBUG_RELEASE_TEST", "ninja"),
+    ("CODE_DEBUG_RELEASE_TEST", "cmake"),
     ("CODE_CMAKE_TEST", "sdk"),
     ("CODE_CMAKE_TEST", "clang"),
     ("CODE_CMAKE_TEST", "lld"),

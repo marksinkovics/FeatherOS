@@ -39,6 +39,9 @@ public:
     // Detects the backend again; the output of an earlier build stays.
     void SetFolder(const std::string& folder);
     const std::string& Folder() const;
+    // Debug unless set; takes effect on the next detection (Start, Clean, Target).
+    void SetConfig(BuildConfig config);
+    BuildConfig Config() const;
     const BuildPlan& Plan() const;
     // What Run would start for the folder, with `error` set when there is nothing.
     RunTarget Target() const;
@@ -69,6 +72,8 @@ public:
     // Bumped by every start, so a view can drop marks of the earlier build.
     uint64_t Generation() const;
     std::string StatusText() const;
+    // Adds a closing line to the output of the last build.
+    void Annotate(const std::string& line, LineKind kind);
 
 private:
     void Append(const std::string& text);
@@ -84,6 +89,7 @@ private:
     NewerFn m_newer;
     std::string m_folder;
     BuildPlan m_plan;
+    BuildConfig m_config = BuildConfig::Debug;
     ProcessRun m_process;
     State m_state = State::Idle;
     bool m_then_run = false;

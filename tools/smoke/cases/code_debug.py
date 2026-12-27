@@ -1,8 +1,10 @@
 import re
+import shutil
 from pathlib import Path
 
 from smoke.boot import PANIC_MARKER
 from smoke.cases.code_build import PROJECT, CodeBuild
+from smoke.cases.code_cmake import SOURCE as HELLO
 from smoke.cases.code_cmake import CodeCmake
 from smoke.cases.code_editor import Echoed
 from smoke.script import Lines
@@ -113,7 +115,10 @@ class CodeDebug(CodeBuild):
 CPP_SCRIPT = (
     "wait TextArea Code --window code --timeout 600000",
     "click Button Debug --window code",
-    "wait Label 'Stopped at breakpoint' --window code --timeout 1500000",
+    "advance 5000",
+    "click Tab Debug --window code",
+    "dump --window code",
+    "wait Label 'Stopped at breakpoint' --window code --timeout 400000",
     "advance 1500",
     "dump",
     "click Button Continue --window code",
@@ -130,9 +135,26 @@ class CodeDebugCpp(CodeCmake):
         "stopped at a breakpoint from .code/breakpoints, then ran to the exit"
     )
 
+    ScriptLines = CPP_SCRIPT
+    ScriptPath = CPP_SCRIPT_PATH
+    ImageName = "code-debug-cpp.img"
+    Owned = (
+        "",
+        "/main.cpp",
+        "/CMakeLists.txt",
+        "/.code",
+        "/.code/breakpoints",
+    )
+    Needs = {
+        "the stop at the breakpoint": r'Label "Stopped at breakpoint"',
+        "the frame in main": r'ListItem "#0 main  main\.cpp:16"',
+        "the output before the breakpoint": r"hello from FeatherOS C\+\+",
+        "the exit": r'Label "Exited with status 0"',
+    }
+
     def __init__(self, args):
         super().__init__(args)
-        self.image = Path(args.disk).parent / "code-debug-cpp.img"
+        self.image = Path(args.disk).parent / self.ImageName
 
     Version = "code-debug-cpp-disk-v1"
 
@@ -144,25 +166,16 @@ class CodeDebugCpp(CodeCmake):
     def Script(self, session):
         lines = [
             "sleep 3",
-            *(
-                f"chown 1000 {PROJECT}{name}"
-                for name in (
-                    "",
-                    "/main.cpp",
-                    "/CMakeLists.txt",
-                    "/.code",
-                    "/.code/breakpoints",
-                )
-            ),
-            *Echoed(CPP_SCRIPT_PATH, CPP_SCRIPT),
+            *(f"chown 1000 {PROJECT}{name}" for name in self.Owned),
+            *Echoed(self.ScriptPath, self.ScriptLines),
             "compositor --log --dev --start "
             f'"code {PROJECT}/main.cpp" '
-            f'--start-role tester "uitest --script {CPP_SCRIPT_PATH}"',
+            f'--start-role tester "uitest --script {self.ScriptPath}"',
         ]
         return Lines(("\n".join(lines) + "\n").encode())
 
     def Finished(self, clean_output):
-        last = rf"^uitest: \[{len(CPP_SCRIPT)}\] exit".encode()
+        last = rf"^uitest: \[{len(self.ScriptLines)}\] exit".encode()
         return re.search(last, clean_output, re.MULTILINE) is not None
 
     def Check(self, result):
@@ -173,11 +186,8 @@ class CodeDebugCpp(CodeCmake):
         if failed:
             return f"the session shows {failed}{result.limit_note}"
         checks = {
-            "the stop at the breakpoint": r'Label "Stopped at breakpoint"',
-            "the frame in main": r'ListItem "#0 main  main\.cpp:16"',
-            "the output before the breakpoint": r"hello from FeatherOS C\+\+",
-            "the exit": r'Label "Exited with status 0"',
-            "the script end": rf"^uitest: \[{len(CPP_SCRIPT)}\] exit 0",
+            **self.Needs,
+            "the script end": rf"^uitest: \[{len(self.ScriptLines)}\] exit 0",
         }
         missing = [
             name
@@ -187,3 +197,116 @@ class CodeDebugCpp(CodeCmake):
         if missing:
             return f"the session lacks {missing}{result.limit_note}"
         return None
+
+
+# The gutter of line 16 (`int sum = 0;`) of main.cpp in the code window, as
+# screen pixels of the compositor placement (found with Ln/Col probes).
+GUTTER_X = 351
+GUTTER_Y = 374
+
+CLICK_SCRIPT = (
+    "wait TextArea Code --window code --timeout 600000",
+    "click Button Build --window code",
+    "wait Label Done --window code --timeout 300000",
+    "advance 500",
+    "click Button Clean --window code",
+    "advance 5000",
+    f"click {GUTTER_X} {GUTTER_Y}",
+    "advance 500",
+    "click Button Debug --window code",
+    "click Tab Debug --window code",
+    "wait Label 'Stopped at breakpoint' --window code --timeout 400000",
+    "advance 1500",
+    "dump",
+    "click Button Continue --window code",
+    "wait Label 'Exited with status 0' --window code --timeout 60000",
+    "advance 500",
+    "dump",
+)
+CLICK_SCRIPT_PATH = "/tmp/code-debug-click"
+
+
+class CodeDebugClick(CodeDebugCpp):
+    passed = (
+        "code opened the stick layout of hello-cpp (build.ninja, Makefile, "
+        ".code/run), took a breakpoint from a real gutter click, built and "
+        "stopped there"
+    )
+
+    Version = "code-debug-click-disk-v2"
+    timeout = 800
+    ScriptLines = CLICK_SCRIPT
+    ScriptPath = CLICK_SCRIPT_PATH
+    ImageName = "code-debug-click.img"
+    Owned = (
+        "",
+        "/main.cpp",
+        "/CMakeLists.txt",
+        "/build.ninja",
+        "/Makefile",
+        "/.code",
+        "/.code/run",
+    )
+    Needs = {
+        "the stop at the breakpoint": r'Label "Stopped at breakpoint"',
+        "the frame in main": r'ListItem "#0 main  main\.cpp:16"',
+        "the breakpoint count": r"1 of 1 breakpoint set",
+        "the configuration": r"Debug configuration, target ",
+        "the exit": r'Label "Exited with status 0"',
+    }
+
+    def Extra(self, project):
+        for name in ("build.ninja", "Makefile"):
+            shutil.copy(HELLO / name, project / name)
+        (project / ".code").mkdir()
+        shutil.copy(HELLO / ".code" / "run", project / ".code" / "run")
+
+
+RELEASE_SCRIPT = (
+    "wait TextArea Code --window code --timeout 600000",
+    "click Button Build --window code",
+    "wait Label Done --window code --timeout 1500000",
+    "advance 500",
+    "click Tab Build --window code",
+    "dump",
+    f"click {GUTTER_X} {GUTTER_Y}",
+    "advance 500",
+    "click Button Debug --window code",
+    "advance 5000",
+    "click Tab Debug --window code",
+    "dump --window code",
+    "wait Label 'Stopped at breakpoint' --window code --timeout 400000",
+    "advance 1500",
+    "dump",
+    "click Button Continue --window code",
+    "wait Label 'Exited with status 0' --window code --timeout 60000",
+    "advance 500",
+    "dump",
+)
+RELEASE_SCRIPT_PATH = "/tmp/code-debug-release"
+
+
+class CodeDebugRelease(CodeDebugCpp):
+    passed = (
+        "code built the Release configuration into build-release, and "
+        "Debug still built Debug and stopped at a gutter breakpoint"
+    )
+
+    Version = "code-debug-release-disk-v1"
+    timeout = 800
+    ScriptLines = RELEASE_SCRIPT
+    ScriptPath = RELEASE_SCRIPT_PATH
+    ImageName = "code-debug-release.img"
+    Owned = ("", "/main.cpp", "/CMakeLists.txt", "/.code", "/.code/config")
+    Needs = {
+        "the Release build folder": r"build-release",
+        "the Release flags": r"-DCMAKE_CXX_FLAGS_RELEASE=-O2 -DNDEBUG",
+        "the Debug switch": r"Debug uses the Debug configuration",
+        "the stop at the breakpoint": r'Label "Stopped at breakpoint"',
+        "the frame in main": r'ListItem "#0 main  main\.cpp:16"',
+        "the exit": r'Label "Exited with status 0"',
+    }
+
+    def Extra(self, project):
+        (project / ".code").mkdir()
+        (project / ".code" / "config").write_text("Release\n")

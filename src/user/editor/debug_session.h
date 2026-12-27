@@ -89,6 +89,11 @@ public:
     // Breakpoints the debugger could not place in this run (no line information, no code on the
     // line); the reason is in Output.
     const std::vector<DebugLocation>& Unverified() const;
+    // The latest thing that went wrong in plain words ("breakpoint main.cpp:16 not set: ...",
+    // "no debug info in ..."); empty when nothing did.
+    const std::string& Problem() const;
+    // Adds a line to the output; the worker and the owner of the session may both call it.
+    void Note(const std::string& text);
     // Bumped by every stop and every start.
     uint64_t Generation() const;
 
@@ -122,6 +127,7 @@ private:
         std::string summary;
         std::string notes;
         std::vector<DebugLocation> unverified;
+        std::string problem;
         bool exited = false;
         uint64_t status = 0;
         uint64_t generation = 0;
@@ -131,7 +137,7 @@ private:
     Command NextCommand();
     void Execute(DebugBackend* backend, const Command& command, bool* alive);
     void PublishStop(DebugBackend* backend, const DebugEvent& event);
-    void Note(const std::string& text);
+    void SetProblem(const std::string& text);
     void MarkUnverified(const DebugLocation& where, bool unverified);
     void Post(Command command);
     bool Resume(Command::Kind kind);

@@ -250,7 +250,88 @@ TEST_CASE("builder: cmake configures a debug build, also over an untyped cache",
     cache = "\nCMAKE_BUILD_TYPE:STRING=Debug\nCMAKE_CXX_FLAGS_DEBUG:STRING=-O0 -g\n";
     CHECK(DetectBackend("/p", exists, {}, read).prepare.empty());
     cache = "\nCMAKE_BUILD_TYPE:STRING=Release\n";
+    CHECK(debug(DetectBackend("/p", exists, {}, read)));
+}
+
+TEST_CASE("builder: the Release configuration builds apart from the Debug one",
+          "[editor][builder]")
+{
+    std::set<std::string> files{"/p/CMakeLists.txt", "/p/build/build.ninja"};
+    auto exists = [&](const std::string& path) { return files.count(path) != 0; };
+    std::string cache = "\nCMAKE_BUILD_TYPE:STRING=Debug\nCMAKE_CXX_FLAGS_DEBUG:STRING=-O0 -g\n";
+    auto read = [&](const std::string& path, std::string* text)
+    {
+        if (path != "/p/build-release/CMakeCache.txt" && path != "/p/build/CMakeCache.txt")
+        {
+            return false;
+        }
+        *text = path == "/p/build/CMakeCache.txt" ? cache : "\nCMAKE_BUILD_TYPE:STRING=Release\n";
+        return true;
+    };
+    BuildPlan release = DetectBackend("/p", exists, {}, read, BuildConfig::Release);
+    CHECK(release.build_name == "build-release");
+    CHECK(release.argv == std::vector<std::string>{"ninja", "-C", "/p/build-release"});
+    CHECK(release.clean_path == "/p/build-release");
+    const auto has = [&](const std::string& word)
+    { return std::find(release.prepare.begin(), release.prepare.end(), word) != release.prepare.end(); };
+    CHECK(has("-DCMAKE_BUILD_TYPE=Release"));
+    CHECK(has("-DCMAKE_CXX_FLAGS_RELEASE=-O2 -DNDEBUG"));
+    CHECK_FALSE(has("-DCMAKE_BUILD_TYPE=Debug"));
+    files.insert("/p/build-release/build.ninja");
+    CHECK(DetectBackend("/p", exists, {}, read, BuildConfig::Release).prepare.empty());
     CHECK(DetectBackend("/p", exists, {}, read).prepare.empty());
+    CHECK(DetectBackend("/p", exists, {}, read).build_name == "build");
+    CHECK(release.ConfigLine() == "Configuration: Release (build-release/)");
+
+    const std::set<std::string> ninja{"/p/build.ninja"};
+    BuildPlan other = DetectBackend(
+        "/p", [&](const std::string& path) { return ninja.count(path) != 0; }, {}, {},
+        BuildConfig::Release);
+    CHECK(other.build_name.empty());
+    CHECK(other.ConfigLabel() == "Release (ninja builds as build.ninja says)");
+    CHECK(DetectBackend("/p", [&](const std::string& path) { return ninja.count(path) != 0; })
+              .ConfigLabel() == "Debug");
+}
+
+TEST_CASE("builder: config names", "[editor][builder]")
+{
+    CHECK(ParseConfig("Release\n") == BuildConfig::Release);
+    CHECK(ParseConfig("  release ") == BuildConfig::Release);
+    CHECK(ParseConfig("Debug") == BuildConfig::Debug);
+    CHECK(ParseConfig("junk") == BuildConfig::Debug);
+    CHECK(ParseConfig("") == BuildConfig::Debug);
+    CHECK(std::string(ConfigName(BuildConfig::Release)) == "Release");
+}
+
+TEST_CASE("builder: the run target follows the configuration", "[editor][builder]")
+{
+    std::set<std::string> files{"/p/CMakeLists.txt", "/p/build-release/build.ninja"};
+    auto exists = [&](const std::string& path) { return files.count(path) != 0; };
+    std::string run;
+    auto read = [&](const std::string& path, std::string* text)
+    {
+        if (path == "/p/.code/run" && !run.empty())
+        {
+            *text = run;
+            return true;
+        }
+        if (path == "/p/build-release/build.ninja")
+        {
+            *text = "build hello: CXX_EXECUTABLE_LINKER__hello_Release a.o\n";
+            return true;
+        }
+        return false;
+    };
+    CHECK(ResolveRunTarget("/p", read, exists, BuildConfig::Release).argv ==
+          std::vector<std::string>{"/p/build-release/hello"});
+    CHECK(ResolveRunTarget("/p", read, exists).error == "no run target: create .code/run");
+    run = "build/hello\n";
+    CHECK(ResolveRunTarget("/p", read, exists, BuildConfig::Release).argv ==
+          std::vector<std::string>{"/p/build-release/hello"});
+    CHECK(ResolveRunTarget("/p", read, exists).argv == std::vector<std::string>{"/p/build/hello"});
+    files.insert("/p/build.ninja");
+    CHECK(ResolveRunTarget("/p", read, exists, BuildConfig::Release).argv ==
+          std::vector<std::string>{"/p/build/hello"});
 }
 
 TEST_CASE("builder: run target of a cmake project", "[editor][builder]")

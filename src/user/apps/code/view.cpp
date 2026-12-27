@@ -212,6 +212,17 @@ void View::Build()
     file_label->SetLayout(centered_grows);
     m_file_label = file_label.get();
     title->Add(std::move(file_label));
+    auto config_box = std::make_unique<UI::ComboBox>(m_window);
+    config_box->AddItem("Debug");
+    config_box->AddItem("Release");
+    config_box->SetSelected(0);
+    config_box->SetMinimumWidth(96);
+    config_box->SetLayout(centered);
+    config_box->SetOnChanged(
+        [this](size_t index)
+        { SetConfig(index == 1 ? Editor::BuildConfig::Release : Editor::BuildConfig::Debug); });
+    m_config_box = config_box.get();
+    title->Add(std::move(config_box));
     auto build_button = std::make_unique<UI::PushButton>("Build");
     build_button->SetTip("Build (Super+B)");
     build_button->SetOnActivated([this] { StartBuild(false); });
@@ -585,6 +596,8 @@ void View::Build()
     cell(m_encoding, UI::Tone::Muted);
     cell(m_line_ending, UI::Tone::Muted);
     cell(m_indent, UI::Tone::Muted);
+    cell(m_config_label, UI::Tone::Text);
+    m_config_label->SetText("Debug");
     auto spacer = std::make_unique<UI::Box>(Direction::Row);
     spacer->SetLayout(grows);
     status->Add(std::move(spacer));
@@ -828,6 +841,11 @@ void View::SetFolder(const std::string& path)
     m_lsp.SetFolder(path, NowMs());
     m_lsp_found.clear();
     m_builds.SetFolder(path);
+    {
+        std::string text;
+        SetConfigQuietly(ReadAll(path + "/.code/config", &text) ? Editor::ParseConfig(text)
+                                                                : Editor::BuildConfig::Debug);
+    }
     LoadBreakpoints();
     m_backend_chip->SetText(m_builds.Plan().Chip());
     m_tree.SetRoot(path);
@@ -1258,6 +1276,7 @@ void View::ClearProject()
     }
     m_tabs.clear();
     m_breakpoints.Set({});
+    SyncBreakpoints();
     m_bookmarks.Set({});
     m_execution_path.clear();
     m_search_list->Clear();
@@ -1511,12 +1530,19 @@ void View::PollBuild()
 {
     const bool changed = m_builds.Tick(NowMs());
     const bool active = m_builds.Active();
+    bool debug_blocked = false;
     if (!active && m_debug_pending)
     {
         m_debug_pending = false;
         if (m_builds.GetState() == Editor::BuildSession::State::Succeeded)
         {
             LaunchDebug();
+        }
+        else
+        {
+            m_builds.Annotate("Debug not started: the build did not succeed",
+                              Editor::LineKind::Failed);
+            debug_blocked = true;
         }
     }
     if (!active && m_poll_timer != 0)
@@ -1533,6 +1559,10 @@ void View::PollBuild()
     if (changed || !active)
     {
         UpdateBuildPanel();
+        if (debug_blocked)
+        {
+            m_state_chip->SetText("Build failed: Debug not started");
+        }
     }
     else
     {
@@ -1582,6 +1612,7 @@ void View::UpdateBuildPanel()
     m_build_button->SetEnabled(!active);
     m_run_button->SetEnabled(!active);
     m_debug_button->SetEnabled(!active);
+    m_config_box->SetEnabled(!active);
     m_clean_button->SetEnabled(!active);
     m_activity_bar->SetVisible(active);
     if (m_builds.ProgressTotal() != 0)
@@ -2350,6 +2381,56 @@ void View::SaveBreakpoints() const
     }
 }
 
+Editor::BuildConfig View::Config() const
+{
+    return m_builds.Config();
+}
+
+void View::SetConfigQuietly(Editor::BuildConfig config)
+{
+    m_builds.SetConfig(config);
+    m_config_hint.clear();
+    m_config_box->SetSelected(config == Editor::BuildConfig::Release ? 1 : 0);
+    m_config_label->SetText(m_builds.Plan().ConfigLabel());
+    m_backend_chip->SetText(m_builds.Plan().Chip());
+}
+
+void View::SetConfig(Editor::BuildConfig config)
+{
+    if (m_builds.Active())
+    {
+        m_config_box->SetSelected(m_builds.Config() == Editor::BuildConfig::Release ? 1 : 0);
+        return;
+    }
+    SetConfigQuietly(config);
+    if (!m_folder.empty())
+    {
+        const std::string directory = m_folder + "/.code";
+        mkdir(directory.c_str(), 0755);
+        if (FILE* file = fopen((directory + "/config").c_str(), "w"))
+        {
+            const std::string text = std::string(Editor::ConfigName(config)) + "\n";
+            fwrite(text.data(), 1, text.size(), file);
+            fclose(file);
+        }
+        else
+        {
+            m_config_label->SetText(std::string(Editor::ConfigName(config)) +
+                                    " (not saved: cannot write .code/config)");
+        }
+    }
+}
+
+UI::ComboBox& View::ConfigBox()
+{
+    return *m_config_box;
+}
+
+UI::Label& View::ConfigLabel()
+{
+    return *m_config_label;
+}
+
 void View::SetDebugBackend(DebugPanel::BackendFactory factory)
 {
     m_debug->SetBackendFactory(std::move(factory));
@@ -2425,6 +2506,14 @@ bool View::StartDebug()
     {
         return false;
     }
+    std::string hint;
+    if (m_builds.Config() != Editor::BuildConfig::Debug)
+    {
+        SetConfig(Editor::BuildConfig::Debug);
+        hint = "Debug uses the Debug configuration (Release was selected)";
+        m_config_label->SetText("Debug - " + hint);
+    }
+    m_debug_hint = hint;
     m_debug_pending = true;
     if (!StartBuild(false))
     {
@@ -2438,17 +2527,35 @@ void View::LaunchDebug()
 {
     const Editor::RunTarget target = m_builds.Target();
     std::string error;
+    std::string note = std::string(Editor::ConfigName(m_builds.Config())) + " configuration";
+    if (!m_builds.Plan().build_name.empty())
+    {
+        note += " (" + m_builds.Plan().build_name + "/)";
+    }
     if (target.argv.empty())
     {
         error = target.error;
     }
-    else if (m_debug->Begin(target.argv, m_folder, &error))
+    else
     {
-        return;
+        note += ", target " + target.argv[0];
+        if (!PathExists(target.argv[0]))
+        {
+            error = "the target " + target.argv[0] + " does not exist after the build";
+        }
+        else if (m_debug->Begin(target.argv, m_folder, &error))
+        {
+            m_debug->SetLaunchNote(note);
+            m_debug->Session().Note("Debug: " + note + "\n" +
+                                    (m_debug_hint.empty() ? "" : m_debug_hint + "\n"));
+            return;
+        }
     }
     ShowBuildTab(0);
-    m_output_doc.Load(m_builds.Output() + "\n" + (error.empty() ? "Cannot debug" : error) + "\n");
+    error = error.empty() ? "Cannot debug" : "Cannot debug: " + error;
+    m_output_doc.Load(m_builds.Output() + "\n" + error + "\n");
     m_output->DocumentChanged();
+    m_state_chip->SetText(error);
 }
 
 void View::DebugStop()

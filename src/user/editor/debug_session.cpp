@@ -13,6 +13,13 @@ std::string Where(const DebugLocation& where)
     return where.file + ":" + std::to_string(where.line + 1);
 }
 
+std::string ShortWhere(const DebugLocation& where)
+{
+    const size_t slash = where.file.find_last_of('/');
+    return (slash == std::string::npos ? where.file : where.file.substr(slash + 1)) + ":" +
+           std::to_string(where.line + 1);
+}
+
 } // namespace
 
 DebugSession::DebugSession(Factory factory) : m_factory(std::move(factory)) {}
@@ -239,6 +246,13 @@ void DebugSession::Note(const std::string& text)
     ++m_shared.generation;
 }
 
+void DebugSession::SetProblem(const std::string& text)
+{
+    std::lock_guard<std::mutex> guard(m_lock);
+    m_shared.problem = text;
+    ++m_shared.generation;
+}
+
 void DebugSession::MarkUnverified(const DebugLocation& where, bool unverified)
 {
     std::lock_guard<std::mutex> guard(m_lock);
@@ -302,6 +316,7 @@ void DebugSession::PublishStop(DebugBackend* backend, const DebugEvent& event)
     std::lock_guard<std::mutex> guard(m_lock);
     next.notes = std::move(m_shared.notes);
     next.unverified = std::move(m_shared.unverified);
+    next.problem = std::move(m_shared.problem);
     if (!event.Alive() && !messages.empty())
     {
         next.notes += messages;
@@ -320,6 +335,7 @@ void DebugSession::Execute(DebugBackend* backend, const Command& command, bool* 
         if (!backend->SetBreakpoint(command.where.file, command.where.line + 1, &error))
         {
             Note("Breakpoint " + Where(command.where) + " not set: " + error + "\n");
+            SetProblem("breakpoint " + ShortWhere(command.where) + " not set: " + error);
             MarkUnverified(command.where, true);
         }
         else
@@ -390,17 +406,34 @@ void DebugSession::Work(DebugBackend* backend, const std::vector<DebugLocation>&
     if (!backend->Launch(&error))
     {
         Note("Cannot start the program: " + error + "\n");
+        SetProblem("cannot start the program: " + error);
         PublishStop(backend, {DebugStop::Lost, 0});
         return;
     }
+    const std::string launched = backend->TakeMessages();
+    if (!launched.empty())
+    {
+        Note(launched);
+        const size_t at = launched.find("no debug info");
+        if (at != std::string::npos)
+        {
+            SetProblem(launched.substr(at, launched.find('\n', at) - at));
+        }
+    }
+    size_t unset = 0;
     for (const DebugLocation& where : initial)
     {
         if (!backend->SetBreakpoint(where.file, where.line + 1, &error))
         {
+            ++unset;
             Note("Breakpoint " + Where(where) + " not set: " + error + "\n");
+            SetProblem("breakpoint " + ShortWhere(where) + " not set: " + error);
             MarkUnverified(where, true);
         }
     }
+    Note(initial.empty() ? std::string("No breakpoints set\n")
+                         : std::to_string(initial.size() - unset) + " of " +
+                               std::to_string(initial.size()) + " breakpoints set\n");
     const DebugEvent first = backend->Run();
     PublishStop(backend, first);
     bool alive = first.Alive();
@@ -494,6 +527,11 @@ const std::string& DebugSession::Output() const
 const std::string& DebugSession::Summary() const
 {
     return m_seen.summary;
+}
+
+const std::string& DebugSession::Problem() const
+{
+    return m_seen.problem;
 }
 
 const std::vector<DebugLocation>& DebugSession::Unverified() const

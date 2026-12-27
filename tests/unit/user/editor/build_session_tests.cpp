@@ -268,6 +268,7 @@ TEST_CASE("build session: cmake configures, builds, reports and cleans", "[edito
     CHECK(session.Output().find("-G Ninja -S " + folder + " -B " + folder + "/build") !=
           std::string::npos);
     CHECK(session.Output().find("$ ninja -C " + folder + "/build") != std::string::npos);
+    CHECK(session.Output().find("Configuration: Debug (build/)\n") != std::string::npos);
     REQUIRE(session.Diagnostics().size() == 1);
     CHECK(session.Diagnostics()[0].file == folder + "/main.cpp");
     CHECK(session.Diagnostics()[0].line == 4);

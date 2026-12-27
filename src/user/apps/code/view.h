@@ -16,6 +16,7 @@
 #include "user/ui/controls/activity_button.h"
 #include "user/ui/controls/button.h"
 #include "user/ui/controls/code_view.h"
+#include "user/ui/controls/combo_box.h"
 #include "user/ui/controls/doc_tab.h"
 #include "user/ui/controls/label.h"
 #include "user/ui/controls/list_view.h"
@@ -151,6 +152,12 @@ public:
     // The project's breakpoint file, `.code/breakpoints`.
     void LoadBreakpoints();
     void SaveBreakpoints() const;
+    // The Debug / Release choice of the project, stored in `.code/config`.
+    Editor::BuildConfig Config() const;
+    void SetConfig(Editor::BuildConfig config);
+    void SetConfigQuietly(Editor::BuildConfig config);
+    UI::ComboBox& ConfigBox();
+    UI::Label& ConfigLabel();
     UI::ListView& BookmarkList();
     void OpenBookmark(size_t row);
 
@@ -281,6 +288,9 @@ private:
     UI::Label* m_line_ending = nullptr;
     UI::Label* m_indent = nullptr;
     UI::Label* m_saved = nullptr;
+    UI::Label* m_config_label = nullptr;
+    UI::ComboBox* m_config_box = nullptr;
+    std::string m_config_hint;
     std::string m_shown_title;
     Pane m_pane = Pane::Code;
     std::vector<UI::ActivityButton*> m_activity;
@@ -321,6 +331,7 @@ private:
     std::unique_ptr<DebugPanel> m_debug;
     UI::Box* m_debug_body = nullptr;
     bool m_debug_pending = false;
+    std::string m_debug_hint;
     std::string m_execution_path;
     size_t m_execution_line = 0;
     UI::ListView* m_bookmark_list = nullptr;

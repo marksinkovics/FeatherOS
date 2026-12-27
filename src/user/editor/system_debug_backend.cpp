@@ -99,8 +99,8 @@ bool SystemDebugBackend::Launch(std::string* error)
     if (!has_lines)
     {
         std::lock_guard<std::mutex> guard(m_lock);
-        m_messages += "No line information in " + m_program +
-                      ": build with -g (CMake: -DCMAKE_BUILD_TYPE=Debug)\n";
+        m_messages += "no debug info in " + m_program +
+                      ": build is Release or lacks -g (CMake: -DCMAKE_BUILD_TYPE=Debug)\n";
     }
     int output[2];
     int input[2];

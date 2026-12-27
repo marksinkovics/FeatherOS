@@ -47,6 +47,8 @@ public:
     std::unique_ptr<UI::Box> BuildBody();
     void SetBackendFactory(BackendFactory factory);
 
+    // The line under the toolbar starts with this ("Debug configuration, build/hello").
+    void SetLaunchNote(const std::string& text);
     // Starts the program (stopping an earlier run); false with `*error` when it cannot.
     bool Begin(std::vector<std::string> argv, const std::string& folder, std::string* error);
     bool Restart(std::string* error);
@@ -105,6 +107,8 @@ private:
     UI::PushButton* m_restart = nullptr;
     UI::CheckBox* m_registers_toggle = nullptr;
     UI::Label* m_status = nullptr;
+    UI::Label* m_detail = nullptr;
+    std::string m_detail_prefix;
     UI::Label* m_variables_title = nullptr;
     UI::ListView* m_stack = nullptr;
     UI::ListView* m_variables = nullptr;

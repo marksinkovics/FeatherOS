@@ -82,6 +82,10 @@ std::unique_ptr<UI::Box> DebugPanel::BuildBody()
     m_status = status.get();
     toolbar->Add(std::move(status));
     body->Add(std::move(toolbar));
+    auto detail = std::make_unique<UI::Label>("", UI::TypeRole::Body);
+    detail->SetTone(UI::Tone::Muted);
+    m_detail = detail.get();
+    body->Add(std::move(detail));
 
     auto columns = std::make_unique<UI::Box>(Direction::Row);
     columns->SetLayout(grows);
@@ -161,6 +165,12 @@ std::unique_ptr<UI::Box> DebugPanel::BuildBody()
 void DebugPanel::SetBackendFactory(BackendFactory factory)
 {
     m_backend_factory = std::move(factory);
+}
+
+void DebugPanel::SetLaunchNote(const std::string& text)
+{
+    m_detail_prefix = text;
+    m_detail->SetText(text);
 }
 
 bool DebugPanel::Begin(std::vector<std::string> argv, const std::string& folder, std::string* error)
@@ -319,11 +329,25 @@ void DebugPanel::Refresh()
     std::string status = m_session.GetState() == Editor::DebugSession::State::Idle
                              ? std::string("Not running")
                              : m_session.Summary();
-    if (const size_t unset = m_session.Unverified().size(); unset != 0)
+    const size_t unset = m_session.Unverified().size();
+    if (unset != 0)
     {
         status += "  -  " + std::to_string(unset) + (unset == 1 ? " breakpoint" : " breakpoints") +
                   " not set (see Output)";
     }
+    std::string detail = m_detail_prefix;
+    const size_t wanted = m_session.Breakpoints().size();
+    if (m_session.GetState() != Editor::DebugSession::State::Idle)
+    {
+        detail += (detail.empty() ? "" : "  -  ") +
+                  std::to_string(wanted - std::min(wanted, unset)) + " of " +
+                  std::to_string(wanted) + (wanted == 1 ? " breakpoint" : " breakpoints") + " set";
+    }
+    if (!m_session.Problem().empty())
+    {
+        detail += (detail.empty() ? "" : "  -  ") + m_session.Problem();
+    }
+    m_detail->SetText(detail);
     m_status->SetText(status);
 }
 
