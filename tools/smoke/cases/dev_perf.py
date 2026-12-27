@@ -193,6 +193,9 @@ class UsbStickDevPerf(UsbStickDev):
             throttle += f",throttling.bps-write={write_rate}"
         if operations:
             throttle += f",throttling.iops-read={operations}"
+        write_operations = int(os.environ.get("PERF_STICK_WIOPS", 0))
+        if write_operations:
+            throttle += f",throttling.iops-write={write_operations}"
         return [
             "-device",
             "qemu-xhci,id=xhci",

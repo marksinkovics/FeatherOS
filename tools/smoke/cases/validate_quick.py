@@ -11,9 +11,18 @@ from smoke.cases.usb_stick import DEV_DONE
 from smoke.disk_checks import FindE2fsprogs
 from smoke.script import Lines, WaitFor
 
-# The quick run is meant to take well under 90 s on a throttled stick.
-QUICK_LIMIT_SECONDS = 90
-START = re.compile(r"^\[(\d+)/(\d+)\] (.+) \.\.\.\r?$", re.MULTILINE)
+# A slow stick: 8 MB/s and about 7 ms per read, 1.5 MB/s and 7 ms per write.
+SLOW_STICK = {
+    "PERF_STICK_BPS": "8000000",
+    "PERF_STICK_WBPS": "1500000",
+    "PERF_STICK_IOPS": "150",
+    "PERF_STICK_WIOPS": "150",
+}
+QUICK_LIMIT_SECONDS = 60
+START = re.compile(
+    r"^\[(\d+)/(\d+)\] (.+) \.\.\. \(total (\d+)s\)\r?$", re.MULTILINE
+)
+TOTAL = re.compile(r"^validate: .*, total (\d+) s\r?$", re.MULTILINE)
 RESULT = re.compile(
     r"^(PASS|FAIL|SKIP|TIMEOUT) +(\d+)s +(.+?)\r?$", re.MULTILINE
 )
@@ -25,6 +34,11 @@ class UsbStickValidateQuick(UsbStickDevPerf):
     file holds every step, and the whole run stays short."""
 
     passed = "ran validate quick on the stick with progress lines and a report"
+
+    def QemuArguments(self):
+        for name, value in SLOW_STICK.items():
+            os.environ.setdefault(name, value)
+        return super().QemuArguments()
 
     def Start(self):
         super().Start()
@@ -81,7 +95,7 @@ class UsbStickValidateQuick(UsbStickDevPerf):
             return f"the session did not finish{result.limit_note}"
         starts = START.findall(text)
         results = RESULT.findall(text)
-        if len(starts) < 8 or len(results) < len(starts):
+        if len(starts) < 10 or len(results) < len(starts):
             return (
                 f"{len(starts)} start lines and {len(results)} result lines"
                 f"{result.limit_note}"
@@ -94,7 +108,13 @@ class UsbStickValidateQuick(UsbStickDevPerf):
         report = text.split("cat /opt/work/validate-report.txt", 1)[-1]
         if report.count("\n=== ") < len(starts) or "\nPASS " not in report:
             return f"the report file lacks steps{result.limit_note}"
-        total = sum(int(seconds) for _, seconds, _ in results)
+        if (
+            "slowest:" not in text
+            or "first run reads the toolchain" not in text
+        ):
+            return f"no slowest steps or cold-read line{result.limit_note}"
+        found = TOTAL.findall(text)
+        total = int(found[-1]) if found else 10**6
         if total > QUICK_LIMIT_SECONDS:
             return f"quick took {total} s (limit {QUICK_LIMIT_SECONDS} s)"
         self.image.unlink(missing_ok=True)

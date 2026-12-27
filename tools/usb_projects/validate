@@ -1,7 +1,7 @@
 #!/bin/sh
-# usage: validate [quick|swift]   (default: every check; quick: tools, one C++ build, fdb, git; swift: Swift only)
-# A start line per step, then PASS/FAIL/SKIP/TIMEOUT with its time; REPORT grows after each step.
-# The per-step limit is the second argument or VALIDATE_STEP_LIMIT (default 300 s).
+# usage: validate [quick|swift]   (default: every check; quick: a health check that stays near 60 s on a slow stick; swift: Swift only)
+# A start line per step with the running total, then PASS/FAIL/SKIP/TIMEOUT with its time; REPORT grows after each step.
+# The per-step limit is the second argument or VALIDATE_STEP_LIMIT (default 300 s; quick: 20 s).
 MODE=${1:-full}
 SELF=$0
 case "$MODE" in
@@ -13,8 +13,13 @@ case "$MODE" in
 esac
 
 WORK=/opt/work
-TMPDIR=$WORK/tmp
 REPORT=$WORK/validate-report.txt
+# Control files and scratch go to the RAM root: every write to the stick's ext4 costs a journal commit.
+if [ -w /tmp ]; then
+    TMPDIR=/tmp
+else
+    TMPDIR=$WORK/tmp
+fi
 OUT=$TMPDIR/validate-out.txt
 TIMES=$TMPDIR/validate-times.txt
 SCRATCH=$TMPDIR/validate-scratch
@@ -26,7 +31,13 @@ DETAIL=
 STEP=0
 TOTAL=0
 COUNTING=
-STEP_LIMIT=${2:-${VALIDATE_STEP_LIMIT:-300}}
+if [ "$MODE" = quick ]; then
+    STEP_LIMIT=${2:-${VALIDATE_STEP_LIMIT:-20}}
+else
+    STEP_LIMIT=${2:-${VALIDATE_STEP_LIMIT:-300}}
+fi
+RUN_START=
+COLD=0
 HEARTBEAT=10
 DONE=$TMPDIR/validate-done.txt
 DETAILS=$TMPDIR/validate-detail.txt
@@ -57,15 +68,16 @@ kill_tree() {
 check() {
     name=$1
     limit=${3:-$STEP_LIMIT}
+    COLDSTEP=${4:-}
     STEP=$((STEP + 1))
     if [ -n "$COUNTING" ]; then
         return 0
     fi
     DETAIL=
-    printf '[%s/%s] %s ...\n' "$STEP" "$TOTAL" "$name"
-    echo "--- [$STEP/$TOTAL] $name: started" >>"$REPORT"
-    rm -f "$DONE" "$DETAILS"
     start=$(now)
+    printf '[%s/%s] %s ... (total %ss)\n' "$STEP" "$TOTAL" "$name" "$((start - RUN_START))"
+    echo "--- [$STEP/$TOTAL] $name: started, total $((start - RUN_START))s" >>"$REPORT"
+    rm -f "$DONE" "$DETAILS"
     sh "$SELF" __step "$2" >"$OUT" 2>&1 &
     pid=$!
     next=$HEARTBEAT
@@ -110,6 +122,9 @@ check() {
             ;;
     esac
     echo "$secs $name" >>"$TIMES"
+    if [ -n "$COLDSTEP" ]; then
+        COLD=$((COLD + secs))
+    fi
     printf '%s  %4ss  %s  %s\n' "$word" "$secs" "$name" "$DETAIL"
     echo "$word ${secs}s $name" >>"$REPORT"
     if [ "$word" != PASS ] && [ "$word" != SKIP ]; then
@@ -281,6 +296,25 @@ EOF
     ./rng | grep "ranges 56"
 }
 
+c_cc_version() {
+    cc --version | head -n 1
+}
+
+# One tiny file, no #include: the compiler starts and reads its own binary, but no headers or libraries.
+c_cc_syntax() {
+    cd "$SCRATCH" || return 1
+    echo 'int main() { return 0; }' >tiny.c
+    cc -fsyntax-only tiny.c
+}
+
+c_fdb_quick() {
+    cd "$SCRATCH" || return 1
+    printf 'break fdbtarget_inner\nrun\nbt\nquit\n' >dbg.cmd
+    fdb fdbtarget <dbg.cmd >dbg.out 2>&1
+    cat dbg.out
+    grep fdbtarget_inner dbg.out >/dev/null
+}
+
 c_fdb() {
     [ -x "$WORK/hello-cpp/build/hello" ] || return 1
     cd "$SCRATCH" || return 1
@@ -300,6 +334,13 @@ c_ssh_keygen() {
 c_clangd() {
     needs clangd || return 77
     clangd --version
+}
+
+c_git_quick() {
+    git --version || return 1
+    rm -rf "$SCRATCH/repo"
+    mkdir "$SCRATCH/repo" && cd "$SCRATCH/repo" || return 1
+    git init
 }
 
 c_git() {
@@ -323,6 +364,7 @@ if [ "$MODE" = __step ]; then
     exit 0
 fi
 
+RUN_START=$(now)
 mkdir -p "$TMPDIR" || exit 1
 rm -rf "$SCRATCH"
 mkdir -p "$SCRATCH"
@@ -335,7 +377,14 @@ steps() {
     check "/opt mount" c_opt
     check "tools on PATH" c_tools
 
-    if [ "$MODE" != swift ]; then
+    if [ "$MODE" = quick ]; then
+        check "cc --version" c_cc_version "" cold
+        check "cc -fsyntax-only (tiny file)" c_cc_syntax "" cold
+        check "fdb on fdbtarget" c_fdb_quick
+        check "ssh-keygen ed25519" c_ssh_keygen
+        check "clangd --version" c_clangd "" cold
+        check "git init" c_git_quick "" cold
+    elif [ "$MODE" != swift ]; then
         check "hello-cpp (make, run)" c_hello_cpp
         check "fdb on hello-cpp (-g)" c_fdb
         check "ssh-keygen ed25519" c_ssh_keygen
@@ -365,27 +414,46 @@ steps
 
 summary() {
     echo
-    echo "validate: $PASSED passed, $FAILED failed, $SKIPPED skipped"
+    echo "validate: $PASSED passed, $FAILED failed, $SKIPPED skipped, total $(($(now) - RUN_START)) s"
     echo "slowest:"
     sort -rn "$TIMES" | head -n 3 | sed 's/^/  /'
+    if [ "$COLD" -gt 0 ]; then
+        echo "first run reads the toolchain from the stick: ~$COLD s of this run; a second run is faster"
+    fi
+}
+
+# Copies the report to the stick's log partition (the fat16 one holding featheros-log), as hwreport does.
+copy_report() {
+    # shellcheck disable=SC2013
+    for part in $(awk '$4 == "fat16" {print $1}' /proc/partitions); do
+        dir=/tmp/featherlog
+        mkdir -p "$dir"
+        mount -r -t fat16 "$part" "$dir" >/dev/null 2>&1 || continue
+        if [ -f "$dir/featheros-log" ]; then
+            umount "$dir" >/dev/null 2>&1
+            mount -t fat16 "$part" "$dir" >/dev/null 2>&1 || continue
+            mkdir -p "$dir/logs" 2>/dev/null
+            if cp "$REPORT" "$dir/logs/validate-report.txt" 2>/dev/null; then
+                sync
+                umount "$dir" >/dev/null 2>&1
+                echo "$part:logs/validate-report.txt"
+                return 0
+            fi
+        fi
+        umount "$dir" >/dev/null 2>&1
+    done
+    return 1
 }
 
 summary >"$OUT"
 cat "$OUT"
 cat "$OUT" >>"$REPORT"
 
-copied=
-logdir=$(awk '$3 == "fat16" || $3 == "vfat" {print $2}' /proc/mounts | head -n 1)
-if [ -n "$logdir" ] && [ -d "$logdir" ]; then
-    mkdir -p "$logdir/logs" 2>/dev/null
-    if cp "$REPORT" "$logdir/logs/validate-report.txt" 2>/dev/null; then
-        copied=$logdir/logs/validate-report.txt
-    fi
-fi
+copied=$(copy_report)
 echo "report: $REPORT"
 if [ -n "$copied" ]; then
-    echo "copied to: $copied"
+    echo "copied to the log partition: $copied"
 else
-    echo "FEATHERLOG is not mounted here (or not writable): run 'sudo hwreport --save' to save the logs to it, then send logs/ and $REPORT"
+    echo "no log partition (fat16 with featheros-log) writable here: run 'sudo hwreport --save' to save the logs, then send logs/ and $REPORT"
 fi
 [ "$FAILED" -eq 0 ]

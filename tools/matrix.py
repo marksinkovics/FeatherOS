@@ -1035,8 +1035,8 @@ CASES = [
         USB_STICK_PART="devperf",
         QEMU_MEMORY="8G",
     ),
-    # `validate quick` on a throttled dev stick: progress lines, an
-    # incremental report, under 90 s (PERF_STICK_IMAGE: a dev stick).
+    # `validate quick` on a slow throttled dev stick: progress lines, an
+    # incremental report, under 60 s (PERF_STICK_IMAGE: a dev stick).
     Case(
         "910_x86_64_validate_quick",
         "x86_64",
