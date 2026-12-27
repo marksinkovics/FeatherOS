@@ -86,6 +86,9 @@ public:
     const std::string& Summary() const;
     bool Exited() const;
     uint64_t ExitStatus() const;
+    // Breakpoints the debugger could not place in this run (no line information, no code on the
+    // line); the reason is in Output.
+    const std::vector<DebugLocation>& Unverified() const;
     // Bumped by every stop and every start.
     uint64_t Generation() const;
 
@@ -118,6 +121,7 @@ private:
         std::vector<DebugRegister> registers;
         std::string summary;
         std::string notes;
+        std::vector<DebugLocation> unverified;
         bool exited = false;
         uint64_t status = 0;
         uint64_t generation = 0;
@@ -128,6 +132,7 @@ private:
     void Execute(DebugBackend* backend, const Command& command, bool* alive);
     void PublishStop(DebugBackend* backend, const DebugEvent& event);
     void Note(const std::string& text);
+    void MarkUnverified(const DebugLocation& where, bool unverified);
     void Post(Command command);
     bool Resume(Command::Kind kind);
     void Join();

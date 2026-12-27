@@ -72,6 +72,7 @@ class CodeCmake(Case):
         project.mkdir(parents=True)
         for name in FILES:
             shutil.copy(SOURCE / name, project / name)
+        self.Extra(project)
         shutil.copytree(share, self.staging / "share")
         toolchain_disk.BuildDisk(
             self.image,
@@ -83,6 +84,9 @@ class CodeCmake(Case):
             clang_headers=TOOLS.parent / "deps/llvm/clang/lib/Headers",
             dev_ux=self.args.arch,
         )
+
+    def Extra(self, project):
+        pass
 
     def Stop(self):
         self.image.unlink(missing_ok=True)

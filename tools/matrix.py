@@ -77,6 +77,7 @@ TOGGLES = (
     "CODE_LSP_TEST",
     "CODE_CMAKE_TEST",
     "CODE_DEBUG_TEST",
+    "CODE_DEBUG_CPP_TEST",
     "DEV_UX_TEST",
     "BINTOOLS_TEST",
     "CODE_EDITOR_TEST",
@@ -996,6 +997,7 @@ CASES = [
     # code editor: the in-process debugger, x86-64 only (the debug
     # reader on the device is checked there).
     Case("906_x86_64_code_debug", "x86_64", CODE_DEBUG_TEST=ON),
+    Case("908_x86_64_code_debug_cpp", "x86_64", CODE_DEBUG_CPP_TEST=ON),
     *Both(808, "code_check", CODE_CHECK_TEST=ON),
     # clang from that disk (L2).
     *Both(612, "clang", CLANG_TEST=ON),
@@ -1400,6 +1402,12 @@ LLVM_TOOL_ACTIONS = (
     ("CODE_DEBUG_TEST", "lld"),
     ("CODE_DEBUG_TEST", "llvm-tools"),
     ("CODE_DEBUG_TEST", "ninja"),
+    ("CODE_DEBUG_CPP_TEST", "sdk"),
+    ("CODE_DEBUG_CPP_TEST", "clang"),
+    ("CODE_DEBUG_CPP_TEST", "lld"),
+    ("CODE_DEBUG_CPP_TEST", "llvm-tools"),
+    ("CODE_DEBUG_CPP_TEST", "ninja"),
+    ("CODE_DEBUG_CPP_TEST", "cmake"),
     ("CODE_CMAKE_TEST", "sdk"),
     ("CODE_CMAKE_TEST", "clang"),
     ("CODE_CMAKE_TEST", "lld"),

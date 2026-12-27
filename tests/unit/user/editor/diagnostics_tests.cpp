@@ -188,7 +188,11 @@ TEST_CASE("builder: backend detection order", "[editor][builder]")
     CHECK(p.Runnable());
     CHECK(p.Chip() == "cmake . CMakeLists.txt");
     CHECK(p.prepare ==
-          std::vector<std::string>{"cmake", "-G", "Ninja", "-S", "/p", "-B", "/p/build"});
+          std::vector<std::string>{"cmake", "-G", "Ninja", "-S", "/p", "-B", "/p/build",
+                                   "-DCMAKE_BUILD_TYPE=Debug",
+                                   "-DCMAKE_C_FLAGS_DEBUG=-O0 -g -fno-omit-frame-pointer",
+                                   "-DCMAKE_CXX_FLAGS_DEBUG=-O0 -g "
+                                   "-fno-omit-frame-pointer"});
     CHECK(p.argv == std::vector<std::string>{"ninja", "-C", "/p/build"});
     CHECK(p.directory == "/p/build");
     CHECK(p.clean_path == "/p/build");
@@ -216,6 +220,37 @@ TEST_CASE("builder: cmake configures once and again when CMakeLists.txt is newer
     p = DetectBackend("/p", exists, is_newer);
     CHECK_FALSE(p.prepare.empty());
     CHECK(DetectBackend("/p", exists).prepare.empty());
+}
+
+TEST_CASE("builder: cmake configures a debug build, also over an untyped cache",
+          "[editor][builder]")
+{
+    std::set<std::string> files{"/p/CMakeLists.txt"};
+    auto exists = [&](const std::string& path) { return files.count(path) != 0; };
+    std::string cache = "\nCMAKE_BUILD_TYPE:STRING=\n";
+    auto read = [&](const std::string& path, std::string* text)
+    {
+        if (path != "/p/build/CMakeCache.txt")
+        {
+            return false;
+        }
+        *text = cache;
+        return true;
+    };
+    const auto debug = [](const BuildPlan& p)
+    {
+        return std::find(p.prepare.begin(), p.prepare.end(), "-DCMAKE_BUILD_TYPE=Debug") !=
+               p.prepare.end();
+    };
+    CHECK(debug(DetectBackend("/p", exists, {}, read)));
+    files.insert("/p/build/build.ninja");
+    CHECK(debug(DetectBackend("/p", exists, {}, read)));
+    cache = "\nCMAKE_BUILD_TYPE:STRING=Debug\nCMAKE_CXX_FLAGS_DEBUG:STRING=-g\n";
+    CHECK(debug(DetectBackend("/p", exists, {}, read)));
+    cache = "\nCMAKE_BUILD_TYPE:STRING=Debug\nCMAKE_CXX_FLAGS_DEBUG:STRING=-O0 -g\n";
+    CHECK(DetectBackend("/p", exists, {}, read).prepare.empty());
+    cache = "\nCMAKE_BUILD_TYPE:STRING=Release\n";
+    CHECK(DetectBackend("/p", exists, {}, read).prepare.empty());
 }
 
 TEST_CASE("builder: run target of a cmake project", "[editor][builder]")

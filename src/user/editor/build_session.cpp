@@ -27,7 +27,7 @@ BuildSession::BuildSession(ExistsFn exists, ReadFn read, NewerFn newer)
 void BuildSession::SetFolder(const std::string& folder)
 {
     m_folder = folder;
-    m_plan = DetectBackend(folder, m_exists, m_newer);
+    m_plan = DetectBackend(folder, m_exists, m_newer, m_read);
 }
 
 const std::string& BuildSession::Folder() const
@@ -71,7 +71,7 @@ bool BuildSession::Start(bool then_run, uint64_t now_ms, std::vector<std::string
     {
         return false;
     }
-    m_plan = DetectBackend(m_folder, m_exists, m_newer);
+    m_plan = DetectBackend(m_folder, m_exists, m_newer, m_read);
     Reset(now_ms);
     m_then_run = then_run;
     m_run_prefix = std::move(run_prefix);
@@ -153,7 +153,7 @@ bool BuildSession::Clean(uint64_t now_ms)
     {
         return false;
     }
-    m_plan = DetectBackend(m_folder, m_exists, m_newer);
+    m_plan = DetectBackend(m_folder, m_exists, m_newer, m_read);
     Reset(now_ms);
     m_then_run = false;
     if (m_plan.clean_path.empty() && !m_plan.clean_argv.empty())

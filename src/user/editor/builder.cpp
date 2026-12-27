@@ -155,7 +155,8 @@ std::string BuildPlan::Chip() const
     return Runnable() ? name + " . " + file : note;
 }
 
-BuildPlan DetectBackend(const std::string& folder, const ExistsFn& exists, const NewerFn& newer)
+BuildPlan DetectBackend(const std::string& folder, const ExistsFn& exists, const NewerFn& newer,
+                        const ReadFn& read)
 {
     BuildPlan plan;
     auto has = [&](const char* name) { return exists(Child(folder, name)); };
@@ -192,9 +193,23 @@ BuildPlan DetectBackend(const std::string& folder, const ExistsFn& exists, const
         plan.directory = build;
         plan.clean_path = build;
         const bool configured = exists(build + "/build.ninja");
-        if (!configured || (newer && newer(folder + "/CMakeLists.txt", build + "/build.ninja")))
+        std::string cache;
+        const bool untyped =
+            configured && read && read(build + "/CMakeCache.txt", &cache) &&
+            (cache.find("\nCMAKE_BUILD_TYPE:STRING=\n") != std::string::npos ||
+             cache.find("\nCMAKE_CXX_FLAGS_DEBUG:STRING=-g\n") != std::string::npos);
+        if (!configured || untyped ||
+            (newer && newer(folder + "/CMakeLists.txt", build + "/build.ninja")))
         {
             plan.prepare = {"cmake", "-G", "Ninja", "-S", folder, "-B", build};
+            if (!configured || untyped)
+            {
+                // The device's compiler config defaults to -O1, which folds locals away and
+                // drops lines; -O0 is not the CMake default for Debug.
+                plan.prepare.push_back("-DCMAKE_BUILD_TYPE=Debug");
+                plan.prepare.push_back("-DCMAKE_C_FLAGS_DEBUG=-O0 -g -fno-omit-frame-pointer");
+                plan.prepare.push_back("-DCMAKE_CXX_FLAGS_DEBUG=-O0 -g -fno-omit-frame-pointer");
+            }
         }
     }
     else

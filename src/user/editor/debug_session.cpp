@@ -239,6 +239,22 @@ void DebugSession::Note(const std::string& text)
     ++m_shared.generation;
 }
 
+void DebugSession::MarkUnverified(const DebugLocation& where, bool unverified)
+{
+    std::lock_guard<std::mutex> guard(m_lock);
+    auto& list = m_shared.unverified;
+    const auto found = std::find(list.begin(), list.end(), where);
+    if (unverified && found == list.end())
+    {
+        list.push_back(where);
+    }
+    else if (!unverified && found != list.end())
+    {
+        list.erase(found);
+    }
+    ++m_shared.generation;
+}
+
 void DebugSession::PublishStop(DebugBackend* backend, const DebugEvent& event)
 {
     Published next;
@@ -285,6 +301,7 @@ void DebugSession::PublishStop(DebugBackend* backend, const DebugEvent& event)
     const std::string messages = backend->TakeMessages();
     std::lock_guard<std::mutex> guard(m_lock);
     next.notes = std::move(m_shared.notes);
+    next.unverified = std::move(m_shared.unverified);
     if (!event.Alive() && !messages.empty())
     {
         next.notes += messages;
@@ -303,9 +320,15 @@ void DebugSession::Execute(DebugBackend* backend, const Command& command, bool* 
         if (!backend->SetBreakpoint(command.where.file, command.where.line + 1, &error))
         {
             Note("Breakpoint " + Where(command.where) + " not set: " + error + "\n");
+            MarkUnverified(command.where, true);
+        }
+        else
+        {
+            MarkUnverified(command.where, false);
         }
         return;
     case Command::Kind::ClearBreakpoint:
+        MarkUnverified(command.where, false);
         backend->ClearBreakpoint(command.where.file, command.where.line + 1);
         return;
     case Command::Kind::Select:
@@ -375,6 +398,7 @@ void DebugSession::Work(DebugBackend* backend, const std::vector<DebugLocation>&
         if (!backend->SetBreakpoint(where.file, where.line + 1, &error))
         {
             Note("Breakpoint " + Where(where) + " not set: " + error + "\n");
+            MarkUnverified(where, true);
         }
     }
     const DebugEvent first = backend->Run();
@@ -470,6 +494,11 @@ const std::string& DebugSession::Output() const
 const std::string& DebugSession::Summary() const
 {
     return m_seen.summary;
+}
+
+const std::vector<DebugLocation>& DebugSession::Unverified() const
+{
+    return m_seen.unverified;
 }
 
 bool DebugSession::Exited() const

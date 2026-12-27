@@ -96,6 +96,12 @@ bool SystemDebugBackend::Launch(std::string* error)
         m_messages += "No symbols in " + m_program + "\n";
     }
     const bool has_lines = m_dwarf.Load(std::move(image));
+    if (!has_lines)
+    {
+        std::lock_guard<std::mutex> guard(m_lock);
+        m_messages += "No line information in " + m_program +
+                      ": build with -g (CMake: -DCMAKE_BUILD_TYPE=Debug)\n";
+    }
     int output[2];
     int input[2];
     if (pipe(output) != 0)

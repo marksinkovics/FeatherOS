@@ -50,8 +50,10 @@ using NewerFn = std::function<bool(const std::string& path, const std::string& o
 
 // build.ninja, then Makefile, feather.build, CMakeLists.txt. A CMake project configures into
 // `build/` when that has no build.ninja or `newer` says CMakeLists.txt is newer than it.
+// A configure passes -DCMAKE_BUILD_TYPE=Debug (no type means no -g, so nothing to debug), and
+// `read` lets an existing build folder whose cache has an empty type be configured again.
 BuildPlan DetectBackend(const std::string& folder, const ExistsFn& exists,
-                        const NewerFn& newer = {});
+                        const NewerFn& newer = {}, const ReadFn& read = {});
 
 struct RunTarget
 {

@@ -365,6 +365,12 @@ TEST_CASE("a breakpoint without code and a failed launch are reported", "[debug-
         REQUIRE(f.session.Start(&error));
         REQUIRE(f.Settle(DebugSession::State::Stopped));
         CHECK(f.session.Output().find("not set") != std::string::npos);
+        REQUIRE(f.session.Unverified().size() == 1);
+        CHECK(f.session.Unverified()[0].line == 998);
+        f.session.SetBreakpoints({{"/p/a.cpp", 4}});
+        REQUIRE(f.Wait([&] { return f.session.Unverified().size() == 1; }));
+        f.session.SetBreakpoints({});
+        REQUIRE(f.Wait([&] { return f.session.Unverified().empty(); }));
     }
     Fixture g;
     g.fail = true;

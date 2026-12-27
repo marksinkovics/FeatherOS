@@ -316,9 +316,15 @@ void DebugPanel::Refresh()
     m_was_stopped = stopped;
     FillOutput();
     UpdateButtons();
-    m_status->SetText(m_session.GetState() == Editor::DebugSession::State::Idle
-                          ? std::string("Not running")
-                          : m_session.Summary());
+    std::string status = m_session.GetState() == Editor::DebugSession::State::Idle
+                             ? std::string("Not running")
+                             : m_session.Summary();
+    if (const size_t unset = m_session.Unverified().size(); unset != 0)
+    {
+        status += "  -  " + std::to_string(unset) + (unset == 1 ? " breakpoint" : " breakpoints") +
+                  " not set (see Output)";
+    }
+    m_status->SetText(status);
 }
 
 void DebugPanel::FillStack()
