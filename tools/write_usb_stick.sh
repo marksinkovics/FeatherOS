@@ -210,6 +210,27 @@ for r in runs:
 PY
 }
 
+# One open for all runs: closing a written disk makes macOS remount its volumes, and the next open fails.
+write_runs() {
+    priv python3 -I - "$image" "/dev/r$disk" "$1" "$2" <<'PY'
+import os, sys
+img, dev, start, runs = sys.argv[1], sys.argv[2], int(sys.argv[3]) * 512, sys.argv[4]
+chunk = 1 << 20
+with open(img, "rb") as a:
+    fd = os.open(dev, os.O_WRONLY)
+    for line in runs.splitlines():
+        first, count = map(int, line.split())
+        for i in range(first, first + count):
+            a.seek(start + i * chunk)
+            try:
+                if os.pwrite(fd, a.read(chunk), start + i * chunk) != chunk:
+                    sys.exit(f"short write at chunk {i}")
+            except OSError as e:
+                sys.exit(f"chunk {i}: {e.strerror}")
+    os.close(fd)
+PY
+}
+
 cleanup() {
     set +e
     [ -z "$stick_mnt" ] || priv diskutil unmount "$stick_mnt" >/dev/null 2>&1
@@ -338,11 +359,8 @@ update_tools() {
         die "no terminal to confirm on"
     fi
     [ "$answer" = "overwrite tools" ] || die "cancelled"
-    while read -r first n; do
-        [ -n "$first" ] || continue
-        priv dd if="$image" of="/dev/r$disk" bs=1m skip=$((start / 2048 + first)) seek=$((start / 2048 + first)) \
-            count="$n" conv=notrunc 2>/dev/null || die "write failed at chunk $first"
-    done <<<"$runs"
+    diskutil unmountDisk "/dev/$disk" >/dev/null || die "cannot unmount $disk"
+    write_runs "$start" "$runs" || die "write failed; partition 3 is incomplete, run the same command again"
     sync
     [ -z "$(tools_runs "$start" "$size")" ] || die "partition 3 still differs after the write"
     echo "Partition 3 updated and verified."
