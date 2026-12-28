@@ -54,6 +54,7 @@ TOGGLES = (
     "SWIFT_MACRO_DEVICE_TEST",
     "SWIFT_INTEROP_TEST",
     "SWIFT_GUI_DEVICE_TEST",
+    "CODE_SWIFT_UI_TEST",
     "SWIFT_GAPS_TEST",
     "SWIFT_TOOLKIT_DIRECT_TEST",
     "SWIFT_PACKAGE_TEST",
@@ -1006,6 +1007,7 @@ CASES = [
         "913_x86_64_code_debug_release", "x86_64", CODE_DEBUG_RELEASE_TEST=ON
     ),
     Case("914_x86_64_code_debug_step", "x86_64", CODE_DEBUG_STEP_TEST=ON),
+    Case("917_x86_64_code_swift_ui", "x86_64", CODE_SWIFT_UI_TEST=ON),
     *Both(808, "code_check", CODE_CHECK_TEST=ON),
     # clang from that disk (L2).
     *Both(612, "clang", CLANG_TEST=ON),
@@ -1390,6 +1392,10 @@ LLVM_TOOL_ACTIONS = (
     ("SWIFT_GUI_DEVICE_TEST", "lld"),
     ("SWIFT_GUI_DEVICE_TEST", "swift-frontend"),
     ("SWIFT_GUI_DEVICE_TEST", "sdk"),
+    ("CODE_SWIFT_UI_TEST", "lld"),
+    ("CODE_SWIFT_UI_TEST", "swift-frontend"),
+    ("CODE_SWIFT_UI_TEST", "sdk"),
+    ("CODE_SWIFT_UI_TEST", "ninja"),
     ("SWIFT_GAPS_TEST", "lld"),
     ("SWIFT_GAPS_TEST", "swift-frontend"),
     ("SWIFT_TOOLKIT_DIRECT_TEST", "lld"),

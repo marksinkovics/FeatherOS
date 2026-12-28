@@ -32,6 +32,8 @@ public:
     bool Running() const;
     // The exit status, or -1 for a child that was killed or did not exit normally.
     int ExitStatus() const;
+    // The signal that killed the child, or 0.
+    int TermSignal() const;
     void Kill();
 
 private:
@@ -41,6 +43,7 @@ private:
     int m_output = -1;
     pid_t m_child = 0;
     int m_status = -1;
+    int m_signal = 0;
 };
 
 } // namespace FeatherOS::Editor

@@ -142,6 +142,7 @@ bool ProcessRun::Start(const std::vector<std::string>& argv, const std::string& 
     m_output = output[0];
     m_child = child;
     m_status = -1;
+    m_signal = 0;
     return true;
 }
 
@@ -174,6 +175,7 @@ bool ProcessRun::Poll(std::string* output)
     }
     Drain(output);
     m_status = done > 0 && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    m_signal = done > 0 && WIFSIGNALED(status) ? WTERMSIG(status) : 0;
     m_child = 0;
     Close();
     return false;
@@ -187,6 +189,11 @@ bool ProcessRun::Running() const
 int ProcessRun::ExitStatus() const
 {
     return m_status;
+}
+
+int ProcessRun::TermSignal() const
+{
+    return m_signal;
 }
 
 void ProcessRun::Kill()

@@ -31,9 +31,19 @@ public:
     {
         return symbols_.size();
     }
+    // Symbols left out because the table holds at most MaximumSymbols: a Swift GUI program has
+    // hundreds of thousands of long mangled names, more than the editor's default page limit
+    // holds (the unbounded table made `operator new` abort). Names are cut at MaximumNameLength.
+    size_t Dropped() const
+    {
+        return dropped_;
+    }
+    static constexpr size_t MaximumSymbols = 100000;
+    static constexpr size_t MaximumNameLength = 96;
 
 private:
     std::vector<Symbol> symbols_;
+    size_t dropped_ = 0;
 };
 
 } // namespace FeatherOS::Debug

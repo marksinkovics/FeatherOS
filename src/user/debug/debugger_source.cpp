@@ -197,6 +197,13 @@ bool Debugger::ParseLineLocation(const std::string& text, LineLocation* location
     if (!dwarf_->FindLine(file, line, location))
     {
         *error = "No line " + std::to_string(line) + " in file \"" + file + "\".";
+        uint32_t first = 0;
+        uint32_t last = 0;
+        const size_t rows = dwarf_->FileRows(file, &first, &last);
+        *error += rows == 0 ? " The debug info has " + std::to_string(dwarf_->RowCount()) +
+                                  " line rows and none for that file."
+                            : " Code on lines " + std::to_string(first) + " to " +
+                                  std::to_string(last) + " (" + std::to_string(rows) + " rows).";
         location->address = 0;
     }
     return true;

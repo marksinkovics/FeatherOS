@@ -1206,6 +1206,35 @@ const std::string& DwarfInfo::FilePath(uint32_t file) const
     return file < files_.size() ? files_[file] : empty;
 }
 
+size_t DwarfInfo::FileRows(const std::string& file, uint32_t* first, uint32_t* last) const
+{
+    const bool has_directory = file.find('/') != std::string::npos;
+    size_t count = 0;
+    *first = UINT32_MAX;
+    *last = 0;
+    for (const Row& row : rows_)
+    {
+        if (row.end || !row.statement || row.file >= files_.size())
+        {
+            continue;
+        }
+        const std::string& path = files_[row.file];
+        const bool match =
+            has_directory ? path == file ||
+                                (path.size() > file.size() &&
+                                 path.compare(path.size() - file.size(), file.size(), file) == 0 &&
+                                 path[path.size() - file.size() - 1] == '/')
+                          : BaseName(path) == file;
+        if (match)
+        {
+            ++count;
+            *first = std::min(*first, row.line);
+            *last = std::max(*last, row.line);
+        }
+    }
+    return count;
+}
+
 bool DwarfInfo::FindLine(const std::string& file, uint32_t line, LineLocation* location) const
 {
     const bool has_directory = file.find('/') != std::string::npos;

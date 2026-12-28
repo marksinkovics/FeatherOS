@@ -189,6 +189,27 @@ TEST_CASE("debugger: the symbol table reads function symbols from a .symtab", "[
     CHECK(table.Lookup(0x110)->name == "alpha");
 }
 
+TEST_CASE("debugger: the symbol table caps its size and cuts long names", "[debugger]")
+{
+    std::vector<std::pair<std::string, uint64_t>> functions;
+    const size_t total = SymbolTable::MaximumSymbols + 25;
+    for (size_t index = 0; index < total; ++index)
+    {
+        functions.push_back({std::string(200, 'x'), 0x100 + index * 0x10});
+    }
+    const auto image = MakeElf(functions);
+    SymbolTable table;
+    REQUIRE(table.Load(image.data(), image.size()));
+    CHECK(table.Count() == SymbolTable::MaximumSymbols);
+    CHECK(table.Dropped() == 25);
+    REQUIRE(table.Lookup(0x108) != nullptr);
+    CHECK(table.Lookup(0x108)->name.size() == SymbolTable::MaximumNameLength);
+
+    const auto small = MakeElf({{"alpha", 0x100}});
+    REQUIRE(table.Load(small.data(), small.size()));
+    CHECK(table.Dropped() == 0);
+}
+
 TEST_CASE("debugger: a file that is not ELF64 does not load", "[debugger]")
 {
     SymbolTable table;

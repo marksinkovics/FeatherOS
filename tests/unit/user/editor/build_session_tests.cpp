@@ -191,6 +191,31 @@ TEST_CASE("build session: run after a build, and no run target", "[editor][build
     rmdir(folder.c_str());
 }
 
+TEST_CASE("build session: a run target killed by a signal is reported", "[editor][build]")
+{
+    if (!HasMake())
+    {
+        SKIP("no make on this host");
+    }
+    const std::string folder = TempFolder();
+    Write(folder + "/Makefile", "all:\n\t@echo built\n");
+    mkdir((folder + "/.code").c_str(), 0755);
+    Write(folder + "/crash.sh", "#!/bin/sh\nkill -SEGV $$\n");
+    chmod((folder + "/crash.sh").c_str(), 0755);
+    Write(folder + "/.code/run", "./crash.sh\n");
+    BuildSession session(Exists, Read);
+    session.SetFolder(folder);
+    REQUIRE(session.Start(true, 0));
+    Pump(session);
+    CHECK(session.GetState() == BuildSession::State::Failed);
+    CHECK(session.Output().find("exited with signal") != std::string::npos);
+    unlink((folder + "/crash.sh").c_str());
+    unlink((folder + "/.code/run").c_str());
+    rmdir((folder + "/.code").c_str());
+    unlink((folder + "/Makefile").c_str());
+    rmdir(folder.c_str());
+}
+
 TEST_CASE("build session: a run prefix wraps the run target's command line", "[editor][build]")
 {
     if (!HasMake())

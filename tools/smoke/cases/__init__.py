@@ -25,6 +25,7 @@ from smoke.cases.code_debug import (
 )
 from smoke.cases.code_editor import CodeEditor
 from smoke.cases.code_lsp import CodeLsp
+from smoke.cases.code_swift_ui import CodeSwiftUi
 from smoke.cases.compositor import Compositor
 from smoke.cases.compositor_hostile import CompositorHostile
 from smoke.cases.compositor_stats import CompositorStats
@@ -481,6 +482,11 @@ SWITCHES = {
         CodeDebugRelease,
         "Select Release in the code editor, build it into build-release, "
         "then Debug builds the Debug configuration and stops at a breakpoint",
+    ),
+    "code-swift-ui": (
+        CodeSwiftUi,
+        "Build hello-ui-swift in the code editor with ninja and "
+        "swift-frontend, run it as a window and start it under Debug",
     ),
     "code-debug-step": (
         CodeDebugStep,

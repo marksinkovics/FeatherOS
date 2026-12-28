@@ -127,6 +127,12 @@ public:
     bool LineRange(uint64_t pc, LineInfo* info) const;
     // The first statement row of a file and line, or of the next line that has code.
     bool FindLine(const std::string& file, uint32_t line, LineLocation* location) const;
+    // The statement rows of a file (same matching as FindLine): their number and line range.
+    size_t FileRows(const std::string& file, uint32_t* first, uint32_t* last) const;
+    size_t RowCount() const
+    {
+        return rows_.size();
+    }
     const std::string& FilePath(uint32_t file) const;
     static std::string BaseName(const std::string& path);
 

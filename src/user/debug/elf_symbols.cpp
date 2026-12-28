@@ -65,6 +65,7 @@ bool Inside(uint64_t offset, uint64_t length, size_t size)
 bool SymbolTable::Load(const uint8_t* image, size_t size)
 {
     symbols_.clear();
+    dropped_ = 0;
     Header header;
     if (size < sizeof(header))
     {
@@ -102,21 +103,33 @@ bool SymbolTable::Load(const uint8_t* image, size_t size)
         {
             return false;
         }
-        for (uint64_t at = 0; at + sizeof(RawSymbol) <= section.size; at += sizeof(RawSymbol))
+        // Functions first, so the cap drops data labels before code.
+        for (const bool functions : {true, false})
         {
-            RawSymbol raw;
-            memcpy(&raw, image + section.offset + at, sizeof(raw));
-            const uint8_t type = raw.info & 0xF;
-            if (raw.section == 0 || raw.name >= strings.size ||
-                (type != SymbolFunction && !(type == SymbolNoType && raw.size != 0)))
+            for (uint64_t at = 0; at + sizeof(RawSymbol) <= section.size; at += sizeof(RawSymbol))
             {
-                continue;
+                RawSymbol raw;
+                memcpy(&raw, image + section.offset + at, sizeof(raw));
+                const uint8_t type = raw.info & 0xF;
+                if (raw.section == 0 || raw.name >= strings.size ||
+                    (type != SymbolFunction && !(type == SymbolNoType && raw.size != 0)) ||
+                    (type == SymbolFunction) != functions)
+                {
+                    continue;
+                }
+                if (symbols_.size() >= MaximumSymbols)
+                {
+                    ++dropped_;
+                    continue;
+                }
+                const char* text = reinterpret_cast<const char*>(image + strings.offset) + raw.name;
+                const size_t length =
+                    strnlen(text, std::min<size_t>(strings.size - raw.name, MaximumNameLength));
+                symbols_.push_back({std::string(text, length), raw.value, raw.size});
             }
-            const char* text = reinterpret_cast<const char*>(image + strings.offset) + raw.name;
-            const size_t length = strnlen(text, strings.size - raw.name);
-            symbols_.push_back({std::string(text, length), raw.value, raw.size});
         }
     }
+    symbols_.shrink_to_fit();
     std::stable_sort(symbols_.begin(), symbols_.end(), [](const Symbol& left, const Symbol& right)
                      { return left.address < right.address; });
     return true;

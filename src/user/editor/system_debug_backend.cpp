@@ -1,5 +1,6 @@
 #include "system_debug_backend.h"
 
+#include <algorithm>
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -19,6 +20,11 @@ bool ReadFile(const std::string& path, std::vector<uint8_t>* contents)
     if (file < 0)
     {
         return false;
+    }
+    struct stat info;
+    if (fstat(file, &info) == 0 && info.st_size > 0)
+    {
+        contents->reserve(std::min<size_t>(static_cast<size_t>(info.st_size), MaximumProgramBytes));
     }
     uint8_t chunk[16384];
     ssize_t count;
@@ -94,6 +100,13 @@ bool SystemDebugBackend::Launch(std::string* error)
     {
         std::lock_guard<std::mutex> guard(m_lock);
         m_messages += "No symbols in " + m_program + "\n";
+    }
+    else if (m_symbols.Dropped() != 0)
+    {
+        std::lock_guard<std::mutex> guard(m_lock);
+        m_messages += "symbols truncated: kept " + std::to_string(m_symbols.Count()) +
+                      ", left out " + std::to_string(m_symbols.Dropped()) + " of " + m_program +
+                      " (function names in the call stack may be missing)\n";
     }
     const bool has_lines = m_dwarf.Load(std::move(image));
     if (!has_lines)

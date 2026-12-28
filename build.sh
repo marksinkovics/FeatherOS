@@ -117,6 +117,7 @@ _usage() {
     printf 'CODE_CMAKE_TEST=ON runs a CMake project from the code editor on the device: configure with cmake -G Ninja, build with ninja, run the first executable target.\n'
     printf 'CODE_DEBUG_CPP_TEST=ON debugs a CMake C++ project inside the code editor on the device: Debug configures with -DCMAKE_BUILD_TYPE=Debug, builds, and stops at a gutter breakpoint from .code/breakpoints.\n'
     printf 'CODE_DEBUG_CLICK_TEST=ON debugs the CMake C++ project after a Clean with a breakpoint set by a real gutter click.\n'
+    printf 'CODE_SWIFT_UI_TEST=ON builds hello-ui-swift in the code editor with ninja and swift-frontend, runs it as a window and starts it under Debug (x86-64).\n'
     printf 'CODE_DEBUG_STEP_TEST=ON steps through hello-cpp in the code editor: Step Over line by line (over libc++ calls and a loop), Step Into, Finish, Continue.\n'
     printf 'CODE_DEBUG_RELEASE_TEST=ON selects Release in the code editor, builds into build-release/ and checks that Debug still builds the Debug configuration and stops at a gutter breakpoint.\n'
     printf 'CODE_DEBUG_TEST=ON debugs a C project inside the code editor on the device: a breakpoint from .code/breakpoints, the Debug tab with call stack and locals, step over, continue to the exit status.\n'
@@ -1649,6 +1650,9 @@ smoke_test() {
     if _is_on "${SWIFT_GUI_DEVICE_TEST:-OFF}"; then
         smoke_args+=(--expect-swiftguidevice)
     fi
+    if _is_on "${CODE_SWIFT_UI_TEST:-OFF}"; then
+        smoke_args+=(--expect-code-swift-ui)
+    fi
     if _is_on "${SWIFT_GAPS_TEST:-OFF}"; then
         smoke_args+=(--expect-swiftgaps)
     fi
@@ -2101,6 +2105,7 @@ for action in "${ACTIONS[@]}"; do
             if _is_on "${SDK_TEST:-OFF}" || _is_on "${SDK_GUI_TEST:-OFF}" \
                 || _is_on "${SWIFT_INTEROP_TEST:-OFF}" \
                 || _is_on "${SWIFT_GUI_DEVICE_TEST:-OFF}" \
+                || _is_on "${CODE_SWIFT_UI_TEST:-OFF}" \
                 || _is_on "${SWIFT_TOOLKIT_DIRECT_TEST:-OFF}" \
                 || _is_on "${CXX_EH_TEST:-OFF}"; then
                 sdk
@@ -2130,6 +2135,7 @@ for action in "${ACTIONS[@]}"; do
                 || _is_on "${SWIFT_MACRO_DEVICE_TEST:-OFF}" \
                 || _is_on "${SWIFT_INTEROP_TEST:-OFF}" \
                 || _is_on "${SWIFT_GUI_DEVICE_TEST:-OFF}" \
+                || _is_on "${CODE_SWIFT_UI_TEST:-OFF}" \
                 || _is_on "${SWIFT_GAPS_TEST:-OFF}" \
                 || _is_on "${SWIFT_TOOLKIT_DIRECT_TEST:-OFF}" \
                 || _is_on "${SWIFT_PACKAGE_TEST:-OFF}" \
@@ -2147,6 +2153,7 @@ for action in "${ACTIONS[@]}"; do
                 || _is_on "${SWIFT_MACRO_DEVICE_TEST:-OFF}" \
                 || _is_on "${SWIFT_INTEROP_TEST:-OFF}" \
                 || _is_on "${SWIFT_GUI_DEVICE_TEST:-OFF}" \
+                || _is_on "${CODE_SWIFT_UI_TEST:-OFF}" \
                 || _is_on "${SWIFT_GAPS_TEST:-OFF}" \
                 || _is_on "${SWIFT_TOOLKIT_DIRECT_TEST:-OFF}" \
                 || _is_on "${SWIFT_PACKAGE_TEST:-OFF}" \
@@ -2175,7 +2182,7 @@ for action in "${ACTIONS[@]}"; do
                 llvm_tools
             fi
             if _is_on "${ONDEVICE_BUILD_TEST:-OFF}" || _is_on "${ONDEVICE_REAL_TEST:-OFF}" || _is_on "${ONDEVICE_TOOLKIT_TEST:-OFF}" \
-                || _is_on "${DEV_UX_TEST:-OFF}" || _is_on "${CODE_BUILD_TEST:-OFF}" \
+                || _is_on "${DEV_UX_TEST:-OFF}" || _is_on "${CODE_BUILD_TEST:-OFF}" || _is_on "${CODE_SWIFT_UI_TEST:-OFF}" \
                 || _is_on "${CODE_CHECK_TEST:-OFF}" || _is_on "${CODE_CMAKE_TEST:-OFF}" || _is_on "${CODE_DEBUG_TEST:-OFF}" || _is_on "${CODE_DEBUG_CPP_TEST:-OFF}" || _is_on "${CODE_DEBUG_CLICK_TEST:-OFF}" || _is_on "${CODE_DEBUG_RELEASE_TEST:-OFF}" || _is_on "${CODE_DEBUG_STEP_TEST:-OFF}" || _is_on "${PARALLEL_BUILD_TEST:-OFF}"; then
                 llvm_tools
                 ninja_port

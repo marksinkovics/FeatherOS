@@ -398,8 +398,19 @@ bool BuildSession::Tick(uint64_t now_ms)
     }
     else
     {
-        Finish(status == 0 ? State::Succeeded : State::Failed,
-               "Program exited " + std::to_string(status), now_ms);
+        const int signal = m_process.TermSignal();
+        if (signal != 0)
+        {
+            const std::string text = "Program exited with signal " + std::to_string(signal) +
+                                     " (fault address: see dmesg)";
+            Line(text);
+            Finish(State::Failed, text, now_ms);
+        }
+        else
+        {
+            Finish(status == 0 ? State::Succeeded : State::Failed,
+                   "Program exited " + std::to_string(status), now_ms);
+        }
     }
     return true;
 }

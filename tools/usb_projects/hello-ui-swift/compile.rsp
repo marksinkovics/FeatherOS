@@ -1,6 +1,6 @@
 -frontend -c main.swift -o build/hello.o -target x86_64-unknown-none-elf
 -resource-dir /opt/lib/swift -wmo -runtime-compatibility-version none
--disable-stack-protector -module-name hello -Onone
+-disable-stack-protector -module-name hello -Onone -g
 -I /opt/swift -I /opt/lib/swift/full
 -Xcc -I/opt/include -Xcc -ffreestanding -Xcc -D__featheros__ -Xcc -DARCH_x86_64
 -Xcc -nostdinc++ -Xcc -isystem/opt/include/c++ -I /opt/swift-cxx

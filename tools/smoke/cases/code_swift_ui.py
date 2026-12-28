@@ -1,0 +1,156 @@
+import re
+import shutil
+import tempfile
+from pathlib import Path
+
+from smoke.boot import PANIC_MARKER
+from smoke.cases import toolchain_disk
+from smoke.cases.base import Case
+from smoke.cases.code_editor import Echoed
+from smoke.cases.swiftemb import TRIPLE, SwiftToolchain
+from smoke.script import Lines
+
+TOOLS = Path(__file__).resolve().parents[2]
+VERSION = "code-swift-ui-disk-v1"
+SOURCE = TOOLS / "usb_projects" / "hello-ui-swift"
+PROJECT = "/opt/work/hello-ui-swift"
+SCRIPT_PATH = "/tmp/code-swift-ui"
+# "LINE<tab>FILE", LINE counted from 0: main.swift line 29, run at startup.
+BREAKPOINTS = "28\tmain.swift\n"
+SCRIPT = (
+    "wait TextArea Code --window code --timeout 600000",
+    "click Button Build --window code",
+    "wait Label Done --window code --timeout 900000",
+    "advance 500",
+    "click Button Run --window code",
+    "wait Button Click --window hello-ui-swift --timeout 120000",
+    "dump",
+    "click Button Click --window hello-ui-swift",
+    "advance 500",
+    "dump",
+    "click Button Stop --window code",
+    "advance 1500",
+    "click Button Debug --window code",
+    "advance 20000",
+    "click Tab Debug --window code",
+    "dump --window code",
+    "advance 40000",
+    "dump --window code",
+    "advance 40000",
+    "dump --window code",
+)
+ERRORS = ("PATH lacks", "toolrun:", "ld.lld: error", "LLVM ERROR", "Alert ")
+
+
+class CodeSwiftUi(Case):
+    timeout = 1200
+    serial_input = True
+    passed = (
+        "code built the hello-ui-swift project with ninja and swift-frontend "
+        "on the device, ran it as a window and stopped it at a Debug "
+        "breakpoint in main.swift"
+    )
+
+    def __init__(self, args):
+        super().__init__(args)
+        self.image = Path(args.disk).parent / "code-swift-ui.img"
+        self.staging = None
+
+    def Start(self):
+        build_dir = Path(self.args.build_dir)
+        tools = [
+            build_dir / name for name in ("swift-frontend", "ld.lld", "ninja")
+        ]
+        for tool in tools:
+            if not tool.exists():
+                raise SystemExit(f"{tool} is missing: run ./build.sh first")
+        arch = self.args.arch
+        self.staging = Path(tempfile.mkdtemp(prefix="code-swift-ui-staging-"))
+        project = self.staging / "work" / "hello-ui-swift"
+        shutil.copytree(SOURCE, project)
+        (project / ".code").mkdir(exist_ok=True)
+        (project / ".code" / "run").write_text("build/hello\n")
+        (project / ".code" / "breakpoints").write_text(BREAKPOINTS)
+        # ninja's swift-frontend reads and writes the module cache here.
+        (self.staging / "work" / ".swift-module-cache").mkdir()
+        toolchain_disk.BuildDisk(
+            self.image,
+            VERSION,
+            programs=tools,
+            staging=self.staging,
+            size_mib=1024,
+            sdk_dir=build_dir / "sdk",
+            clang_headers=TOOLS.parent / "deps/llvm/clang/lib/Headers",
+            swift_embedded_module=build_dir / "src/user/swift_stdlib/module",
+            swift_toolchain=SwiftToolchain(build_dir),
+            swift_triple=TRIPLE[arch],
+            swift_full_dir=build_dir / "src/user/swift_runtime",
+            swift_cxx=True,
+            user_sdk=True,
+            dev_ux=arch,
+        )
+
+    def Stop(self):
+        self.image.unlink(missing_ok=True)
+        if self.staging is not None:
+            shutil.rmtree(self.staging, ignore_errors=True)
+
+    def QemuArguments(self):
+        return toolchain_disk.QemuArguments(self.image)
+
+    def Script(self, session):
+        names = (
+            "",
+            "/main.swift",
+            "/build.ninja",
+            "/compile.rsp",
+            "/link.rsp",
+        )
+        names += ("/toolkit.h", "/module.modulemap", "/Toolkit.apinotes")
+        names += ("/.code", "/.code/run", "/.code/breakpoints")
+        lines = [
+            "sleep 3",
+            "chown 1000 /opt/work /opt/work/.swift-module-cache",
+            *(f"chown 1000 {PROJECT}{name}" for name in names),
+            *Echoed(SCRIPT_PATH, SCRIPT),
+            "compositor --log --dev --start "
+            f'"code {PROJECT}/main.swift" '
+            f'--start-role tester "uitest --script {SCRIPT_PATH}"',
+        ]
+        return Lines(("\n".join(lines) + "\n").encode())
+
+    def Markers(self):
+        return (PANIC_MARKER.encode(), b"usage: compositor")
+
+    def Finished(self, clean_output):
+        last = rf"^uitest: \[{len(SCRIPT)}\] exit".encode()
+        return re.search(last, clean_output, re.MULTILINE) is not None
+
+    def Check(self, result):
+        text = result.output
+        if PANIC_MARKER in text:
+            return f"the kernel panicked{result.limit_note}"
+        failed = [item for item in ERRORS if item in text]
+        if failed:
+            return f"the session shows {failed}{result.limit_note}"
+        late = text.split("compositor: ready", 1)[-1]
+        if (
+            "USERFAULT" in late
+            or "out of memory" in late
+            or "ended by signal" in late
+        ):
+            return f"a user program faulted{result.limit_note}"
+        checks = {
+            "the built window": r'Label "Hello from FeatherOS Swift"',
+            "the click": r'Label "Clicked 1 times"',
+            "the stop at the breakpoint": r"Stopped at breakpoint",
+            "the script end": rf"^uitest: \[{len(SCRIPT)}\] exit 0",
+        }
+        missing = [
+            name
+            for name, pattern in checks.items()
+            if re.search(pattern, text, re.MULTILINE) is None
+        ]
+        if missing:
+            return f"the session lacks {missing}{result.limit_note}"
+        return None
