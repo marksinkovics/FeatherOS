@@ -191,13 +191,15 @@ PY
 
 # Chunk runs ("first count") where the image's partition differs from the disk's.
 tools_runs() {
-    priv python3 -I - "$image" "/dev/r$disk" "$1" "$2" <<'PY'
-import hashlib, sys
+    priv python3 -I - "$image" "/dev/r$disk" "$1" "$2" "$3" <<'PY'
+import hashlib, sys, time
 img, dev, start, size = sys.argv[1], sys.argv[2], int(sys.argv[3]) * 512, int(sys.argv[4]) * 512
 chunk = 1 << 20
+total = size // chunk
+began = time.monotonic()
 runs = []
 with open(img, "rb") as a, open(dev, "rb", buffering=0) as b:
-    for i in range(size // chunk):
+    for i in range(total):
         a.seek(start + i * chunk)
         b.seek(start + i * chunk)
         if hashlib.sha256(a.read(chunk)).digest() != hashlib.sha256(b.read(chunk)).digest():
@@ -205,6 +207,10 @@ with open(img, "rb") as a, open(dev, "rb", buffering=0) as b:
                 runs[-1][1] += 1
             else:
                 runs.append([i, 1])
+        if sys.stderr.isatty() and (i % 16 == 15 or i == total - 1):
+            left = (time.monotonic() - began) / (i + 1) * (total - i - 1)
+            print(f"\r{sys.argv[5]}: {i + 1}/{total} MiB, {int(left) // 60}:{int(left) % 60:02} left ",
+                  end="\n" if i == total - 1 else "", file=sys.stderr, flush=True)
 for r in runs:
     print(*r)
 PY
@@ -213,11 +219,13 @@ PY
 # One open for all runs: closing a written disk makes macOS remount its volumes, and the next open fails.
 write_runs() {
     priv python3 -I - "$image" "/dev/r$disk" "$1" "$2" <<'PY'
-import os, sys
+import os, sys, time
 img, dev, start, runs = sys.argv[1], sys.argv[2], int(sys.argv[3]) * 512, sys.argv[4]
 chunk = 1 << 20
 with open(img, "rb") as a:
     fd = os.open(dev, os.O_WRONLY)
+    total = sum(int(line.split()[1]) for line in runs.splitlines())
+    done, began = 0, time.monotonic()
     for line in runs.splitlines():
         first, count = map(int, line.split())
         for i in range(first, first + count):
@@ -227,6 +235,11 @@ with open(img, "rb") as a:
                     sys.exit(f"short write at chunk {i}")
             except OSError as e:
                 sys.exit(f"chunk {i}: {e.strerror}")
+            done += 1
+            if sys.stderr.isatty():
+                left = (time.monotonic() - began) / done * (total - done)
+                print(f"\rWriting: {done}/{total} MiB, {int(left) // 60}:{int(left) % 60:02} left ",
+                      end="\n" if done == total else "", file=sys.stderr, flush=True)
     os.close(fd)
 PY
 }
@@ -271,6 +284,7 @@ update_stick() {
     mkdir "$img_mnt" "$stick_tmp/stick"
     diskutil mount readOnly -mountOptions noowners,nobrowse -mountPoint "$img_mnt" "/dev/${img_disk}s1" >/dev/null \
         || die "cannot mount the image's ESP"
+    [ -n "$(esp_files "$img_mnt")" ] || die "the image's ESP looks empty; is another run using $image?"
     [ "$dry_run" = 0 ] || mode=readOnly
     diskutil unmountDisk "/dev/$disk" >/dev/null
     # macOS lets only root mount a physical disk's EFI partition.
@@ -342,7 +356,7 @@ update_tools() {
     size=$((size - start + 1))
     [ $((start % 2048)) -eq 0 ] && [ $((size % 2048)) -eq 0 ] || die "partition 3 is not aligned to 1 MiB; run the full flash"
     echo "Comparing partition 3 ($((size / 2048)) MiB) in 1 MiB chunks..."
-    runs="$(tools_runs "$start" "$size")"
+    runs="$(tools_runs "$start" "$size" Comparing)"
     while read -r first n; do
         [ -n "$first" ] && count=$((count + n))
     done <<<"$runs"
@@ -362,7 +376,7 @@ update_tools() {
     diskutil unmountDisk "/dev/$disk" >/dev/null || die "cannot unmount $disk"
     write_runs "$start" "$runs" || die "write failed; partition 3 is incomplete, run the same command again"
     sync
-    [ -z "$(tools_runs "$start" "$size")" ] || die "partition 3 still differs after the write"
+    [ -z "$(tools_runs "$start" "$size" Verifying)" ] || die "partition 3 still differs after the write"
     echo "Partition 3 updated and verified."
 }
 
