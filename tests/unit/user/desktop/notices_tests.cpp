@@ -317,6 +317,20 @@ TEST_CASE("a sticky notice's toast stays until answered, through other toasts", 
     CHECK(model.Act(serial, 100000).action == NoticeAction::None);
 }
 
+TEST_CASE("details of a notice take a saved crash report's name", "[notices]")
+{
+    NoticeModel model;
+    model.PostSticky("Calc quit unexpectedly", NoticeAction::Reopen, "calc", 0,
+                     "It used memory that it may not");
+    const uint64_t serial = model.Notices()[0].serial;
+    CHECK(model.AppendDetails(serial, "Crash report saved: crash-2.txt on FEATHERLOG"));
+    CHECK(model.Find(serial)->details ==
+          "It used memory that it may not. Crash report saved: crash-2.txt on FEATHERLOG");
+    CHECK_FALSE(model.AppendDetails(serial + 99, "x"));
+    model.PostSticky("Notes quit unexpectedly", NoticeAction::None, "notes", 0);
+    CHECK_FALSE(model.AppendDetails(model.Notices()[0].serial, "x"));
+}
+
 TEST_CASE("a later notice about the same app takes the earlier one's place", "[notices]")
 {
     NoticeModel model;

@@ -67,6 +67,7 @@ endif ()
 
 set(SRC
     ${SRCROOT}/backtrace.cpp
+    ${SRCROOT}/crash_log.cpp
     ${SRCROOT}/exception.cpp
     ${SRCROOT}/frame_walk.cpp
     ${SRCROOT}/symbol_blob.cpp

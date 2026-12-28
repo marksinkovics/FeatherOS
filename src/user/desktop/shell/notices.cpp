@@ -267,6 +267,20 @@ bool NoticeModel::Guarded(uint64_t serial, int64_t now_ms) const
         { return toast.serial == serial && now_ms - toast.shown_ms < ToastPressGuardMs; });
 }
 
+bool NoticeModel::AppendDetails(uint64_t serial, std::string_view text)
+{
+    for (Notice& notice : m_notices)
+    {
+        if (notice.serial == serial && !notice.details.empty())
+        {
+            notice.details += ". ";
+            notice.details += text;
+            return true;
+        }
+    }
+    return false;
+}
+
 bool NoticeModel::Expand(uint64_t serial, int64_t now_ms)
 {
     const Notice* notice = Find(serial);

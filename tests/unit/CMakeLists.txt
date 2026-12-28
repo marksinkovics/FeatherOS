@@ -155,6 +155,7 @@ add_executable(featheros_unit_tests
     kernel/input/pointer_tests.cpp
     kernel/ipc/local_socket_tests.cpp
     kernel/backtrace_tests.cpp
+    kernel/crash_log_tests.cpp
     kernel/boot_options_tests.cpp
     kernel/display/display_tests.cpp
     kernel/display/presenter_tests.cpp
@@ -1048,6 +1049,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/kernel/arch/x86_64/page_attributes.cpp"
     "${FEATHEROS_ROOT}/src/kernel/klogger.cpp"
     "${FEATHEROS_ROOT}/src/kernel/log_ring.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/crash_log.cpp"
     "${FEATHEROS_ROOT}/src/kernel/memory/dma.cpp"
     "${FEATHEROS_ROOT}/src/kernel/memory/kernel_stack.cpp"
     "${FEATHEROS_ROOT}/src/kernel/memory/memory_map.cpp"

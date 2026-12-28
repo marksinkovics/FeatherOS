@@ -21,16 +21,20 @@ namespace
 
 namespace Report = FeatherOS::User::HardwareReport;
 
-constexpr char Usage[] = "usage: hwreport [--save]";
+constexpr char Usage[] = "usage: hwreport [--save | --crash]";
 constexpr char Help[] =
-    "usage: hwreport [--save]\n"
+    "usage: hwreport [--save | --crash]\n"
     "Prints what this machine is to the kernel: the screen, the local APIC, the timer's\n"
     "calibration, the USB devices, the disks, the network ('net' and /proc/netstat; with an\n"
     "Intel e1000e NIC also 'dhcp' for at most 10 s and /proc/netstat again), 'fbbench --quick'\n"
     "(which paints the screen for a moment) and the kernel log. --save, for uid 0, writes it\n"
     "to logs/report-N.txt on the log partition of a FeatherOS USB stick, then ejects the\n"
     "stick, or only unmounts the partition when the stick does not report itself removable.\n"
-    "On x86-64 --save also copies the firmware's ACPI tables to logs/acpi-N/, one file each.";
+    "On x86-64 --save also copies the firmware's ACPI tables to logs/acpi-N/, one file each.\n"
+    "The report has '== crashes' (/proc/crashes: the programs a fault or a fatal signal ended)\n"
+    "and '== faults' (the kernel log's fault lines with context). --crash, for uid 0 (init runs\n"
+    "it after a crash), writes those and the last 200 log lines to logs/crash-N.txt, unmounts the\n"
+    "partition and does not eject; the name goes to /tmp/crash-saved.";
 
 // tools/make_usb_stick.sh puts this file on the log partition; no other volume is written.
 constexpr char Marker[] = "featheros-log";
@@ -40,12 +44,18 @@ constexpr size_t PartitionsCapacity = 8 * 1024;
 constexpr size_t TablesCapacity = 1024 * 1024;
 constexpr size_t PathSize = 96;
 constexpr size_t NetStatCapacity = 2 * 1024;
+constexpr size_t CrashesCapacity = 8 * 1024;
+constexpr size_t FaultsCapacity = 16 * 1024;
+constexpr size_t CrashLogLines = 200;
+constexpr char SavedNamePath[] = "/tmp/crash-saved";
 // Long enough for a few DHCP discovers, an offer and the request.
 constexpr unsigned DhcpSeconds = 10;
 
 char kernel_log[LogCapacity + 1];
 char partitions[PartitionsCapacity + 1];
 char netstat[NetStatCapacity + 1];
+char crashes[CrashesCapacity + 1];
+char faults[FaultsCapacity + 1];
 
 struct Output
 {
@@ -171,6 +181,33 @@ void HardwareLines(Output& output)
     }
 }
 
+void CrashSections(Output& output)
+{
+    output.Line("== crashes");
+    const int error = ReadText("/proc/crashes", crashes, CrashesCapacity);
+    if (error != 0)
+    {
+        output.Line(strerror(error));
+    }
+    else if (Report::NoCrashes(crashes))
+    {
+        output.Line("none");
+    }
+    else
+    {
+        output.Text(crashes);
+    }
+    output.Line("== faults");
+    if (Report::FaultExcerpt(kernel_log, faults, sizeof(faults)) == 0)
+    {
+        output.Line("none");
+    }
+    else
+    {
+        output.Text(faults);
+    }
+}
+
 void ShowNetStat(Output& output, const char* title)
 {
     output.Line(title);
@@ -224,6 +261,7 @@ void WriteReport(Output& output)
 #endif
         HardwareLines(output);
     }
+    CrashSections(output);
 
     char lsusb[] = "/system/lsusb";
     char* lsusb_arguments[] = {lsusb, nullptr};
@@ -483,6 +521,79 @@ int Save()
     return result;
 }
 
+// Writes logs/crash-N.txt on the log partition and leaves the stick in place.
+int SaveCrash()
+{
+    if (geteuid() != 0)
+    {
+        return 1;
+    }
+    // A machine without a stick is the normal case: the helper stays quiet about it.
+    if (freopen("/dev/null", "w", stderr) == nullptr)
+    {
+        return 1;
+    }
+    char directory[PathSize];
+    snprintf(directory, sizeof(directory), "/tmp/.hwreport.%d", static_cast<int>(getpid()));
+    if (mkdir(directory, 0700) != 0)
+    {
+        return 1;
+    }
+    Report::Candidate chosen{};
+    if (MountLogPartition(directory, &chosen) != 0)
+    {
+        rmdir(directory);
+        return 1;
+    }
+    char path[PathSize];
+    snprintf(path, sizeof(path), "%s/logs", directory);
+    int descriptor = -1;
+    char name[32] = "";
+    if (mkdir(path, 0755) == 0 || errno == EEXIST)
+    {
+        for (unsigned number = 1; number <= MaximumReports && descriptor < 0; ++number)
+        {
+            snprintf(name, sizeof(name), "crash-%u.txt", number);
+            snprintf(path, sizeof(path), "%s/logs/%s", directory, name);
+            descriptor = open(path, O_WRONLY | O_CREAT | O_EXCL, 0644);
+            if (descriptor < 0 && errno != EEXIST)
+            {
+                break;
+            }
+        }
+    }
+    int result = 1;
+    if (descriptor >= 0)
+    {
+        ReadText("/proc/kmsg", kernel_log, LogCapacity);
+        Output output{descriptor, 0};
+        output.Line("FeatherOS crash report");
+        CrashSections(output);
+        output.Line("== dmesg (last 200 lines)");
+        output.Text(Report::TailLines(kernel_log, CrashLogLines));
+        output.Line("== end");
+        result = close(descriptor) == 0 && output.error == 0 ? 0 : 1;
+    }
+    // Unmounting a FAT16 volume flushes it; the stick stays plugged in and usable.
+    if (umount(directory) != 0)
+    {
+        result = 1;
+    }
+    rmdir(directory);
+    if (result == 0)
+    {
+        const int saved = open(SavedNamePath, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (saved >= 0)
+        {
+            Output note{saved, 0};
+            note.Line(name);
+            close(saved);
+        }
+        printf("hwreport: crash report %s on %s\n", name, chosen.partition);
+    }
+    return result;
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -495,6 +606,10 @@ int main(int argc, char** argv)
     if (argc == 2 && strcmp(argv[1], "--save") == 0)
     {
         return Save();
+    }
+    if (argc == 2 && strcmp(argv[1], "--crash") == 0)
+    {
+        return SaveCrash();
     }
     if (argc != 1)
     {

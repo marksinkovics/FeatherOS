@@ -149,6 +149,115 @@ bool IsHardwareLine(const char* line, size_t length)
     return false;
 }
 
+bool IsFaultLine(const char* line, size_t length)
+{
+    return Contains(line, length, "KERN/USERFAULT") || Contains(line, length, "ended by signal");
+}
+
+size_t FaultExcerpt(const char* log, char* out, size_t capacity)
+{
+    if (capacity == 0)
+    {
+        return 0;
+    }
+    struct Span
+    {
+        const char* text;
+        size_t length;
+    };
+    Span held[FaultContextLines] = {};
+    size_t held_count = 0;
+    size_t after = 0;
+    size_t skipped = 0;
+    bool emitted = false;
+    size_t used = 0;
+    bool full = false;
+    auto emit = [&](const char* text, size_t length)
+    {
+        if (full || used + length + 1 >= capacity)
+        {
+            full = true;
+            return;
+        }
+        memcpy(out + used, text, length);
+        out[used + length] = '\n';
+        used += length + 1;
+        emitted = true;
+        skipped = 0;
+    };
+    bool found = false;
+    const char* line = log;
+    while (*line != '\0' && !full)
+    {
+        const char* end = strchr(line, '\n');
+        const size_t length = end != nullptr ? static_cast<size_t>(end - line) : strlen(line);
+        if (IsFaultLine(line, length))
+        {
+            found = true;
+            if (emitted && skipped > held_count)
+            {
+                emit("--", 2);
+            }
+            for (size_t index = 0; index < held_count; ++index)
+            {
+                emit(held[index].text, held[index].length);
+            }
+            held_count = 0;
+            emit(line, length);
+            after = FaultContextLines;
+        }
+        else if (after > 0)
+        {
+            emit(line, length);
+            --after;
+        }
+        else
+        {
+            if (held_count == FaultContextLines)
+            {
+                for (size_t index = 1; index < held_count; ++index)
+                {
+                    held[index - 1] = held[index];
+                }
+                --held_count;
+            }
+            held[held_count++] = {line, length};
+            ++skipped;
+        }
+        line += end != nullptr ? length + 1 : length;
+    }
+    out[used] = '\0';
+    return found ? used : 0;
+}
+
+const char* TailLines(const char* text, size_t lines)
+{
+    const size_t length = strlen(text);
+    const char* position = text + length;
+    if (position > text && position[-1] == '\n')
+    {
+        --position;
+    }
+    while (lines > 0 && position > text)
+    {
+        while (position > text && position[-1] != '\n')
+        {
+            --position;
+        }
+        --lines;
+        if (lines > 0 && position > text)
+        {
+            --position;
+        }
+    }
+    return position;
+}
+
+bool NoCrashes(const char* text)
+{
+    return strncmp(text, "crashes 0\n", 10) == 0 || text[0] == '\0';
+}
+
 bool NameListed(const char* const* names, size_t count, const char* wanted)
 {
     for (size_t index = 0; index < count; ++index)

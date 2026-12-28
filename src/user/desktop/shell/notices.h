@@ -129,6 +129,8 @@ public:
     // Turns the notice into its details card: the same notice as the newest, its body the
     // details. False without details, and for a toast younger than ToastPressGuardMs.
     bool Expand(uint64_t serial, int64_t now_ms);
+    // Adds a sentence to what Details will show; false for a notice without Details.
+    bool AppendDetails(uint64_t serial, std::string_view text);
     // The notice's action was used: it is answered and goes. None for a notice without one, and
     // for a toast younger than ToastPressGuardMs.
     NoticeAnswer Act(uint64_t serial, int64_t now_ms);

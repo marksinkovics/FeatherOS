@@ -151,6 +151,8 @@ USB keyboards and mice: `dmesg | grep " hid "` shows, per HID interface, its end
 
 Add an entry under "Runs" in `docs/hardware.md`: date, commit, machine, CPU, firmware version and settings, entry and added words, panel size, keyboard, mouse, each check of section 5 that failed, and the report file names.
 
+A program that a fault or a fatal signal ends is saved by init without being asked: with the stick plugged in, `logs/crash-N.txt` appears on `FEATHERLOG` within a few seconds (at most five a boot, the stick is not ejected), and the quit notice's Details line names it. It holds `/proc/crashes` (program, signal, pc, fault address, backtrace; subtract the `image` base to symbolise), the kernel log's fault lines and the last 200 log lines. `hwreport --save` has the same two sections, `== crashes` and `== faults`, near the top. Read both from the Mac like the reports.
+
 On the Mac the stick's `FEATHERLOG` volume holds `logs/report-*.txt`. Copy them to `docs/hardware/` after reading them (they list the machine's devices and disks). Keep the photographs with your notes.
 
 ## 8. Known limits

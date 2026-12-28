@@ -39,6 +39,12 @@ constexpr uint64_t MaximumConfigSize = 2048;
 constexpr uint32_t MaximumServiceFiles = 16;
 constexpr uint64_t ServiceFileNameCapacity = 64;
 constexpr uint64_t PollMilliseconds = 200;
+constexpr char CrashesPath[] = "/proc/crashes";
+constexpr char CrashHelperPath[] = "/system/hwreport";
+constexpr unsigned CrashPollTicks = 5;
+// Saves and attempts per boot: a stick that is full or missing cannot make init spawn forever.
+constexpr unsigned MaximumCrashSaves = 5;
+constexpr unsigned MaximumCrashAttempts = 20;
 constexpr char EtcDirectory[] = "/etc";
 constexpr char PasswdPath[] = "/etc/passwd";
 constexpr char GroupPath[] = "/etc/group";
@@ -464,6 +470,81 @@ void Start(Service* service)
     service->running = true;
 }
 
+// Saves a crash report to the log partition of a FeatherOS stick, if one is plugged in, when
+// /proc/crashes counts a crash it has not seen. The helper runs on its own, so a slow stick never
+// holds init up.
+struct CrashWatch
+{
+    unsigned long long seen = 0;
+    unsigned saves = 0;
+    unsigned attempts = 0;
+    unsigned ticks = 0;
+    pid_t helper = 0;
+};
+
+bool ReadCrashTotal(unsigned long long* total)
+{
+    const int descriptor = open(CrashesPath, O_RDONLY);
+    if (descriptor < 0)
+    {
+        return false;
+    }
+    char text[40];
+    const ssize_t count = read(descriptor, text, sizeof(text) - 1);
+    close(descriptor);
+    if (count <= 0)
+    {
+        return false;
+    }
+    text[count] = '\0';
+    constexpr char Prefix[] = "crashes ";
+    if (strncmp(text, Prefix, sizeof(Prefix) - 1) != 0)
+    {
+        return false;
+    }
+    char* end = nullptr;
+    *total = strtoull(text + sizeof(Prefix) - 1, &end, 10);
+    return end != text + sizeof(Prefix) - 1;
+}
+
+void PollCrashes(CrashWatch* watch)
+{
+    if (watch->helper != 0)
+    {
+        int status = 0;
+        if (waitpid(watch->helper, &status, WNOHANG) == 0)
+        {
+            return;
+        }
+        watch->helper = 0;
+        if (WIFEXITED(status) && WEXITSTATUS(status) == 0)
+        {
+            ++watch->saves;
+        }
+    }
+    if (++watch->ticks % CrashPollTicks != 0 || watch->saves >= MaximumCrashSaves ||
+        watch->attempts >= MaximumCrashAttempts)
+    {
+        return;
+    }
+    unsigned long long total = 0;
+    if (!ReadCrashTotal(&total) || total <= watch->seen)
+    {
+        return;
+    }
+    watch->seen = total;
+    ++watch->attempts;
+    char program[] = "hwreport";
+    char option[] = "--crash";
+    char* arguments[] = {program, option, nullptr};
+    pid_t helper = 0;
+    if (posix_spawn(&helper, CrashHelperPath, nullptr, nullptr, arguments, environment_entries) ==
+        0)
+    {
+        watch->helper = helper;
+    }
+}
+
 void ReportExit(const Service& service, int status)
 {
     if (WIFSIGNALED(status))
@@ -694,9 +775,14 @@ int main(int argc, char** argv)
 
     // The desktop is to ask before shutting down; until it does, only a text session acts.
     const unsigned long presses_at_start = desktop ? 0 : PowerButtonPresses();
+    CrashWatch crash_watch;
     for (;;)
     {
         usleep(PollMilliseconds * 1000);
+        if (!recovery)
+        {
+            PollCrashes(&crash_watch);
+        }
         if (!desktop && PowerButtonPresses() > presses_at_start)
         {
             puts("init: power button pressed; shutting down");

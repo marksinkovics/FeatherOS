@@ -34,9 +34,13 @@ void PrintFault(uint64_t instruction_pointer, uint64_t link_register, uint64_t f
 void PrintCurrent();
 
 // One "KERN/USERFAULT" line and the return addresses of the user frame-pointer chain, for a user
-// program that a CPU fault is about to end. The user memory is read through the copy path.
+// program that a CPU fault or a fatal signal is about to end, and a record for /proc/crashes
+// (crash_log.h). The user memory is read through the copy path.
 void PrintUserFault(UserExecutionContext* context, uint64_t program_counter, uint64_t stack_pointer,
-                    uint64_t frame_pointer, uint64_t link_register, uint64_t fault_address);
+                    uint64_t frame_pointer, uint64_t link_register, uint64_t fault_address,
+                    int signal = 11);
+// Whether a program ended by this signal counts as a crash.
+bool IsCrashSignal(int signal);
 
 } // namespace FeatherOS::Backtrace
 

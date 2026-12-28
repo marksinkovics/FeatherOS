@@ -726,6 +726,78 @@ class UsbStickDevClangd(UsbStickDev):
         return None
 
 
+CRASH_FILE = "crash-1.txt"
+CRASH_SAVED = f"hwreport: crash report {CRASH_FILE} on sda2"
+CRASH_DONE = "crash checked"
+CRASH_INPUT = f"""memtest overflow
+sleep 4
+cat /tmp/crash-saved
+cat /proc/crashes
+hwreport > /tmp/hw.txt
+grep == /tmp/hw.txt
+echo {CRASH_DONE}
+"""
+# What the saved crash report holds.
+CRASH_PARTS = (
+    "FeatherOS crash report",
+    "== crashes",
+    " memtest at ",
+    "== faults",
+    "KERN/USERFAULT pc 0x",
+    "== dmesg (last 200 lines)",
+    "== end",
+)
+
+
+class UsbStickCrash(UsbStick):
+    """A program faults on the text-console stick. init's crash helper saves
+    logs/crash-1.txt to the log partition without being asked and leaves the
+    stick plugged in; /proc/crashes names the program, and a plain `hwreport`
+    has the '== crashes' and '== faults' sections. The host reads the file."""
+
+    passed = (
+        "a fault was listed in /proc/crashes and hwreport, and init saved "
+        f"logs/{CRASH_FILE} to the stick without ejecting it"
+    )
+
+    def Script(self, session):
+        return [WaitFor("Storage: sda2: fat16"), *Lines(CRASH_INPUT.encode())]
+
+    def Markers(self):
+        return (PANIC_MARKER.encode(), f"\n{CRASH_DONE}".encode())
+
+    def Check(self, result):
+        output = result.output
+        if PANIC_MARKER in output:
+            return f"the kernel panicked{result.limit_note}"
+        for line in (
+            CRASH_SAVED,
+            CRASH_FILE,
+            CRASH_DONE,
+            "== crashes",
+            "== faults",
+        ):
+            if line not in output:
+                return f"the session never printed '{line}'{result.limit_note}"
+        if re.search(r"^crashes [1-9]\d*\r?$", output, re.MULTILINE) is None:
+            return "/proc/crashes did not count the fault"
+        if "ejected" in output:
+            return "the crash helper ejected the stick"
+        (log_first, log_end) = GptPartitions(self.image)[1]
+        saved = Mtype(MtoolsSpec(self.image, log_first), f"logs/{CRASH_FILE}")
+        if saved is None:
+            return f"mtools cannot read logs/{CRASH_FILE}"
+        text = saved.decode("utf-8", "replace")
+        for part in CRASH_PARTS:
+            if part not in text:
+                return f"logs/{CRASH_FILE} lacks '{part}'"
+        failure = FsckFat(self.image, log_first, log_end)
+        if failure is None:
+            self.image.unlink(missing_ok=True)
+            self.pristine.unlink(missing_ok=True)
+        return failure
+
+
 def UsbStickPart(args):
     from smoke.cases.dev_perf import UsbStickDevPerf
     from smoke.cases.validate_quick import UsbStickValidateQuick
@@ -741,10 +813,12 @@ def UsbStickPart(args):
         "devclangd": UsbStickDevClangd,
         "devperf": UsbStickDevPerf,
         "validatequick": UsbStickValidateQuick,
+        "crash": UsbStickCrash,
     }
     if part not in parts:
         raise ValueError(
             "USB_STICK_PART must be text, desktop, tools, clang, dev, "
-            f"devdesktop, devclangd, devperf or validatequick, not {part}"
+            "devdesktop, devclangd, devperf, validatequick or crash, "
+            f"not {part}"
         )
     return parts[part](args)

@@ -5,6 +5,7 @@ from smoke.script import Lines
 
 LIMITS_INPUT = (
     b"memtest\nmemtest map\nmemtest object\nmemtest overflow\n"
+    b"cat /proc/crashes\n"
     b"memtest exhaust\nmemtest exhaust\n"
     b"sleep 1.1\nhardening\naslr\naslr\n"
     # Programs copied to the disk and /tmp run by PATH, by path and from the
@@ -26,6 +27,10 @@ EXPECTED_LIMITS_OUTPUT = (
     # memtest overflow ends at the stack guard page with ExitStatusFault.
     "shell: program terminated by a CPU exception",
     "KERN/USERFAULT pc 0x",
+    # The kernel's crash list names the program and the signal of that fault.
+    "crashes ",
+    " memtest at ",
+    " signal 11 pc 0x",
     "sleep: slept 1.1 s",
     "hardening: 94 checks passed",
     "FROM THE DISK",

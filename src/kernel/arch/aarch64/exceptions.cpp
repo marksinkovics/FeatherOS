@@ -274,6 +274,11 @@ void DeliverPendingSignals(FeatherOS::UserExecutionContext* user_context, uint64
     }
     if (decision.kind == FeatherOS::Signals::DecisionKind::Terminate)
     {
+        if (FeatherOS::Backtrace::IsCrashSignal(decision.signal))
+        {
+            FeatherOS::Backtrace::PrintUserFault(user_context, *elr, UserStackPointer(),
+                                                 registers[29], registers[30], 0, decision.signal);
+        }
         TerminateForSignal(user_context, decision.signal, registers, elr, spsr);
     }
     // A program whose stack cannot hold the frame cannot run the handler.

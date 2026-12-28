@@ -97,6 +97,8 @@ struct ShellOptions
     DesktopRequests* desktop = nullptr;
     std::string disk_stats = "/proc/fsstat";
     std::string mounts = "/proc/mounts";
+    // Where init's crash helper leaves the name of the report it saved; empty reads none.
+    std::string crash_saved = "/tmp/crash-saved";
 };
 
 // The ids of the keys the shell registers (M42 1.4).
@@ -190,6 +192,7 @@ private:
     void PostQuit(const Wire::ShellApp& app);
     void ReadDisk();
     void ShowDetails(uint64_t serial);
+    std::string SavedCrashReport() const;
     void WatchDisk();
     void UnwatchDisk();
     void ToggleNotices();
@@ -321,6 +324,8 @@ private:
     QuitHistory m_quits;
     // Of the app whose quit hint comes next.
     uint32_t m_end_status = 0;
+    // Notices of an app that crashed; Details then names the saved crash report, if any.
+    std::vector<uint64_t> m_crash_notices;
     // The Session::End kind asked for last, for the words of a cancelled one.
     uint32_t m_end_asked = 0;
     DiskWatch m_disk;

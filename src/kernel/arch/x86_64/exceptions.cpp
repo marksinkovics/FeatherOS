@@ -464,6 +464,12 @@ void DeliverSignals(ExceptionContext* context, const uint64_t* interrupted_sysca
     }
     if (decision.kind == FeatherOS::Signals::DecisionKind::Terminate)
     {
+        if (FeatherOS::Backtrace::IsCrashSignal(decision.signal))
+        {
+            FeatherOS::Backtrace::PrintUserFault(user_context, context->instruction_pointer,
+                                                 context->user_stack_pointer, context->rbp, 0, 0,
+                                                 decision.signal);
+        }
         TerminateForSignal(user_context, decision.signal);
     }
     // A program whose stack cannot hold the frame cannot run the handler.

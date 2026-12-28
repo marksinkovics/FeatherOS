@@ -39,6 +39,17 @@ size_t SplitTables(const unsigned char* data, size_t size, TableFile* out, size_
 // Whether a kernel log line belongs to the report's short hardware section.
 bool IsHardwareLine(const char* line, size_t length);
 
+// Whether a kernel log line is a user program's fault or a signal that ended one.
+bool IsFaultLine(const char* line, size_t length);
+// Every fault line of the log with FaultContextLines lines on each side, whole lines only; runs
+// that do not touch are told apart by "--". Writes a NUL-terminated text of at most capacity - 1
+// bytes (the first lines that fit) and returns its length; 0 when the log has no fault line.
+constexpr size_t FaultContextLines = 3;
+size_t FaultExcerpt(const char* log, char* out, size_t capacity);
+// The start of the last `lines` lines of the text.
+const char* TailLines(const char* text, size_t lines);
+// Whether /proc/crashes lists no crash.
+bool NoCrashes(const char* text);
 // Whether `wanted` is one of the process names.
 bool NameListed(const char* const* names, size_t count, const char* wanted);
 

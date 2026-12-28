@@ -1,8 +1,11 @@
 #include "backtrace.h"
 
 #include "kernel/arch/serial.h"
+#include "kernel/crash_log.h"
+#include "kernel/log_ring.h"
 #include "kernel/memory/kernel_stack.h"
 #include "kernel/process.h"
+#include "kernel/time/timer.h"
 #include "symbol_table.h"
 
 namespace FeatherOS::Backtrace
@@ -22,6 +25,58 @@ void WriteHex(uint64_t value)
     }
     Serial::Write(text);
 }
+
+// One line of no more than 191 characters, written to the serial port and the kernel log.
+class LineBuffer
+{
+public:
+    void Text(const char* text)
+    {
+        for (; *text != '\0'; ++text)
+        {
+            if (length < sizeof(buffer) - 1)
+            {
+                buffer[length++] = *text;
+            }
+        }
+    }
+
+    void Hex(uint64_t value)
+    {
+        Text("0x");
+        for (int shift = 60; shift >= 0; shift -= 4)
+        {
+            const char digit[2] = {"0123456789abcdef"[(value >> shift) & 0xF], '\0'};
+            Text(digit);
+        }
+    }
+
+    void Decimal(uint64_t value)
+    {
+        char digits[21];
+        size_t count = sizeof(digits) - 1;
+        digits[count] = '\0';
+        do
+        {
+            digits[--count] = static_cast<char>('0' + value % 10);
+            value /= 10;
+        } while (value != 0);
+        Text(digits + count);
+    }
+
+    void Flush()
+    {
+        buffer[length] = '\0';
+        KernelLog::Append(buffer);
+        Serial::Write(buffer);
+        Serial::Write("\n");
+        length = 0;
+    }
+
+private:
+    char buffer[192];
+    size_t length = 0;
+};
 
 void WriteFrame(size_t index, uint64_t address, bool is_return_address)
 {
@@ -102,34 +157,58 @@ void PrintCurrent()
 }
 
 void PrintUserFault(UserExecutionContext* context, uint64_t program_counter, uint64_t stack_pointer,
-                    uint64_t frame_pointer, uint64_t link_register, uint64_t fault_address)
+                    uint64_t frame_pointer, uint64_t link_register, uint64_t fault_address,
+                    int signal)
 {
     constexpr uint64_t UserLimit = 0x0000800000000000;
     constexpr size_t UserFrames = 16;
-    Serial::Write("KERN/USERFAULT pc ");
-    WriteHex(program_counter);
-    Serial::Write(" sp ");
-    WriteHex(stack_pointer);
-    Serial::Write(" address ");
-    WriteHex(fault_address);
     const uint64_t image_base = Process::UserImageBase(context);
+    CrashLog::Record record = {};
+    Process::DescribeUserProcess(context, &record.process_id, record.name, sizeof(record.name));
+    record.signal = signal;
+    record.uptime_milliseconds = Time::UptimeMilliseconds();
+    record.program_counter = program_counter;
+    record.stack_pointer = stack_pointer;
+    record.frame_pointer = frame_pointer;
+    record.link_register = link_register;
+    record.fault_address = fault_address;
+    record.image_base = image_base;
+
+    // The kernel log keeps these lines too, so that dmesg and hwreport show them without the serial
+    // console.
+    LineBuffer line;
+    line.Text("KERN/USERFAULT pc ");
+    line.Hex(program_counter);
+    line.Text(" sp ");
+    line.Hex(stack_pointer);
+    line.Text(" address ");
+    line.Hex(fault_address);
+    line.Text(" signal ");
+    line.Decimal(static_cast<uint64_t>(signal));
+    line.Text(" pid ");
+    line.Decimal(record.process_id);
+    line.Text(" ");
+    line.Text(record.name);
     if (image_base != 0)
     {
-        Serial::Write(" image ");
-        WriteHex(image_base);
-        Serial::Write(" (symbolizer -e <program> <address minus image>)");
+        line.Text(" image ");
+        line.Hex(image_base);
+        line.Text(" (symbolizer -e <program> <address minus image>)");
     }
-    Serial::Write("\n");
+    line.Flush();
     size_t index = 0;
-    auto write = [&index](uint64_t address)
+    auto write = [&index, &record](uint64_t address)
     {
-        Serial::Write("KERN/USERFAULT #");
-        char number[3] = {static_cast<char>('0' + index / 10), static_cast<char>('0' + index % 10),
-                          0};
-        Serial::Write(number);
-        Serial::Write(" ");
-        WriteHex(address);
-        Serial::Write("\n");
+        if (index < CrashLog::MaximumFrames)
+        {
+            record.frames[record.frame_count++] = address;
+        }
+        LineBuffer frame;
+        frame.Text("KERN/USERFAULT #");
+        frame.Decimal(index);
+        frame.Text(" ");
+        frame.Hex(address);
+        frame.Flush();
         ++index;
     };
     if (link_register != 0)
@@ -152,6 +231,12 @@ void PrintUserFault(UserExecutionContext* context, uint64_t program_counter, uin
         }
         frame_pointer = frame[0];
     }
+    CrashLog::Add(record);
+}
+
+bool IsCrashSignal(int signal)
+{
+    return signal == 4 || signal == 6 || signal == 7 || signal == 8 || signal == 11;
 }
 
 } // namespace FeatherOS::Backtrace

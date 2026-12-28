@@ -1043,6 +1043,15 @@ CASES = [
         USB_STICK_PART="devperf",
         QEMU_MEMORY="8G",
     ),
+    # A faulting program: /proc/crashes, hwreport's crash sections and init's
+    # logs/crash-N.txt on the stick.
+    Case(
+        "916_x86_64_usb_stick_crash",
+        "x86_64",
+        USB_STICK_TEST=ON,
+        X86_UEFI=ON,
+        USB_STICK_PART="crash",
+    ),
     # `validate quick` on a slow throttled dev stick: progress lines, an
     # incremental report, under 60 s (PERF_STICK_IMAGE: a dev stick).
     Case(

@@ -706,8 +706,41 @@ void ShellApp::ActOnNotice(uint64_t serial)
     }
 }
 
+std::string ShellApp::SavedCrashReport() const
+{
+    if (m_options.crash_saved.empty())
+    {
+        return {};
+    }
+    FILE* file = fopen(m_options.crash_saved.c_str(), "r");
+    if (file == nullptr)
+    {
+        return {};
+    }
+    char name[48] = "";
+    const bool read = fgets(name, sizeof(name), file) != nullptr;
+    fclose(file);
+    std::string text = read ? name : "";
+    while (!text.empty() && (text.back() == '\n' || text.back() == '\r'))
+    {
+        text.pop_back();
+    }
+    const bool valid = text.rfind("crash-", 0) == 0 && text.find('/') == std::string::npos;
+    return valid ? text : std::string();
+}
+
 void ShellApp::ShowDetails(uint64_t serial)
 {
+    const auto crashed = std::find(m_crash_notices.begin(), m_crash_notices.end(), serial);
+    if (crashed != m_crash_notices.end())
+    {
+        m_crash_notices.erase(crashed);
+        const std::string saved = SavedCrashReport();
+        if (!saved.empty())
+        {
+            m_notices.AppendDetails(serial, "Crash report saved: " + saved + " on FEATHERLOG");
+        }
+    }
     if (!m_notices.Expand(serial, Now()))
     {
         return;
@@ -741,8 +774,18 @@ void ShellApp::PostQuit(const Wire::ShellApp& app)
     const std::string details =
         (m_end_status != 0 ? UI::EndText(m_end_status) + ". " : std::string()) + "At " + when +
         ", " + std::to_string(times) + (times == 1 ? " time" : " times") + " in this session";
+    const bool crashed = m_end_status == 132 || m_end_status == 134 || m_end_status == 135 ||
+                         m_end_status == 136 || m_end_status == 139;
     m_end_status = 0;
     m_notices.PostSticky(text, action, id, now, details);
+    if (crashed && !m_notices.Notices().empty())
+    {
+        if (m_crash_notices.size() >= MaxNotices)
+        {
+            m_crash_notices.erase(m_crash_notices.begin());
+        }
+        m_crash_notices.push_back(m_notices.Notices().front().serial);
+    }
     NoticesChanged();
 }
 

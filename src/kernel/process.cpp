@@ -10,6 +10,7 @@
 #include "kernel/cpu.h"
 #include "kernel/files.h"
 #include "kernel/futex.h"
+#include "kernel/crash_log.h"
 #include "kernel/log_ring.h"
 #include "kernel/filesystem/path.h"
 #include "kernel/filesystem/procfs.h"
@@ -5678,7 +5679,8 @@ void Initialize(uint64_t offset)
                        Arch::Power::FormatBattery,
                        Perf::Format,
                        Random::Describe,
-                       Time::DescribeWallClock});
+                       Time::DescribeWallClock,
+                       CrashLog::Format});
 #ifdef FEATHEROS_PROBE
     Procfs::SetRequestHandler(Network::Device::Debug);
 #endif
@@ -5794,6 +5796,25 @@ uint64_t UserImageBase(const UserExecutionContext* context)
         return 0;
     }
     return static_cast<const UserProgram*>(context->program)->layout.image_base;
+}
+
+bool DescribeUserProcess(const UserExecutionContext* context, uint64_t* process_id, char* name,
+                         size_t capacity)
+{
+    const auto* process =
+        context == nullptr ? nullptr : static_cast<const ProcessRecord*>(context->syscall_context);
+    if (process == nullptr || capacity == 0)
+    {
+        return false;
+    }
+    *process_id = process->id;
+    size_t length = 0;
+    for (; length + 1 < capacity && process->name[length] != '\0'; ++length)
+    {
+        name[length] = process->name[length];
+    }
+    name[length] = '\0';
+    return true;
 }
 
 bool CopyToCurrentUser(UserExecutionContext* context, uint64_t address, const void* source,

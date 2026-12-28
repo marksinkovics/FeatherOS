@@ -10,9 +10,9 @@
 
 // The generated files mounted at /proc: "meminfo", "stat", "mounts", "usb", "kmsg", "partitions",
 // "fsstat", "diskstats", "netstat", "accounts", "power", "acpi", "battery", "perf", "entropy",
-// "clock", and a directory per process holding "status", "maps" and "view". Paths are relative to
-// the mount ("" is the root). A file's text is made when it is opened, so a reader sees one
-// consistent snapshot.
+// "clock", "crashes", and a directory per process holding "status", "maps" and "view". Paths are
+// relative to the mount ("" is the root). A file's text is made when it is opened, so a reader sees
+// one consistent snapshot.
 namespace FeatherOS::Procfs
 {
 
@@ -30,6 +30,8 @@ constexpr size_t MaximumFsstatFileSize = 20 * 1024;
 // "diskstats" holds a line per disk, at most 16, of a name, a sector size and two counters.
 constexpr size_t MaximumDiskstatsFileSize = 2048;
 constexpr size_t MaximumPerfFileSize = 24576;
+// "crashes" is the kernel's list of the last eight user programs a fault or fatal signal ended.
+constexpr size_t MaximumCrashesFileSize = 8 * 1024;
 // "accounts" holds one line for uid 0 and one for each of 32 accounts, of at most 84 bytes; its
 // size is reported as 0 like Linux's.
 constexpr size_t MaximumAccountsFileSize = 33 * 84 + 1;
@@ -214,6 +216,8 @@ struct Source
     // Write /proc/entropy's and /proc/clock's text; return the length.
     size_t (*entropy)(char* buffer, size_t capacity) = nullptr;
     size_t (*clock)(char* buffer, size_t capacity) = nullptr;
+    // Writes /proc/crashes' text (src/kernel/crash_log.h); returns the length.
+    size_t (*crashes)(char* buffer, size_t capacity) = nullptr;
 };
 
 // Runs a request written to /proc/nicdbg and writes the NUL-terminated reply; returns its length.

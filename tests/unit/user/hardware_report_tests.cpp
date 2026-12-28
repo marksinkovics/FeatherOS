@@ -159,3 +159,52 @@ TEST_CASE("a running dhcp client is found by name", "[hardware report]")
     CHECK_FALSE(Report::NameListed(names, 1, "dhcp"));
     CHECK_FALSE(Report::NameListed(names, 0, "dhcp"));
 }
+
+TEST_CASE("the fault excerpt keeps three lines around each fault and marks gaps",
+          "[hardware report]")
+{
+    std::string log;
+    for (int line = 1; line <= 20; ++line)
+    {
+        log += "line" + std::to_string(line) + "\n";
+        if (line == 6)
+        {
+            log += "KERN/USERFAULT pc 0x1\n";
+        }
+        if (line == 8)
+        {
+            log += "init: x ended by signal 11\n";
+        }
+        if (line == 18)
+        {
+            log += "KERN/USERFAULT #00 0x2\n";
+        }
+    }
+    char out[1024];
+    const size_t length = Report::FaultExcerpt(log.c_str(), out, sizeof(out));
+    REQUIRE(length == std::strlen(out));
+    const std::string text(out);
+    REQUIRE(text.starts_with("line4\nline5\nline6\nKERN/USERFAULT pc 0x1\nline7\nline8\n"));
+    REQUIRE(text.find("--\n") != std::string::npos);
+    REQUIRE(text.find("line11\n") != std::string::npos);
+    REQUIRE(text.find("line12\n") == std::string::npos);
+    REQUIRE(text.find("line16\n") != std::string::npos);
+    REQUIRE(text.ends_with("KERN/USERFAULT #00 0x2\nline19\nline20\n"));
+    REQUIRE(text.find("line15\n") == std::string::npos);
+
+    REQUIRE(Report::FaultExcerpt("quiet\nlog\n", out, sizeof(out)) == 0);
+    char tiny[40];
+    const size_t cut = Report::FaultExcerpt(log.c_str(), tiny, sizeof(tiny));
+    REQUIRE(cut < sizeof(tiny));
+    REQUIRE(tiny[cut] == '\0');
+    REQUIRE((cut == 0 || tiny[cut - 1] == '\n'));
+}
+
+TEST_CASE("the log tail starts at a line and /proc/crashes can say none", "[hardware report]")
+{
+    REQUIRE(std::string(Report::TailLines("a\nb\nc\n", 2)) == "b\nc\n");
+    REQUIRE(std::string(Report::TailLines("a\nb\nc", 1)) == "c");
+    REQUIRE(std::string(Report::TailLines("a\nb\n", 5)) == "a\nb\n");
+    REQUIRE(Report::NoCrashes("crashes 0\n"));
+    REQUIRE(!Report::NoCrashes("crashes 2\ncrash 2 pid 1 x\n"));
+}
