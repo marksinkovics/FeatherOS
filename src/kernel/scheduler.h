@@ -39,6 +39,10 @@ struct TaskLocal
 {
     uint64_t filesystem_error;
     const void* held_volume;
+    // The syscall the task is serving, for Perf's write attribution.
+    const void* perf_process;
+    uint64_t perf_syscall;
+    uint64_t perf_length;
 };
 
 bool Initialize();

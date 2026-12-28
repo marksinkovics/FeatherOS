@@ -82,6 +82,22 @@ size_t Format(char* buffer, size_t capacity)
             append("writesize {} {}\n", uint64_t{1} << bucket, count);
         }
     }
+    for (const SourceSlot& slot : source_slots)
+    {
+        if (slot.count == 0)
+        {
+            continue;
+        }
+        if (slot.syscall == CallsOnly)
+        {
+            append("wcall {} {} {}\n", slot.name, uint64_t{1} << slot.length_log2, slot.count);
+        }
+        else
+        {
+            append("wsrc {} {} {} {} {}\n", slot.name, slot.syscall,
+                   uint64_t{1} << slot.length_log2, slot.count, slot.sectors);
+        }
+    }
     if (BlockDevice::CacheReady())
     {
         const FeatherDisk::PageCacheStatistics cache = BlockDevice::Cache().Statistics();

@@ -525,7 +525,10 @@ Result Dispatch(const Request& request, const Handlers& handlers, void* context)
         }
     }
     const uint64_t start = Perf::Now();
+    Perf::BeginSyscall(context, request.number, request.arguments[2],
+                       request.number == static_cast<uint64_t>(Number::Write));
     const Result result = Route(request, handlers, context);
+    Perf::EndSyscall();
     if (request.number < Perf::SyscallSlots)
     {
         Perf::Add(Perf::syscall_slots[request.number], start);

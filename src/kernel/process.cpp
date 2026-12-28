@@ -5768,6 +5768,8 @@ UserLayout RandomUserLayout()
 
 void Initialize(uint64_t offset)
 {
+    Perf::process_name = [](const void* process)
+    { return static_cast<const ProcessRecord*>(process)->name; };
     Procfs::SetSource({ProcessAt,
                        DescribeProcess,
                        DescribeMemory,

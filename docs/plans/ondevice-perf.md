@@ -61,3 +61,25 @@ Fix (`src/kernel/process.cpp`, `BulkBuffer`): a regular file's `read`/`write` us
 Not done: a write-back page cache (dirty pages flushed by a background task). With 64 KiB commands the write cost on the throttled stick is 0.4 s of 62, so the data-safety trade-off (a pulled stick losing the dirty window) is not worth taking; `write` still reaches the device before it returns.
 
 Whole scenario after the fix (throttled 35 MB/s both ways, 8 GiB): `ui-swift` first build 3333 writes, 52.2 MB, 1.0 s in disk (reads 4101, 253 MB, 3.5 s); second build 474 writes, 0.2 s; hello-swift 408 writes, 0.1 s; hello-cpp 64 writes. Before, hello-swift alone was 39,294 writes and 27.7 s. What is left in `ui-swift`: 2676 single-block (4 KiB) writes. They are not the journal: batching the journal log and checkpoint blocks into runs (branch `feat/ext-journal-batch`, not merged) left case 903 at 3341 -> 3408 writes and 2685 -> 2738 single-block ones. The source is unidentified; file data written 4 KiB per `write` call is a guess. Next step if a real stick shows write time: tag each device write by caller and count. The rest of the 300 s is CPU.
+
+### As built: write attribution (2026-12-28)
+
+`/proc/perf` now has `wsrc <process> <syscall> <write length bucket> <device writes> <sectors>` (the process and syscall running when the device write was issued; `(kernel)` with syscall 0 is a background task) and `wcall <process> <length bucket> <calls>` (`write` calls by process and length). Case 903 prints them as `DEVPERF-SRC`/`DEVPERF-CALL` (`DEVPERF_STEPS=0` runs only the first `ui-swift` build). Code: `Perf::BeginSyscall`/`CountDiskWrite` (`src/kernel/perf.h`), `TaskLocal` fields in `scheduler.h`.
+
+First `ui-swift` build on the dev stick (x86-64, 35 MB/s throttle): 3471 device writes, 52.9 MB, 1.1 s in disk.
+
+| Source | writes | bytes |
+| --- | --- | --- |
+| `ld.lld` `write` of 16-32 MiB (one call) | 356 | 23.2 MB |
+| `swift-frontend` `write` calls of at most 512 B (2076 calls) | 2076 | 8.5 MB |
+| `swift-frontend` `write` of 128 KiB-8 MiB (about 880 calls) | ~870 | ~19.6 MB |
+| `swift-frontend` other sizes | ~35 | ~0.3 MB |
+| `(kernel)` background (journal commit, flush) | 87 | 0.36 MB |
+| `ninja`, other | 4 | 0.02 MB |
+
+The single 4 KiB writes (2811) are the 2076 tiny `write` calls of `swift-frontend` (each a read-modify-write of one block that reaches the device before `write` returns, the same block up to 8 times) plus about 735 from metadata of large writes and the journal. The journal and checkpoint are not the source (87 background writes).
+
+Cost model, harsh stick (150 IOPS, 1.5 MB/s writes): all writes about 3471 / 150 = 23 s plus 52.9 MB / 1.5 = 35 s, so about 58 s; reads about 4128 / 150 = 28 s plus 7 s; CPU and the rest of the 300 s is more than two thirds. The 2076 tiny writes are 14 s (commands) plus 6 s (8.5 MB), about 20 s or 6 % of the build; the bandwidth floor is the 23 MB `ld.lld` output and 19 MB of `swift-frontend` output, which no merging removes.
+
+Not done: a per-open-file write-back window (merge appends into 64 KiB, flush on close, `fsync`, exit, and before any `read`/`stat`/`rename`/`unlink`/mmap of the file by any process). A window must stay coherent with every other path to the same file, a change across `files.cpp`, the VFS and process exit for at most 6 % of the build, so it is not shipped; the trade-off (a pulled stick loses the open files' last chunk) stays the owner's to accept. The cheaper route is the writer: find which output `swift-frontend` writes in 512-byte calls (about 1 MB in total) and give it a larger buffer in the swift patch.
+

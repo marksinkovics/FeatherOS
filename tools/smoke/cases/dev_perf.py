@@ -38,6 +38,8 @@ READ_SIZE = re.compile(r"^readsize (\d+) (\d+)\r?$", re.MULTILINE)
 WRITE_SIZE = re.compile(r"^writesize (\d+) (\d+)\r?$", re.MULTILINE)
 CACHE = re.compile(r"^cache ((?:\d+ ?){7})\r?$", re.MULTILINE)
 SYSCALL = re.compile(r"^syscall (\d+) (\d+) (\d+)\r?$", re.MULTILINE)
+WSRC = re.compile(r"^wsrc (\S+) (\d+) (\d+) (\d+) (\d+)\r?$", re.MULTILINE)
+WCALL = re.compile(r"^wcall (\S+) (\d+) (\d+)\r?$", re.MULTILINE)
 FREQ = re.compile(r"^freq (\d+)\r?$", re.MULTILINE)
 
 
@@ -58,6 +60,11 @@ def Snapshots(output):
             "sizes": {int(a): int(b) for a, b in READ_SIZE.findall(text)},
             "wsizes": {int(a): int(b) for a, b in WRITE_SIZE.findall(text)},
             "cache": [int(x) for x in cache.group(1).split()] if cache else [],
+            "wsrc": {
+                (n, int(a), int(b)): (int(c), int(d))
+                for n, a, b, c, d in WSRC.findall(text)
+            },
+            "wcall": {(n, int(a)): int(b) for n, a, b in WCALL.findall(text)},
             "syscall": {
                 int(a): (int(b), int(c)) for a, b, c in SYSCALL.findall(text)
             },
@@ -116,6 +123,23 @@ def Report(marks):
         cache = [
             a - b for a, b in zip(after["cache"][2:], before["cache"][2:])
         ]
+        for key, (count, sectors) in sorted(
+            after["wsrc"].items(), key=lambda item: -item[1][1]
+        ):
+            old = before["wsrc"].get(key, (0, 0))
+            if count != old[0]:
+                lines.append(
+                    f"DEVPERF-SRC {steps[number - 1][0]}: {key[0]} syscall "
+                    f"{key[1]} write<={key[2]}: {count - old[0]} writes, "
+                    f"{(sectors - old[1]) * 512} bytes"
+                )
+        for key, count in sorted(after["wcall"].items()):
+            old = before["wcall"].get(key, 0)
+            if count != old:
+                lines.append(
+                    f"DEVPERF-CALL {steps[number - 1][0]}: {key[0]} "
+                    f"write<={key[1]}: {count - old} calls"
+                )
         lines.append(
             f"DEVPERF {steps[number - 1][0]}: {reads} reads, "
             f"{sectors * 512 / 1e6:.1f} MB, {seconds:.1f} s in disk, "

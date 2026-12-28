@@ -1,6 +1,8 @@
 #ifndef FEATHEROS_PERF_H
 #define FEATHEROS_PERF_H
 
+#include "kernel/scheduler.h"
+
 #include <atomic>
 #include <stddef.h>
 #include <stdint.h>
@@ -53,6 +55,102 @@ inline void CountDiskSize(bool write, uint64_t sectors)
         ++bucket;
     }
     (write ? write_sizes : read_sizes)[bucket].fetch_add(1, std::memory_order_relaxed);
+}
+
+// Where device writes come from: the process and syscall that were running, and the length of the
+// `write` call, plus a count of `write` calls by process and length. Fixed table, claimed under a
+// spin flag; a full table drops the entry.
+constexpr uint32_t SourceSlots = 192;
+constexpr uint32_t SourceNameLength = 16;
+
+struct SourceSlot
+{
+    char name[SourceNameLength];
+    uint32_t syscall; // CallsOnly counts `write` calls rather than device writes
+    uint32_t length_log2;
+    uint64_t count;
+    uint64_t sectors;
+};
+
+inline SourceSlot source_slots[SourceSlots];
+inline std::atomic_flag source_lock = ATOMIC_FLAG_INIT;
+inline const char* (*process_name)(const void* process) = nullptr;
+constexpr uint32_t CallsOnly = 0xFFFFFFFFU;
+
+inline void CountSource(uint32_t syscall, uint32_t length_log2, uint64_t sectors,
+                        const void* process)
+{
+    char name[SourceNameLength] = {};
+    const char* source = process != nullptr && process_name != nullptr ? process_name(process) : "";
+    if (source == nullptr || source[0] == '\0')
+    {
+        source = "(kernel)";
+    }
+    for (uint32_t index = 0; index + 1 < SourceNameLength && source[index] != '\0'; ++index)
+    {
+        name[index] = source[index];
+    }
+    while (source_lock.test_and_set(std::memory_order_acquire))
+    {
+    }
+    for (SourceSlot& slot : source_slots)
+    {
+        bool same = slot.count != 0 && slot.syscall == syscall && slot.length_log2 == length_log2;
+        for (uint32_t index = 0; same && index < SourceNameLength; ++index)
+        {
+            same = slot.name[index] == name[index];
+        }
+        if (same || slot.count == 0)
+        {
+            for (uint32_t index = 0; index < SourceNameLength; ++index)
+            {
+                slot.name[index] = name[index];
+            }
+            slot.syscall = syscall;
+            slot.length_log2 = length_log2;
+            ++slot.count;
+            slot.sectors += sectors;
+            break;
+        }
+    }
+    source_lock.clear(std::memory_order_release);
+}
+
+inline uint32_t Log2Of(uint64_t value)
+{
+    uint32_t log = 0;
+    while (log < 40 && (uint64_t{1} << log) < value)
+    {
+        ++log;
+    }
+    return log;
+}
+
+inline void BeginSyscall(const void* process, uint64_t number, uint64_t length, bool is_write)
+{
+    Scheduler::TaskLocal& local = Scheduler::CurrentLocal();
+    local.perf_process = process;
+    local.perf_syscall = number;
+    local.perf_length = length;
+    if (is_write)
+    {
+        CountSource(CallsOnly, Log2Of(length), 0, process);
+    }
+}
+
+inline void EndSyscall()
+{
+    Scheduler::TaskLocal& local = Scheduler::CurrentLocal();
+    local.perf_process = nullptr;
+    local.perf_syscall = 0;
+    local.perf_length = 0;
+}
+
+inline void CountDiskWrite(uint64_t sectors)
+{
+    const Scheduler::TaskLocal& local = Scheduler::CurrentLocal();
+    CountSource(static_cast<uint32_t>(local.perf_syscall), Log2Of(local.perf_length), sectors,
+                local.perf_process);
 }
 
 // A statistical profile: the interrupted program counter, in bins of 32 bytes, taken at each
