@@ -158,3 +158,29 @@ TEST_CASE("a value tree stays collapsed when the debugger cannot answer", "[valu
     CHECK_FALSE(tree.At(0).expanded);
     CHECK_FALSE(tree.Activate(7));
 }
+
+TEST_CASE("a value tree marks a string whose content changed under the same pointer",
+          "[value-tree]")
+{
+    ValueTree tree;
+    tree.SetRoots({Root("s", "0x1000 \"abc\"", false)}, 1, true);
+    tree.SetRoots({Root("s", "0x1000 \"abd\"", false)}, 2, true);
+    CHECK(tree.At(0).changed);
+    tree.SetRoots({Root("s", "0x1000 \"abd\"", false)}, 3, true);
+    CHECK_FALSE(tree.At(0).changed);
+}
+
+TEST_CASE("a value tree forgets expansion and baselines on Clear", "[value-tree]")
+{
+    Model model;
+    model.counts["a"] = 2;
+    ValueTree tree;
+    tree.SetSource(model.Source());
+    tree.SetRoots({Root("a", "{2}", true)}, 1, true);
+    REQUIRE(tree.Activate(0));
+    tree.Clear();
+    CHECK(tree.RowCount() == 0);
+    tree.SetRoots({Root("a", "{3}", true)}, 1, true);
+    CHECK(tree.RowCount() == 1);
+    CHECK_FALSE(tree.At(0).changed);
+}

@@ -209,7 +209,7 @@ CLICK_SCRIPT = (
     "click Button Build --window code",
     "wait Label Done --window code --timeout 300000",
     "advance 500",
-    "click Button Clean --window code",
+    "key Super+Shift+K",
     "advance 5000",
     f"click {GUTTER_X} {GUTTER_Y}",
     "advance 500",
@@ -392,6 +392,7 @@ WATCH_SCRIPT = (
     *_watch("sum"),
     *_watch("i * 2"),
     *_watch("words"),
+    *_watch("line"),
     "advance 3000",
     "dump --window code",
     "focus List Watch --window code",
@@ -405,7 +406,7 @@ WATCH_SCRIPT = (
     "click Button Continue --window code",
     "advance 5000",
     "dump --window code",
-    "click Button Stop --window code",
+    "click Button 'Stop Debug' --window code",
     "advance 2000",
     "dump",
 )
@@ -428,6 +429,9 @@ class CodeDebugWatch(CodeDebugCpp):
         "the sum watch": r'ListItem "  sum = 0   \(int\)"',
         "the expression watch": r'ListItem "  i \* 2 = 2   \(int\)"',
         "the expanded watch": r'ListItem "- words = ',
+        "the string watch shows its text": (
+            r'ListItem "  line = \\?"hello from FeatherOS C\+\+'
+        ),
         "a member of the expanded watch": r'ListItem "    m_begin = ',
         "the watch after the step": r'ListItem "  sum = 1   \(int\)"',
     }

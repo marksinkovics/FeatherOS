@@ -248,11 +248,21 @@ std::vector<std::string> ParseWatches(const std::string& text)
     return found;
 }
 
+int32_t ClampPanelHeight(int32_t wanted, int32_t room)
+{
+    const int32_t most = std::max(MinimumBottomHeight, room - MinimumEditorHeight);
+    return std::clamp(wanted, MinimumBottomHeight, most);
+}
+
 std::string SerializeSession(const Session& session)
 {
     std::string text = std::string(SessionMagic) + "\n";
     text += "active\t" + std::to_string(session.active) + "\n";
     text += std::string("panel\t") + (session.panel_open ? "1" : "0") + "\n";
+    if (session.panel_height != 0)
+    {
+        text += "height\t" + std::to_string(session.panel_height) + "\n";
+    }
     text += std::string("check\t") + (session.check_on_save ? "1" : "0") + "\n";
     text += std::string("reopen\t") + (session.reopen ? "1" : "0") + "\n";
     for (const Editor::Bookmark& mark : session.bookmarks)
@@ -300,6 +310,11 @@ Session ParseSession(std::string_view text)
         else if (line.starts_with("panel\t"))
         {
             session.panel_open = line.substr(6) != "0";
+        }
+        else if (line.starts_with("height\t"))
+        {
+            session.panel_height =
+                static_cast<int32_t>(std::min<size_t>(Number(line.substr(7)), 100000));
         }
         else if (line.starts_with("reopen\t"))
         {

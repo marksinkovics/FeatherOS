@@ -416,7 +416,7 @@ void CheckDebugPanel(int32_t scale)
     Rig rig(scale);
     rig.view->ShowBuildTab(3);
     REQUIRE(rig.scene.WaitIdle());
-    for (const char* button : {"Continue", "Step Over", "Step Into", "Finish", "Stop", "Restart"})
+    for (const char* button : {"Continue", "Step Over", "Step Into", "Finish"})
     {
         INFO(button);
         CHECK(rig.scene.Exists(std::string("code/Button:") + button));
@@ -426,7 +426,13 @@ void CheckDebugPanel(int32_t scale)
     CHECK(rig.scene.Exists("code/Label:Variables"));
     CHECK(rig.scene.Exists("code/Label:Output"));
     CHECK_FALSE(rig.view->Debugger().Active());
-    CHECK_FALSE(rig.view->Debugger().StopButton().Enabled());
+    for (const char* button : {"Stop Debug", "Restart"})
+    {
+        INFO(button);
+        CHECK(rig.scene.Exists(std::string("code/Button:") + button));
+    }
+    CHECK_FALSE(rig.view->DebugStopButton().Enabled());
+    CHECK_FALSE(rig.view->DebugRestartButton().Enabled());
     CHECK_FALSE(rig.view->Debugger().ContinueButton().Enabled());
     rig.view->ShowBuildTab(0);
     REQUIRE(rig.scene.WaitIdle());
@@ -460,21 +466,48 @@ void CheckUx(int32_t scale)
         CHECK(view.ActiveTab() == 1);
     }
 
-    SECTION("the toolbar keeps Build, Run, Stop and Clean; the activity sits in the status bar")
+    SECTION("the toolbar has Build, Run, Debug and no Clean; the activity sits in the status bar")
     {
         Rig rig(scale, true);
-        for (const char* name : {"Build", "Run", "Clean"})
+        for (const char* name : {"Build", "Run", "Debug", "Stop Debug", "Restart"})
         {
             CHECK(rig.scene.Exists(std::string("code/Button:") + name));
         }
         CHECK_FALSE(rig.scene.Exists("code/Button:Stop"));
-        const UI::Rectangle title = rig.scene.ScreenOf(rig.scene.Find("code/Button:Clean"));
+        CHECK_FALSE(rig.scene.Exists("code/Button:Clean"));
+        const UI::Rectangle title = rig.scene.ScreenOf(rig.scene.Find("code/Button:Debug"));
         const UI::Rectangle problems = rig.scene.ScreenOf(rig.scene.Find("code/Label:0 errors"));
         CHECK(title.y < problems.y);
         rig.Click("code/Button:Build");
         REQUIRE(rig.Finish());
         const UI::Rectangle state = rig.scene.ScreenOf(rig.scene.Find("code/Label:Failed"));
         CHECK(state.y == problems.y);
+    }
+
+    SECTION("dragging the divider resizes the bottom panel within its limits")
+    {
+        Rig rig(scale, true);
+        const int32_t before = rig.view->PanelHeight();
+        const UI::Rectangle bar =
+            rig.scene.ScreenOf(rig.scene.Find("code/Separator:Resize bottom panel"));
+        const int32_t x = bar.x + bar.width / 2;
+        const int32_t y = bar.y + bar.height / 2;
+        rig.scene.Drag(x, y, x, y - 60 * scale / 1000);
+        REQUIRE(rig.scene.WaitIdle());
+        CHECK(rig.view->PanelHeight() == before + 60);
+        const UI::Rectangle moved =
+            rig.scene.ScreenOf(rig.scene.Find("code/Separator:Resize bottom panel"));
+        CHECK(moved.y == bar.y - 60 * scale / 1000);
+        rig.scene.Drag(moved.x + 10, moved.y + 1, moved.x + 10, moved.y + 4000);
+        REQUIRE(rig.scene.WaitIdle());
+        CHECK(rig.view->PanelHeight() == 96);
+        const UI::Rectangle low =
+            rig.scene.ScreenOf(rig.scene.Find("code/Separator:Resize bottom panel"));
+        rig.scene.Drag(low.x + 10, low.y + 1, low.x + 10, 0);
+        REQUIRE(rig.scene.WaitIdle());
+        const UI::Rectangle editor = rig.scene.ScreenOf(rig.scene.Find("code/Separator:Resize bottom panel"));
+        CHECK(editor.y > 0);
+        CHECK(rig.view->PanelHeight() > before + 60);
     }
 
     SECTION("Clean runs make clean and the build folder shows in the tree")

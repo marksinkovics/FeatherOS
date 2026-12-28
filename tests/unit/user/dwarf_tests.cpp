@@ -373,3 +373,38 @@ TEST_CASE("print reads locals and parameters through the frame base", "[dwarf]")
         CHECK(loaded.Print("shape", compute_pc).find("(struct shape *) 0x") == 0);
     }
 }
+
+TEST_CASE("our std::string decodes from a local and a heap object", "[dwarf]")
+{
+    FakeContext context;
+    auto object = [](const char* local, uint64_t heap, uint64_t size, uint64_t capacity)
+    {
+        std::vector<uint8_t> bytes(32, 0);
+        if (local != nullptr)
+        {
+            std::memcpy(bytes.data(), local, std::strlen(local));
+        }
+        std::memcpy(bytes.data(), &heap, heap != 0 ? 8 : 0);
+        std::memcpy(bytes.data() + 16, &size, 8);
+        std::memcpy(bytes.data() + 24, &capacity, 8);
+        return bytes;
+    };
+    std::string text;
+    bool truncated = false;
+
+    auto local = object("hello", 0, 5, 15);
+    REQUIRE(DecodeFeatherString(context, local.data(), local.size(), &text, &truncated));
+    CHECK(text == "hello");
+    CHECK_FALSE(truncated);
+
+    const std::string long_text(300, 'x');
+    context.Poke(0x500000, long_text.data(), long_text.size());
+    auto heap = object(nullptr, 0x500000, 300, 300);
+    REQUIRE(DecodeFeatherString(context, heap.data(), heap.size(), &text, &truncated));
+    CHECK(text == std::string(200, 'x'));
+    CHECK(truncated);
+
+    auto bad = object(nullptr, 0x9000000, 8, 8);
+    CHECK_FALSE(DecodeFeatherString(context, bad.data(), bad.size(), &text, &truncated));
+    CHECK_FALSE(DecodeFeatherString(context, bad.data(), 16, &text, &truncated));
+}

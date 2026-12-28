@@ -153,6 +153,7 @@ add_library(featheros_user_support STATIC
     apps/code/model.cpp
     apps/code/tree.cpp
     apps/code/tree_view.cpp
+    apps/code/divider.cpp
     apps/code/debug_panel.cpp
     apps/code/view.cpp
     apps/notes/model.cpp

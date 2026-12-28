@@ -568,3 +568,100 @@ TEST_CASE("code: the watch file keeps one expression per line and drops duplicat
     }
     CHECK(ParseWatches(many).size() == 64);
 }
+
+TEST_CASE("code: opening another folder swaps the watches", "[code]")
+{
+    const std::string first = Folder();
+    const std::string second = Folder();
+    Write(first + "/a.c", "one\n");
+    Write(second + "/b.c", "x\n");
+    mkdir((first + "/.code").c_str(), 0755);
+    Write(first + "/.code/watches", "name\ncount\n");
+    Rig rig;
+    rig.Start({first + "/a.c"});
+    CHECK(rig.view->Debugger().Session().WatchExpressions() ==
+          std::vector<std::string>{"name", "count"});
+    rig.view->OpenProject(second);
+    CHECK(rig.view->Debugger().Session().WatchExpressions().empty());
+    CHECK(rig.view->Debugger().WatchTree().RowCount() == 0);
+    CHECK_FALSE(rig.view->Debugger().CanRestart());
+    CHECK_FALSE(rig.view->DebugStopButton().Enabled());
+    rig.view->OpenProject(first);
+    CHECK(rig.view->Debugger().Session().WatchExpressions() ==
+          std::vector<std::string>{"name", "count"});
+    Cleanup(first);
+    Cleanup(second);
+}
+
+TEST_CASE("code: the toolbar's debug Stop and Restart are off without a run", "[code]")
+{
+    const std::string folder = Folder();
+    Write(folder + "/a.c", "one\n");
+    Rig rig;
+    rig.Start({folder + "/a.c"});
+    CHECK_FALSE(rig.view->DebugStopButton().Enabled());
+    CHECK_FALSE(rig.view->DebugRestartButton().Enabled());
+    Cleanup(folder);
+}
+
+TEST_CASE("code: the bottom panel height is clamped and saved", "[code]")
+{
+    CHECK(ClampPanelHeight(10, 600) == MinimumBottomHeight);
+    CHECK(ClampPanelHeight(300, 600) == 300);
+    CHECK(ClampPanelHeight(900, 600) == 600 - MinimumEditorHeight);
+    CHECK(ClampPanelHeight(900, 100) == MinimumBottomHeight);
+    Session session;
+    CHECK(SerializeSession(session).find("height") == std::string::npos);
+    session.panel_height = 321;
+    CHECK(ParseSession(SerializeSession(session)).panel_height == 321);
+}
+
+TEST_CASE("code: dragging the divider resizes the bottom panel and the session keeps it", "[code]")
+{
+    const std::string folder = Folder();
+    Write(folder + "/a.c", "one\n");
+    const std::string session = folder + "/session";
+    int32_t before = 0;
+    {
+        Rig rig;
+        rig.Start({folder + "/a.c"}, session);
+        before = rig.view->PanelHeight();
+        auto where = [&rig]
+        {
+            UI::Point at = {20, 2};
+            for (const UI::Widget* up = &rig.view->Divider(); up != nullptr; up = up->Parent())
+            {
+                at.x += up->Bounds().x;
+                at.y += up->Bounds().y;
+            }
+            return at;
+        };
+        auto drag = [&rig, &where](int32_t to_offset)
+        {
+            const UI::Point at = where();
+            rig.driver.Move(at.x, at.y);
+            rig.driver.Press(at.x, at.y);
+            rig.driver.Settle();
+            rig.driver.Move(at.x, at.y + to_offset / 2);
+            rig.driver.Settle();
+            rig.driver.Move(at.x, at.y + to_offset);
+            rig.driver.Settle();
+            rig.driver.Release(at.x, at.y + to_offset);
+            rig.driver.Settle();
+        };
+        drag(-60);
+        CHECK(rig.view->PanelHeight() == before + 60);
+        drag(600);
+        CHECK(rig.view->PanelHeight() == MinimumBottomHeight);
+        drag(-5000);
+        CHECK(rig.view->PanelHeight() > before + 60);
+        CHECK(rig.view->PanelHeight() <= 640 - MinimumEditorHeight);
+        rig.view->StoreSession();
+    }
+    {
+        Rig rig;
+        rig.Start({}, session);
+        CHECK(rig.view->PanelHeight() > before + 60);
+    }
+    Cleanup(folder);
+}

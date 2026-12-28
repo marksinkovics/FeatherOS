@@ -1562,6 +1562,13 @@ bool DwarfInfo::ParseType(uint64_t id, TypeInfo* type) const
         type->is_union = die.tag == TagUnion;
         if (!die.children)
         {
+            // The explicit instantiation of our std::string is compiled in the library, so user
+            // code sees only a declaration; the formatter knows the fixed 32-byte layout.
+            if (die.Get(AtDeclaration) != nullptr && type->size == 0 &&
+                type->name.rfind("basic_string<char", 0) == 0)
+            {
+                type->size = 32;
+            }
             break;
         }
         Reader reader(info_.data, unit->end, die.offset);

@@ -1,5 +1,6 @@
 #include "view.h"
 
+#include "divider.h"
 #include "user/editor/project_root.h"
 #include "user/ui/directory_lister.h"
 #include "user/ui/event.h"
@@ -241,6 +242,20 @@ void View::Build()
     debug_button->SetLayout(centered);
     m_debug_button = debug_button.get();
     title->Add(std::move(debug_button));
+    auto debug_stop = std::make_unique<UI::PushButton>("Stop Debug", UI::ButtonKind::Quiet);
+    debug_stop->SetTip("Stop debugging (Shift+F5)");
+    debug_stop->SetOnActivated([this] { DebugStop(); });
+    debug_stop->SetLayout(centered);
+    debug_stop->SetEnabled(false);
+    m_debug_stop_button = debug_stop.get();
+    title->Add(std::move(debug_stop));
+    auto debug_restart = std::make_unique<UI::PushButton>("Restart", UI::ButtonKind::Quiet);
+    debug_restart->SetTip("Restart debugging (Super+Shift+F5)");
+    debug_restart->SetOnActivated([this] { DebugRestart(); });
+    debug_restart->SetLayout(centered);
+    debug_restart->SetEnabled(false);
+    m_debug_restart_button = debug_restart.get();
+    title->Add(std::move(debug_restart));
     auto stop_button = std::make_unique<UI::PushButton>("Stop", UI::ButtonKind::Quiet);
     stop_button->SetTip("Stop (Super+.)");
     stop_button->SetOnActivated([this] { StopBuild(); });
@@ -248,12 +263,6 @@ void View::Build()
     stop_button->SetVisible(false);
     m_stop_button = stop_button.get();
     title->Add(std::move(stop_button));
-    auto clean_button = std::make_unique<UI::PushButton>("Clean", UI::ButtonKind::Quiet);
-    clean_button->SetTip("Clean Build Folder (Super+Shift+K)");
-    clean_button->SetOnActivated([this] { CleanBuild(); });
-    clean_button->SetLayout(centered);
-    m_clean_button = clean_button.get();
-    title->Add(std::move(clean_button));
     content->Add(std::move(title));
 
     auto body = std::make_unique<UI::Box>(Direction::Row);
@@ -463,6 +472,14 @@ void View::Build()
     m_welcome = welcome.get();
     overlay->Add(std::move(welcome));
     column->Add(std::move(overlay));
+    m_column = column.get();
+
+    auto divider = std::make_unique<PanelDivider>(
+        [this](int32_t moved)
+        { SetPanelHeight(m_drag_start_height + moved * 1000 / std::max(1, m_divider->Scale())); });
+    divider->SetOnPress([this] { m_drag_start_height = PanelHeight(); });
+    m_divider = divider.get();
+    column->Add(std::move(divider));
 
     auto build = std::make_unique<UI::Panel>(Direction::Column, UI::Panel::Fill::Sunken);
     build->SetFixedHeight(BuildPanelHeight);
@@ -571,6 +588,7 @@ void View::Build()
     hooks.reveal = [this] { ShowBuildTab(3); };
     hooks.refreshed = [this]
     {
+        SyncDebugButtons();
         m_code->SetTip("");
         ApplyBookmarkLines();
     };
@@ -726,12 +744,7 @@ void View::BuildMenus()
     debug->AddItem("Step Out", [this] { DebugFinish(); }).shortcut = "Shift+F11";
     debug->AddItem("Run to Cursor", [this] { DebugRunToCursor(); });
     debug->AddItem("Stop", [this] { DebugStop(); }).shortcut = "Shift+F5";
-    debug->AddItem("Restart",
-                   [this]
-                   {
-                       std::string error;
-                       m_debug->Restart(&error);
-                   });
+    debug->AddItem("Restart", [this] { DebugRestart(); });
     debug->AddSeparator();
     debug->AddItem("Toggle Breakpoint", [this] { ToggleCaretBreakpoint(); }).shortcut = "F9";
     debug->AddItem("Debug in Terminal", [this] { StartDebugInTerminal(); });
@@ -801,6 +814,8 @@ void View::Start(const std::vector<std::string>& paths, const std::string& sessi
                 restore = std::move(session.tabs);
                 restore_active = session.active;
                 m_build_panel->SetVisible(session.panel_open);
+                m_panel_height = session.panel_height;
+                ApplyPanelHeight();
             }
         }
     }
@@ -1279,6 +1294,8 @@ void View::OpenProject(const std::string& path)
 void View::ClearProject()
 {
     m_debug->Stop();
+    m_debug->ClearProject();
+    SyncDebugButtons();
     m_code->SetDocument(nullptr);
     for (const std::unique_ptr<Tab>& tab : m_tabs)
     {
@@ -1362,6 +1379,7 @@ void View::StoreSession()
     Session session;
     session.folder = m_folder;
     session.panel_open = m_build_panel->Visible();
+    session.panel_height = m_panel_height;
     session.check_on_save = m_check_on_save;
     session.reopen = m_reopen_last;
     session.bookmarks = m_bookmarks.All();
@@ -1410,6 +1428,47 @@ bool View::FindShown() const
 void View::ToggleBuildPanel()
 {
     m_build_panel->SetVisible(!m_build_panel->Visible());
+    m_divider->SetVisible(m_build_panel->Visible());
+}
+
+int32_t View::PanelHeight() const
+{
+    if (m_panel_height != 0)
+    {
+        return m_panel_height;
+    }
+    return m_build_tab == 3 ? DebugPanelHeight : BuildPanelHeight;
+}
+
+UI::Widget& View::Divider()
+{
+    return *m_divider;
+}
+
+UI::PushButton& View::DebugStopButton()
+{
+    return *m_debug_stop_button;
+}
+
+UI::PushButton& View::DebugRestartButton()
+{
+    return *m_debug_restart_button;
+}
+
+void View::SetPanelHeight(int32_t height)
+{
+    const UI::Rectangle column = m_column->Bounds();
+    const int32_t scale = std::max(1, m_divider->Scale());
+    const int32_t room = static_cast<int32_t>(static_cast<int64_t>(column.height) * 1000 / scale) -
+                         PanelDivider::Height;
+    m_panel_height = ClampPanelHeight(height, room);
+    ApplyPanelHeight();
+}
+
+void View::ApplyPanelHeight()
+{
+    m_build_panel->SetFixedHeight(PanelHeight());
+    m_divider->SetVisible(m_build_panel->Visible());
 }
 
 bool View::BuildPanelShown() const
@@ -1456,7 +1515,7 @@ void View::ShowBuildTab(size_t tab)
     m_output_scroll->SetVisible(tab == 0);
     m_problems_scroll->SetVisible(tab == 2);
     m_debug_body->SetVisible(tab == 3);
-    m_build_panel->SetFixedHeight(tab == 3 ? DebugPanelHeight : BuildPanelHeight);
+    ApplyPanelHeight();
     m_build_panel->SetVisible(true);
 }
 
@@ -1623,7 +1682,6 @@ void View::UpdateBuildPanel()
     m_run_button->SetEnabled(!active);
     m_debug_button->SetEnabled(!active);
     m_config_box->SetEnabled(!active);
-    m_clean_button->SetEnabled(!active);
     m_activity_bar->SetVisible(active);
     if (m_builds.ProgressTotal() != 0)
     {
@@ -2378,10 +2436,8 @@ void View::LoadBreakpoints()
 void View::LoadWatches()
 {
     std::string text;
-    if (!m_folder.empty() && ReadAll(m_folder + "/.code/watches", &text))
-    {
-        m_debug->SetWatches(ParseWatches(text));
-    }
+    const bool found = !m_folder.empty() && ReadAll(m_folder + "/.code/watches", &text);
+    m_debug->SetWatches(found ? ParseWatches(text) : std::vector<std::string>());
 }
 
 void View::SaveWatches(const std::vector<std::string>& watches) const
@@ -2629,6 +2685,20 @@ void View::LaunchDebug()
 void View::DebugStop()
 {
     m_debug->Stop();
+    SyncDebugButtons();
+}
+
+void View::DebugRestart()
+{
+    std::string error;
+    m_debug->Restart(&error);
+    SyncDebugButtons();
+}
+
+void View::SyncDebugButtons()
+{
+    m_debug_stop_button->SetEnabled(m_debug->Active());
+    m_debug_restart_button->SetEnabled(m_debug->Active() && m_debug->CanRestart());
 }
 
 void View::DebugStepOver()

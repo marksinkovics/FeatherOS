@@ -140,6 +140,13 @@ public:
     // The same under fdb in a Terminal window, stopping at main and at the breakpoints.
     bool StartDebugInTerminal();
     void DebugStop();
+    void DebugRestart();
+    int32_t PanelHeight() const;
+    UI::Widget& Divider();
+    UI::PushButton& DebugStopButton();
+    UI::PushButton& DebugRestartButton();
+    // Design pixels; clamped so the editor keeps its minimum.
+    void SetPanelHeight(int32_t height);
     void DebugStepOver();
     void DebugStepInto();
     void DebugFinish();
@@ -185,6 +192,8 @@ private:
     void FillBookmarks();
     void ApplyBookmarkLines();
     void LaunchDebug();
+    void SyncDebugButtons();
+    void ApplyPanelHeight();
     void SyncBreakpoints();
     void ShowExecution(const std::string& file, size_t line);
     void ClearExecution();
@@ -258,7 +267,12 @@ private:
     UI::PushButton* m_build_button = nullptr;
     UI::PushButton* m_run_button = nullptr;
     UI::PushButton* m_stop_button = nullptr;
-    UI::PushButton* m_clean_button = nullptr;
+    UI::PushButton* m_debug_stop_button = nullptr;
+    UI::PushButton* m_debug_restart_button = nullptr;
+    UI::Widget* m_divider = nullptr;
+    UI::Widget* m_column = nullptr;
+    int32_t m_panel_height = 0;
+    int32_t m_drag_start_height = 0;
     UI::Panel* m_welcome = nullptr;
     bool m_project_chosen = false;
     uint64_t m_tree_refreshed_ms = 0;

@@ -46,6 +46,11 @@ bool ReadVariable(const Scope& scope, const Variable& variable, Value* value, st
 bool Evaluate(const std::string& expression, const Scope& scope, Value* value, std::string* error);
 // format: 0 for the natural form, 'x' for hexadecimal, 'd' for signed decimal.
 std::string FormatValue(const Scope& scope, const Value& value, char format, bool top_level);
+
+// Decodes the 32-byte object of our std::string (local buffer or heap pointer, size, capacity)
+// into at most 200 bytes of text; false when the heap bytes cannot be read.
+bool DecodeFeatherString(EvalContext& context, const uint8_t* data, size_t size,
+                         std::string* content, bool* truncated);
 std::string TypeName(const DwarfInfo& dwarf, uint64_t type);
 
 } // namespace FeatherOS::Debug

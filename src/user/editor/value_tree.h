@@ -52,6 +52,8 @@ public:
     // `compare` is false when the roots are not the innermost frame's.
     void SetRoots(const std::vector<DebugValue>& roots, uint64_t serial, bool compare);
     void ResetBaseline();
+    // ResetBaseline and forget which rows were expanded.
+    void Clear();
 
     size_t RowCount() const;
     const Row& At(size_t index) const;

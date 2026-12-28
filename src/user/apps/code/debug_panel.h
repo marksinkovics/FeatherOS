@@ -69,6 +69,9 @@ public:
     void RemoveSelectedWatch();
 
     bool Active() const;
+    bool CanRestart() const;
+    // Forget the watches, expanded rows and change baselines of the previous project.
+    void ClearProject();
     bool CanStart() const;
     Editor::DebugSession& Session();
     // Reads the session once; called by the timer and by tests.
@@ -84,7 +87,6 @@ public:
     UI::CodeView& Output();
     UI::TextField& Input();
     UI::PushButton& ContinueButton();
-    UI::PushButton& StopButton();
     UI::Label& Status();
 
 private:
@@ -118,8 +120,6 @@ private:
     UI::PushButton* m_over = nullptr;
     UI::PushButton* m_into = nullptr;
     UI::PushButton* m_finish = nullptr;
-    UI::PushButton* m_stop = nullptr;
-    UI::PushButton* m_restart = nullptr;
     UI::CheckBox* m_registers_toggle = nullptr;
     UI::Label* m_status = nullptr;
     UI::Label* m_detail = nullptr;

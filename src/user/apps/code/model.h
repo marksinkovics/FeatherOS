@@ -70,12 +70,21 @@ struct SessionTab
     int32_t scroll_y = 0;
 };
 
+constexpr int32_t MinimumBottomHeight = 96;
+constexpr int32_t MinimumEditorHeight = 120;
+
+// Keeps the editor at least MinimumEditorHeight tall and the panel at least MinimumBottomHeight;
+// `room` is the height of the editor and panel together.
+int32_t ClampPanelHeight(int32_t wanted, int32_t room);
+
 struct Session
 {
     std::vector<SessionTab> tabs;
     size_t active = 0;
     std::string folder;
     bool panel_open = true;
+    // The bottom panel's height in design pixels; 0 keeps the default for each tab.
+    int32_t panel_height = 0;
     bool check_on_save = true;
     // The "Reopen Last Project on Launch" preference.
     bool reopen = true;

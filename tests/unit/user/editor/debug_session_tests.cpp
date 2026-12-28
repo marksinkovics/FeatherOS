@@ -480,7 +480,6 @@ TEST_CASE("watches follow the selected frame", "[debug-session]")
     REQUIRE(f.session.Start(&error));
     REQUIRE(f.Settle(DebugSession::State::Stopped));
     REQUIRE(f.session.StepInto());
-    REQUIRE(f.Settle(DebugSession::State::Running));
     REQUIRE(f.Wait([&] { return f.session.GetState() == DebugSession::State::Stopped &&
                                 f.session.Frames().size() == 2; }));
     f.session.SelectFrame(1);

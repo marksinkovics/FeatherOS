@@ -70,13 +70,6 @@ std::unique_ptr<UI::Box> DebugPanel::BuildBody()
     button(m_over, "Step Over", "Step Over (F10)", [this] { StepOver(); });
     button(m_into, "Step Into", "Step Into (F11)", [this] { StepInto(); });
     button(m_finish, "Finish", "Step Out (Shift+F11)", [this] { Finish(); });
-    button(m_stop, "Stop", "Stop (Shift+F5)", [this] { Stop(); });
-    button(m_restart, "Restart", "Restart (Super+Shift+F5)",
-           [this]
-           {
-               std::string error;
-               Restart(&error);
-           });
     auto registers = std::make_unique<UI::CheckBox>("Registers");
     registers->SetOnToggled([this](bool on) { ShowRegisters(on); });
     registers->SetLayout(centered);
@@ -591,8 +584,6 @@ void DebugPanel::UpdateButtons()
     {
         button->SetEnabled(stopped);
     }
-    m_stop->SetEnabled(m_session.Active());
-    m_restart->SetEnabled(!m_argv.empty());
 }
 
 void DebugPanel::ShowRegisters(bool on)
@@ -662,9 +653,19 @@ UI::PushButton& DebugPanel::ContinueButton()
     return *m_continue;
 }
 
-UI::PushButton& DebugPanel::StopButton()
+bool DebugPanel::CanRestart() const
 {
-    return *m_stop;
+    return !m_argv.empty();
+}
+
+void DebugPanel::ClearProject()
+{
+    m_argv.clear();
+    m_session.SetWatches({});
+    m_locals_tree.Clear();
+    m_watch_tree.Clear();
+    FillVariables();
+    FillWatches();
 }
 
 UI::Label& DebugPanel::Status()

@@ -1226,6 +1226,82 @@ bool ReadString(const Scope& scope, uint64_t address, std::string* out, bool* tr
     return true;
 }
 
+const Member* FindMember(const TypeInfo& type, const char* name)
+{
+    for (const Member& member : type.members)
+    {
+        if (member.name == name)
+        {
+            return &member;
+        }
+    }
+    return nullptr;
+}
+
+uint64_t LoadWord(const uint8_t* data, size_t size, size_t offset)
+{
+    uint64_t value = 0;
+    if (offset < size)
+    {
+        memcpy(&value, data + offset, std::min<size_t>(8, size - offset));
+    }
+    return value;
+}
+
+// Our libcxx keeps a local buffer or a heap pointer in m_storage (local when the capacity is
+// 15); libstdc++ keeps _M_p, which always points at the characters.
+bool ReadLibraryString(const Scope& scope, const TypeInfo& type, const uint8_t* data, size_t size,
+                       std::string* content, bool* truncated)
+{
+    if (type.name.rfind("basic_string<char,", 0) != 0 &&
+        type.name.rfind("basic_string<char>", 0) != 0)
+    {
+        return false;
+    }
+    uint64_t length = 0;
+    uint64_t address = 0;
+    const Member* length_member = FindMember(type, "_M_string_length");
+    const Member* pointer_member = FindMember(type, "_M_dataplus");
+    const Member* storage = FindMember(type, "m_storage");
+    const Member* own_size = FindMember(type, "m_size");
+    const Member* capacity = FindMember(type, "m_capacity");
+    if (length_member != nullptr && pointer_member != nullptr)
+    {
+        length = LoadWord(data, size, length_member->offset);
+        address = LoadWord(data, size, pointer_member->offset);
+    }
+    else if (storage != nullptr && own_size != nullptr && capacity != nullptr)
+    {
+        length = LoadWord(data, size, own_size->offset);
+        const bool local = LoadWord(data, size, capacity->offset) == 15;
+        if (local)
+        {
+            length = std::min<uint64_t>(length, 15);
+            const size_t shown = std::min<uint64_t>(length, MaximumStringBytes);
+            if (storage->offset + shown <= size)
+            {
+                content->assign(reinterpret_cast<const char*>(data + storage->offset), shown);
+                return true;
+            }
+            return false;
+        }
+        address = LoadWord(data, size, storage->offset);
+    }
+    else if (type.members.empty() && size == 32)
+    {
+        return DecodeFeatherString(*scope.context, data, size, content, truncated);
+    }
+    else
+    {
+        return false;
+    }
+    const size_t shown = std::min<uint64_t>(length, MaximumStringBytes);
+    *truncated = length > MaximumStringBytes;
+    content->resize(shown);
+    return address != 0 &&
+           (shown == 0 || scope.context->ReadMemory(address, content->data(), shown));
+}
+
 std::string FormatAt(const Scope& scope, uint64_t type_id, const uint8_t* data, size_t size,
                      char format, bool top_level, int depth)
 {
@@ -1328,6 +1404,20 @@ std::string FormatAt(const Scope& scope, uint64_t type_id, const uint8_t* data, 
     }
     case Kind::Struct:
     {
+        if (format == 0)
+        {
+            std::string content;
+            bool truncated = false;
+            if (ReadLibraryString(scope, *type, data, size, &content, &truncated))
+            {
+                return FormatString(reinterpret_cast<const uint8_t*>(content.data()),
+                                    content.size(), truncated);
+            }
+            if (type->name == "String" && FindMember(*type, "_guts") != nullptr)
+            {
+                return "<Swift String: unsupported>";
+            }
+        }
         std::string text = "{";
         bool first = true;
         for (const Member& member : type->members)
@@ -1474,6 +1564,27 @@ bool Evaluate(const std::string& expression, const Scope& scope, Value* value, s
     }
     Parser parser(scope, std::move(tokens));
     return parser.Parse(value, error);
+}
+
+bool DecodeFeatherString(EvalContext& context, const uint8_t* data, size_t size,
+                         std::string* content, bool* truncated)
+{
+    if (size < 32)
+    {
+        return false;
+    }
+    const uint64_t length = LoadWord(data, size, 16);
+    if (LoadWord(data, size, 24) == 15)
+    {
+        const size_t shown = std::min<uint64_t>(std::min<uint64_t>(length, 15), MaximumStringBytes);
+        content->assign(reinterpret_cast<const char*>(data), shown);
+        return true;
+    }
+    const uint64_t address = LoadWord(data, size, 0);
+    const size_t shown = std::min<uint64_t>(length, MaximumStringBytes);
+    *truncated = length > MaximumStringBytes;
+    content->resize(shown);
+    return address != 0 && (shown == 0 || context.ReadMemory(address, content->data(), shown));
 }
 
 std::string FormatValue(const Scope& scope, const Value& value, char format, bool top_level)

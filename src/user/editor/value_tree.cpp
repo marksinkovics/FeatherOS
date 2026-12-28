@@ -18,6 +18,12 @@ void ValueTree::ResetBaseline()
     m_rows.clear();
 }
 
+void ValueTree::Clear()
+{
+    ResetBaseline();
+    m_expanded.clear();
+}
+
 void ValueTree::Snapshot()
 {
     if (m_rows.empty())
