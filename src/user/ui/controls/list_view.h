@@ -5,6 +5,7 @@
 #include "../semantic.h"
 #include "../text_cache.h"
 #include "../widget.h"
+#include "label.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -58,6 +59,8 @@ public:
     size_t AddItem(std::string_view text, std::optional<GlyphId> glyph = std::nullopt);
     // A small button at the row's right end; `label` names it to assistive tools. A press there
     // neither selects nor activates the row.
+    // The row's text color while it is not selected; none for the theme's text.
+    void SetItemTone(size_t index, std::optional<Tone> tone);
     void SetTrailing(size_t index, GlyphId glyph, std::string_view label);
     void SetOnTrailing(std::function<void(size_t)> callback);
     // Empty for a row without a trailing button.
@@ -113,6 +116,7 @@ private:
         std::optional<GlyphId> glyph;
         std::optional<GlyphId> trailing;
         std::string trailing_label;
+        std::optional<Tone> tone;
     };
 
     // Marks the semantic sub of a row's trailing button; keys count up from 1.

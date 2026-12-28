@@ -152,6 +152,10 @@ public:
     // The project's breakpoint file, `.code/breakpoints`.
     void LoadBreakpoints();
     void SaveBreakpoints() const;
+    void LoadWatches();
+    void SaveWatches(const std::vector<std::string>& watches) const;
+    void ShowValueTip(const std::string& word);
+    bool GoToDefinition(const std::string& word);
     // The Debug / Release choice of the project, stored in `.code/config`.
     Editor::BuildConfig Config() const;
     void SetConfig(Editor::BuildConfig config);

@@ -157,6 +157,48 @@ void CodeView::SetOnGutterClick(std::function<void(size_t line)> callback)
     m_on_gutter = std::move(callback);
 }
 
+void CodeView::SetOnWordHover(std::function<void(const std::string& word)> callback)
+{
+    m_on_word_hover = std::move(callback);
+}
+
+void CodeView::SetOnWordClick(std::function<bool(const std::string& word)> callback)
+{
+    m_on_word_click = std::move(callback);
+}
+
+std::string CodeView::WordAtPoint(Point point, size_t* start) const
+{
+    const ScrollView* holder = Holder();
+    const int32_t gutter_left = holder != nullptr ? holder->ViewportRectangle().x : 0;
+    if (m_show_gutter && point.x < gutter_left + GutterWidth())
+    {
+        return "";
+    }
+    const int32_t cell = CellWidth();
+    const size_t offset = OffsetAtPoint({point.x - cell / 2, point.y});
+    const size_t line = m_document->LineOf(offset);
+    const std::string text = m_document->LineText(line);
+    const size_t byte = offset - m_document->LineStart(line);
+    if (byte >= text.size())
+    {
+        return "";
+    }
+    const size_t begin = Editor::WordStart(text, byte);
+    const size_t end = Editor::WordEnd(text, byte);
+    if (end <= begin || byte < begin || byte >= end)
+    {
+        return "";
+    }
+    const unsigned char first = static_cast<unsigned char>(text[begin]);
+    if (!std::isalpha(first) && first != '_')
+    {
+        return "";
+    }
+    *start = m_document->LineStart(line) + begin;
+    return text.substr(begin, end - begin);
+}
+
 void CodeView::SetBreakpointLines(std::vector<size_t> lines)
 {
     if (lines == m_breakpoint_lines)
@@ -164,6 +206,16 @@ void CodeView::SetBreakpointLines(std::vector<size_t> lines)
         return;
     }
     m_breakpoint_lines = std::move(lines);
+    Invalidate();
+}
+
+void CodeView::SetPendingBreakpointLines(std::vector<size_t> lines)
+{
+    if (lines == m_pending_breakpoint_lines)
+    {
+        return;
+    }
+    m_pending_breakpoint_lines = std::move(lines);
     Invalidate();
 }
 
@@ -680,6 +732,16 @@ bool CodeView::OnPointer(const PointerEvent& event)
             m_on_gutter(line);
             return true;
         }
+        if (m_on_word_click &&
+            (Has(event.modifiers, Modifier::Control) || Has(event.modifiers, Modifier::Super)))
+        {
+            size_t start = 0;
+            const std::string word = WordAtPoint(event.position, &start);
+            if (!word.empty() && m_on_word_click(word))
+            {
+                return true;
+            }
+        }
         if (event.click_count == 3)
         {
             m_anchor = m_document->LineStart(line);
@@ -729,6 +791,17 @@ bool CodeView::OnPointer(const PointerEvent& event)
     {
         if (!m_dragging)
         {
+            if (m_on_word_hover)
+            {
+                size_t start = SIZE_MAX;
+                const std::string word = WordAtPoint(event.position, &start);
+                if (start != m_hover_word)
+                {
+                    m_hover_word = start;
+                    m_on_word_hover(word);
+                    m_window.RestartTooltip();
+                }
+            }
             return false;
         }
         const Point origin = RootOrigin();
@@ -1586,7 +1659,10 @@ void CodeView::PaintGutter(Graphics::Canvas& canvas, const Theme& theme, size_t 
                 }
             };
             tag(0, border);
-            tag(Px(1), theme.bad);
+            tag(Px(1), std::binary_search(m_pending_breakpoint_lines.begin(),
+                                          m_pending_breakpoint_lines.end(), line)
+                           ? theme.sunken
+                           : theme.bad);
             breakpoint_here = true;
         }
         if (m_execution_line == line)

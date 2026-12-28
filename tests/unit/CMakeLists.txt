@@ -454,6 +454,7 @@ add_executable(featheros_unit_tests
     user/editor/diagnostics_tests.cpp
     user/editor/build_session_tests.cpp
     user/editor/debug_session_tests.cpp
+    user/editor/value_tree_tests.cpp
     user/editor/project_root_tests.cpp
     user/editor/checker_tests.cpp
     user/editor/project_search_tests.cpp
@@ -844,6 +845,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/debug/debugger.cpp"
     "${FEATHEROS_ROOT}/src/user/debug/debugger_source.cpp"
     "${FEATHEROS_ROOT}/src/user/debug/debugger_threads.cpp"
+    "${FEATHEROS_ROOT}/src/user/debug/debugger_values.cpp"
     "${FEATHEROS_ROOT}/src/user/debug/dwarf.cpp"
     "${FEATHEROS_ROOT}/src/user/debug/elf_symbols.cpp"
     "${FEATHEROS_ROOT}/src/user/debug/expression.cpp"
@@ -910,6 +912,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/editor/process_run.cpp"
     "${FEATHEROS_ROOT}/src/user/editor/build_session.cpp"
     "${FEATHEROS_ROOT}/src/user/editor/debug_session.cpp"
+    "${FEATHEROS_ROOT}/src/user/editor/value_tree.cpp"
     "${FEATHEROS_ROOT}/src/user/editor/background_command.cpp"
     "${FEATHEROS_ROOT}/src/user/editor/checker.cpp"
     "${FEATHEROS_ROOT}/src/user/editor/project_search.cpp"

@@ -87,6 +87,38 @@ public:
         return {{frame == 0 ? "x" : "outer", "int", std::to_string(line), false}};
     }
     std::vector<DebugRegister> Registers() override { return {{"rip", 0x100}}; }
+    DebugValue Evaluate(size_t frame, const std::string& expression) override
+    {
+        frames_evaluated.push_back(frame);
+        if (expression == "bad")
+        {
+            return {expression, expression, "", "<No symbol>", false, false};
+        }
+        const std::string value = expression == "x" ? std::to_string(line) : "7";
+        return {expression, expression, "int", value, true, expression == "obj"};
+    }
+    std::vector<DebugValue> Children(size_t, const std::string& expression, size_t first,
+                                     size_t limit, size_t* total) override
+    {
+        *total = expression == "obj" ? 5 : 0;
+        std::vector<DebugValue> rows;
+        for (size_t index = first; index < std::min(*total, first + limit); ++index)
+        {
+            rows.push_back({"m" + std::to_string(index), expression + ".m" + std::to_string(index),
+                            "int", std::to_string(index), true, false});
+        }
+        return rows;
+    }
+    bool Definition(size_t, const std::string& name, std::string* file, size_t* at) override
+    {
+        if (name != "helper")
+        {
+            return false;
+        }
+        *file = "/p/b.cpp";
+        *at = 21;
+        return true;
+    }
     void Kill() override
     {
         std::lock_guard<std::mutex> guard(lock);
@@ -152,6 +184,7 @@ public:
     std::deque<size_t> next_lines;
     std::vector<std::string> set;
     std::vector<std::string> cleared;
+    std::vector<size_t> frames_evaluated;
     std::string input;
     std::string output;
     size_t line = 5;
@@ -395,4 +428,150 @@ TEST_CASE("run to cursor and input", "[debug-session]")
     REQUIRE(f.session.RunToCursor("/p/a.cpp", 19));
     REQUIRE(f.Settle(DebugSession::State::Stopped));
     CHECK(f.session.CurrentLine() == 19);
+}
+
+TEST_CASE("watches are evaluated at each stop and survive a restart", "[debug-session]")
+{
+    Fixture f;
+    f.script = {{DebugStop::Breakpoint, 0}, {DebugStop::Step, 0}};
+    f.lines = {5, 6};
+    f.session.SetWatches({"x", "bad"});
+    std::string error;
+    REQUIRE(f.session.Start(&error));
+    REQUIRE(f.Settle(DebugSession::State::Stopped));
+    const uint64_t first_stop = f.session.StopSerial();
+    REQUIRE(f.session.WatchValues().size() == 2);
+    CHECK(f.session.WatchValues()[0].expression == "x");
+    CHECK(f.session.WatchValues()[0].value == "5");
+    CHECK_FALSE(f.session.WatchValues()[1].ok);
+    REQUIRE(f.session.Continue());
+    REQUIRE(f.Wait([&] { return f.session.GetState() == DebugSession::State::Stopped &&
+                                f.session.StopSerial() != first_stop; }));
+    CHECK(f.session.WatchValues()[0].value == "6");
+    CHECK(f.session.WatchExpressions().size() == 2);
+    f.session.Stop();
+    REQUIRE(f.Settle(DebugSession::State::Ended));
+}
+
+TEST_CASE("a watch added or removed while stopped is evaluated at once", "[debug-session]")
+{
+    Fixture f;
+    std::string error;
+    REQUIRE(f.session.Start(&error));
+    REQUIRE(f.Settle(DebugSession::State::Stopped));
+    CHECK(f.session.WatchValues().empty());
+    CHECK(f.session.AddWatch("x"));
+    CHECK_FALSE(f.session.AddWatch("x"));
+    CHECK_FALSE(f.session.AddWatch(""));
+    REQUIRE(f.Wait([&] { return f.session.WatchValues().size() == 1; }));
+    CHECK(f.session.WatchValues()[0].value == "5");
+    f.session.RemoveWatch(0);
+    REQUIRE(f.Wait([&] { return f.session.WatchValues().empty(); }));
+    f.session.Stop();
+    REQUIRE(f.Settle(DebugSession::State::Ended));
+}
+
+TEST_CASE("watches follow the selected frame", "[debug-session]")
+{
+    Fixture f;
+    f.script = {{DebugStop::Step, 0}, {DebugStop::Exited, 0}};
+    f.session.SetWatches({"x"});
+    std::string error;
+    REQUIRE(f.session.Start(&error));
+    REQUIRE(f.Settle(DebugSession::State::Stopped));
+    REQUIRE(f.session.StepInto());
+    REQUIRE(f.Settle(DebugSession::State::Running));
+    REQUIRE(f.Wait([&] { return f.session.GetState() == DebugSession::State::Stopped &&
+                                f.session.Frames().size() == 2; }));
+    f.session.SelectFrame(1);
+    REQUIRE(f.Wait([&] { return f.session.SelectedFrame() == 1; }));
+    std::lock_guard<std::mutex> guard(f.current->lock);
+    CHECK(f.current->frames_evaluated.back() == 1);
+}
+
+TEST_CASE("the editor thread inspects, expands and finds definitions while stopped", "[debug-session]")
+{
+    Fixture f;
+    std::string error;
+    DebugValue value;
+    std::vector<DebugValue> rows;
+    size_t total = 0;
+    REQUIRE(f.session.Start(&error));
+    REQUIRE(f.Settle(DebugSession::State::Stopped));
+    REQUIRE(f.session.Inspect("x", &value));
+    CHECK(value.value == "5");
+    REQUIRE(f.session.Children("obj", 2, 2, &rows, &total));
+    CHECK(total == 5);
+    REQUIRE(rows.size() == 2);
+    CHECK(rows[0].expression == "obj.m2");
+    std::string file;
+    size_t line = 0;
+    CHECK(f.session.Definition("helper", &file, &line));
+    CHECK(file == "/p/b.cpp");
+    CHECK(line == 20);
+    CHECK_FALSE(f.session.Definition("nothing", &file, &line));
+    f.session.Stop();
+    REQUIRE(f.Settle(DebugSession::State::Ended));
+    CHECK_FALSE(f.session.Inspect("x", &value));
+    CHECK_FALSE(f.session.Children("obj", 0, 2, &rows, &total));
+    CHECK(f.session.Definition("helper", &file, &line));
+}
+
+TEST_CASE("nothing is inspected while the program runs", "[debug-session]")
+{
+    Fixture f;
+    f.hold = true;
+    std::string error;
+    DebugValue value;
+    REQUIRE(f.session.Start(&error));
+    CHECK_FALSE(f.session.Inspect("x", &value));
+    std::string file;
+    size_t line = 0;
+    CHECK_FALSE(f.session.Definition("helper", &file, &line));
+    f.session.Stop();
+    REQUIRE(f.Settle(DebugSession::State::Ended));
+}
+
+TEST_CASE("breakpoint changes made while running are pending until the next stop", "[debug-session]")
+{
+    Fixture f;
+    f.hold = true;
+    f.script = {{DebugStop::Breakpoint, 0}};
+    f.lines = {5};
+    std::string error;
+    f.session.SetBreakpoints({{"/p/a.cpp", 4}});
+    CHECK(f.session.Pending().empty());
+    REQUIRE(f.session.Start(&error));
+    REQUIRE(f.Wait([&] { return f.session.Pending().empty(); }));
+    f.session.SetBreakpoints({{"/p/a.cpp", 8}});
+    const std::vector<DebugLocation> pending = f.session.Pending();
+    REQUIRE(pending.size() == 2);
+    CHECK(pending[0] == DebugLocation{"/p/a.cpp", 8});
+    CHECK(pending[1] == DebugLocation{"/p/a.cpp", 4});
+    f.session.SetBreakpoints({{"/p/a.cpp", 4}});
+    CHECK(f.session.Pending().empty());
+    f.session.SetBreakpoints({{"/p/a.cpp", 8}});
+    f.current->Release();
+    REQUIRE(f.Settle(DebugSession::State::Stopped));
+    REQUIRE(f.Wait([&] { return f.session.Pending().empty(); }));
+    f.session.Stop();
+    REQUIRE(f.Settle(DebugSession::State::Ended));
+    CHECK(f.session.Pending().empty());
+}
+
+TEST_CASE("a breakpoint toggled on then off while running leaves no marker", "[debug-session]")
+{
+    Fixture f;
+    f.hold = true;
+    f.script = {{DebugStop::Breakpoint, 0}};
+    std::string error;
+    REQUIRE(f.session.Start(&error));
+    f.session.SetBreakpoints({{"/p/a.cpp", 8}});
+    f.session.SetBreakpoints({});
+    CHECK(f.session.Pending().empty());
+    f.current->Release();
+    REQUIRE(f.Settle(DebugSession::State::Stopped));
+    REQUIRE(f.Wait([&] { return f.session.Pending().empty(); }));
+    f.session.Stop();
+    REQUIRE(f.Settle(DebugSession::State::Ended));
 }

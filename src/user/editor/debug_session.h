@@ -28,6 +28,15 @@ struct DebugLocation
     bool operator==(const DebugLocation& other) const = default;
 };
 
+struct DebugWatch
+{
+    std::string expression;
+    std::string type;
+    std::string value;
+    bool ok = true;
+    bool expandable = false;
+};
+
 // One debugging run of a program under an editor: a worker thread owns the backend and blocks in
 // it, the editor's thread polls Tick and never waits. Commands are valid while the program is
 // stopped; Stop works in every state. Breakpoints belong to the session, outlive a run and are
@@ -66,6 +75,27 @@ public:
     void SetBreakpoints(std::vector<DebugLocation> breakpoints);
     const std::vector<DebugLocation>& Breakpoints() const;
 
+    // Watch expressions, evaluated in the selected frame at each stop; they belong to the
+    // session like the breakpoints.
+    bool AddWatch(const std::string& expression);
+    void RemoveWatch(size_t index);
+    void SetWatches(std::vector<std::string> expressions);
+    const std::vector<std::string>& WatchExpressions() const;
+    // The values at the latest stop; match them by expression.
+    const std::vector<DebugWatch>& WatchValues() const;
+
+    // Calls into the backend from the editor's thread: only while the program is stopped and the
+    // worker is not using the backend, false otherwise.
+    bool Inspect(const std::string& expression, DebugValue* value);
+    bool Children(const std::string& expression, size_t first, size_t limit,
+                  std::vector<DebugValue>* rows, size_t* total);
+    // Where `name` is declared (line 0-based); also after the program ended.
+    bool Definition(const std::string& name, std::string* file, size_t* line);
+
+    // Breakpoints whose change the running program has not seen yet: added or removed while it
+    // ran, applied at the next stop.
+    std::vector<DebugLocation> Pending() const;
+
     bool SendInput(const std::string& text);
 
     // Takes what the worker published; true when anything shown changed.
@@ -96,6 +126,8 @@ public:
     void Note(const std::string& text);
     // Bumped by every stop and every start.
     uint64_t Generation() const;
+    // Counts the stops of this run; a selected frame or a note does not change it.
+    uint64_t StopSerial() const;
 
 private:
     struct Command
@@ -110,6 +142,7 @@ private:
             SetBreakpoint,
             ClearBreakpoint,
             Select,
+            Watches,
             Kill,
         };
         Kind kind = Kind::Continue;
@@ -124,6 +157,7 @@ private:
         size_t selected = 0;
         std::vector<DebugVariable> variables;
         std::vector<DebugRegister> registers;
+        std::vector<DebugWatch> watches;
         std::string summary;
         std::string notes;
         std::vector<DebugLocation> unverified;
@@ -131,12 +165,16 @@ private:
         bool exited = false;
         uint64_t status = 0;
         uint64_t generation = 0;
+        uint64_t stops = 0;
     };
 
     void Work(DebugBackend* backend, const std::vector<DebugLocation>& initial);
     Command NextCommand();
     void Execute(DebugBackend* backend, const Command& command, bool* alive);
     void PublishStop(DebugBackend* backend, const DebugEvent& event);
+    std::vector<DebugWatch> EvaluateWatches(DebugBackend* backend, size_t frame);
+    void Applied(const DebugLocation& where, bool applied);
+    bool LockBackend(std::unique_lock<std::mutex>* hold);
     void SetProblem(const std::string& text);
     void MarkUnverified(const DebugLocation& where, bool unverified);
     void Post(Command command);
@@ -148,11 +186,16 @@ private:
     std::thread m_worker;
     std::vector<DebugLocation> m_breakpoints;
 
-    std::mutex m_lock;
+    // Held by the worker while it uses the backend, and by a call from the editor's thread.
+    std::mutex m_backend_lock;
+    mutable std::mutex m_lock;
     std::condition_variable m_wake;
     std::deque<Command> m_queue GUARDED_BY(m_lock);
     Published m_shared GUARDED_BY(m_lock);
     bool m_stopping GUARDED_BY(m_lock) = false;
+    std::vector<std::string> m_watch_list GUARDED_BY(m_lock);
+    std::vector<DebugLocation> m_applied GUARDED_BY(m_lock);
+    std::vector<std::string> m_watches;
 
     // The editor thread's copy, taken in Tick.
     Published m_seen;

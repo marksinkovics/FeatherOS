@@ -161,6 +161,8 @@ public:
     // shows while a menu is open.
     bool TooltipShown() const;
     const Widget* TooltipTarget() const;
+    // Starts the tooltip's delay again, for a widget whose tip changed while the pointer rests.
+    void RestartTooltip();
     // A layer of the shell has the keyboard only for a moment, if ever, and still shows its tips.
     void SetTooltipsWithoutFocus(bool enabled);
     // Where tips go in relation to their widget: Above (the default), Right or Left.

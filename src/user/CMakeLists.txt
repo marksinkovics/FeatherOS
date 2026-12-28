@@ -103,6 +103,7 @@ add_library(featheros_user_support STATIC
     debug/debugger.cpp
     debug/debugger_source.cpp
     debug/debugger_threads.cpp
+    debug/debugger_values.cpp
     debug/dwarf.cpp
     debug/elf_symbols.cpp
     debug/expression.cpp
@@ -111,6 +112,7 @@ add_library(featheros_user_support STATIC
     admin_actions.cpp
     apps/files/copy.cpp
     editor/debug_session.cpp
+    editor/value_tree.cpp
     editor/document.cpp
     editor/system_debug_backend.cpp
     editor/lexer.cpp

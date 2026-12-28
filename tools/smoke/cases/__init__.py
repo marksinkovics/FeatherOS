@@ -22,6 +22,7 @@ from smoke.cases.code_debug import (
     CodeDebugCpp,
     CodeDebugRelease,
     CodeDebugStep,
+    CodeDebugWatch,
 )
 from smoke.cases.code_editor import CodeEditor
 from smoke.cases.code_lsp import CodeLsp
@@ -493,6 +494,11 @@ SWITCHES = {
         CodeSwiftUi,
         "Build hello-ui-swift in the code editor with ninja and "
         "swift-frontend, run it as a window and start it under Debug",
+    ),
+    "code-debug-watch": (
+        CodeDebugWatch,
+        "Watch expressions in the code editor's Debug tab on hello-cpp, "
+        "kept across a step",
     ),
     "code-debug-step": (
         CodeDebugStep,

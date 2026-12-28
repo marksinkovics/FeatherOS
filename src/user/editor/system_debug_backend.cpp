@@ -288,7 +288,7 @@ std::vector<DebugVariable> SystemDebugBackend::Variables(size_t frame)
     std::vector<DebugVariable> rows;
     for (const Debug::VariableInfo& info : m_debugger->Variables(frame))
     {
-        rows.push_back({info.name, info.type, info.value, info.parameter});
+        rows.push_back({info.name, info.type, info.value, info.parameter, info.expandable});
     }
     return rows;
 }
@@ -301,6 +301,48 @@ std::vector<DebugRegister> SystemDebugBackend::Registers()
         rows.push_back({info.name, info.value});
     }
     return rows;
+}
+
+namespace
+{
+
+DebugValue Convert(const Debug::ValueInfo& info)
+{
+    return {info.name, info.expression, info.type, info.value, info.ok, info.expandable};
+}
+
+} // namespace
+
+DebugValue SystemDebugBackend::Evaluate(size_t frame, const std::string& expression)
+{
+    if (m_debugger == nullptr)
+    {
+        return {expression, expression, "", "<not stopped>", false, false};
+    }
+    return Convert(m_debugger->EvaluateExpression(frame, expression));
+}
+
+std::vector<DebugValue> SystemDebugBackend::Children(size_t frame, const std::string& expression,
+                                                     size_t first, size_t limit, size_t* total)
+{
+    std::vector<DebugValue> rows;
+    *total = 0;
+    if (m_debugger == nullptr)
+    {
+        return rows;
+    }
+    for (const Debug::ValueInfo& info :
+         m_debugger->Children(frame, expression, first, limit, total))
+    {
+        rows.push_back(Convert(info));
+    }
+    return rows;
+}
+
+bool SystemDebugBackend::Definition(size_t frame, const std::string& name, std::string* file,
+                                    size_t* line)
+{
+    return m_debugger != nullptr && m_debugger->Definition(frame, name, file, line);
 }
 
 void SystemDebugBackend::Kill()

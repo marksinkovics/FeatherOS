@@ -26,6 +26,19 @@ struct DebugVariable
     std::string type;
     std::string value;
     bool parameter = false;
+    // The value has members, elements or a pointee that Children lists.
+    bool expandable = false;
+};
+
+// A watch expression or one member of an expanded value; `expression` evaluates to it.
+struct DebugValue
+{
+    std::string name;
+    std::string expression;
+    std::string type;
+    std::string value;
+    bool ok = true;
+    bool expandable = false;
 };
 
 struct DebugRegister
@@ -81,6 +94,24 @@ public:
     virtual std::vector<DebugFrame> Frames() = 0;
     virtual std::vector<DebugVariable> Variables(size_t frame) = 0;
     virtual std::vector<DebugRegister> Registers() = 0;
+    // Expressions are evaluated in the frame (0 is the innermost) of the stopped program.
+    virtual DebugValue Evaluate(size_t /*frame*/, const std::string& expression)
+    {
+        return {expression, expression, "", "<not supported>", false, false};
+    }
+    // `limit` members, elements or the pointee from `first`; `*total` is how many there are.
+    virtual std::vector<DebugValue> Children(size_t /*frame*/, const std::string& /*expression*/,
+                                             size_t /*first*/, size_t /*limit*/, size_t* total)
+    {
+        *total = 0;
+        return {};
+    }
+    // Where a name is declared; the line is 1-based.
+    virtual bool Definition(size_t /*frame*/, const std::string& /*name*/, std::string* /*file*/,
+                            size_t* /*line*/)
+    {
+        return false;
+    }
     virtual void Kill() = 0;
     // Thread-safe: ends the program so a blocked call returns.
     virtual void Interrupt() = 0;

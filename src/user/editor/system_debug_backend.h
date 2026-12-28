@@ -38,6 +38,11 @@ public:
     std::vector<DebugFrame> Frames() override;
     std::vector<DebugVariable> Variables(size_t frame) override;
     std::vector<DebugRegister> Registers() override;
+    DebugValue Evaluate(size_t frame, const std::string& expression) override;
+    std::vector<DebugValue> Children(size_t frame, const std::string& expression, size_t first,
+                                     size_t limit, size_t* total) override;
+    bool Definition(size_t frame, const std::string& name, std::string* file,
+                    size_t* line) override;
     void Kill() override;
     void Interrupt() override;
     bool WriteInput(const std::string& text) override;

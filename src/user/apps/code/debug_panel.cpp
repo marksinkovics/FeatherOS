@@ -33,6 +33,12 @@ DebugPanel::DebugPanel(UI::Window& window, Hooks hooks)
       m_session([this]() -> std::unique_ptr<Editor::DebugBackend>
                 { return m_backend_factory ? m_backend_factory(m_argv, m_folder) : nullptr; })
 {
+    const Editor::ValueTree::Source source =
+        [this](const std::string& expression, size_t first, size_t limit,
+               std::vector<Editor::DebugValue>* rows, size_t* total)
+    { return m_session.Children(expression, first, limit, rows, total); };
+    m_locals_tree.SetSource(source);
+    m_watch_tree.SetSource(source);
 }
 
 std::unique_ptr<UI::Box> DebugPanel::BuildBody()
@@ -135,7 +141,36 @@ std::unique_ptr<UI::Box> DebugPanel::BuildBody()
     variables_column->Add(list(m_variables, m_variables_scroll, "Variables"));
     variables_column->Add(list(m_registers, m_registers_scroll, "Registers"));
     m_registers_scroll->SetVisible(false);
+    m_variables->SetOnActivated([this](size_t row) { Activate(m_locals_tree, *m_variables, row); });
     columns->Add(std::move(variables_column));
+
+    UI::ScrollView* watch_scroll = nullptr;
+    auto watch_column = column("Watch", nullptr);
+    watch_column->Add(list(m_watches, watch_scroll, "Watch"));
+    m_watches->SetOnActivated([this](size_t row) { Activate(m_watch_tree, *m_watches, row); });
+    auto watch_row = std::make_unique<UI::Box>(Direction::Row);
+    watch_row->SetSpacing(Margin / 2);
+    auto watch_input = std::make_unique<UI::TextField>(m_window);
+    watch_input->SetLabel("Watch expression");
+    watch_input->SetPlaceholder("Add a watch expression");
+    watch_input->SetLayout(grows);
+    watch_input->SetOnActivated(
+        [this]
+        {
+            if (AddWatch(m_watch_input->Text()))
+            {
+                m_watch_input->SetText("");
+            }
+        });
+    m_watch_input = watch_input.get();
+    watch_row->Add(std::move(watch_input));
+    auto remove = std::make_unique<UI::PushButton>("Remove");
+    remove->SetTip("Remove the selected watch");
+    remove->SetOnActivated([this] { RemoveSelectedWatch(); });
+    m_watch_remove = remove.get();
+    watch_row->Add(std::move(remove));
+    watch_column->Add(std::move(watch_row));
+    columns->Add(std::move(watch_column));
 
     auto output_column = column("Output", nullptr);
     auto output_scroll = std::make_unique<UI::ScrollView>();
@@ -184,6 +219,8 @@ bool DebugPanel::Begin(std::vector<std::string> argv, const std::string& folder,
     m_shown_output = SIZE_MAX;
     m_shown_generation = 0;
     m_was_stopped = false;
+    m_locals_tree.ResetBaseline();
+    m_watch_tree.ResetBaseline();
     StartTimer();
     if (m_hooks.reveal)
     {
@@ -204,6 +241,8 @@ bool DebugPanel::Restart(std::string* error)
     m_shown_output = SIZE_MAX;
     m_shown_generation = 0;
     m_was_stopped = false;
+    m_locals_tree.ResetBaseline();
+    m_watch_tree.ResetBaseline();
     StartTimer();
     Refresh();
     return started;
@@ -307,6 +346,7 @@ void DebugPanel::Refresh()
         FillStack();
         FillVariables();
         FillRegisters();
+        FillWatches();
         if (stopped && !m_session.CurrentFile().empty())
         {
             if (!m_was_stopped && m_hooks.reveal)
@@ -347,8 +387,19 @@ void DebugPanel::Refresh()
     {
         detail += (detail.empty() ? "" : "  -  ") + m_session.Problem();
     }
+    const size_t pending = m_session.Pending().size();
+    if (pending != 0)
+    {
+        detail += (detail.empty() ? "" : "  -  ") + std::to_string(pending) +
+                  (pending == 1 ? " breakpoint change" : " breakpoint changes") +
+                  " pending until the next stop";
+    }
     m_detail->SetText(detail);
     m_status->SetText(status);
+    if (m_hooks.refreshed)
+    {
+        m_hooks.refreshed();
+    }
 }
 
 void DebugPanel::FillStack()
@@ -373,17 +424,141 @@ void DebugPanel::FillStack()
     m_filling = false;
 }
 
+void DebugPanel::ShowTree(UI::ListView& list, const Editor::ValueTree& tree)
+{
+    const size_t selected = list.Selected();
+    list.Clear();
+    for (size_t index = 0; index < tree.RowCount(); ++index)
+    {
+        list.AddItem(tree.Text(index));
+        if (tree.At(index).changed)
+        {
+            list.SetItemTone(index, UI::Tone::Warn);
+        }
+    }
+    if (selected < tree.RowCount())
+    {
+        list.SetSelected(selected);
+    }
+}
+
+void DebugPanel::Activate(Editor::ValueTree& tree, UI::ListView& list, size_t row)
+{
+    if (tree.Activate(row))
+    {
+        ShowTree(list, tree);
+    }
+}
+
 void DebugPanel::FillVariables()
 {
-    m_variables->Clear();
+    std::vector<Editor::DebugValue> roots;
     for (const Editor::DebugVariable& variable : m_session.Variables())
     {
-        m_variables->AddItem(variable.name + " = " + variable.value + "   (" + variable.type + ")");
+        roots.push_back({variable.name, variable.name, variable.type, variable.value, true,
+                         variable.expandable});
     }
+    m_locals_tree.SetRoots(roots, m_session.StopSerial(), m_session.SelectedFrame() == 0);
+    ShowTree(*m_variables, m_locals_tree);
     if (m_session.Variables().empty() &&
         m_session.GetState() == Editor::DebugSession::State::Stopped)
     {
         m_variables->AddItem("No variables here");
+    }
+}
+
+void DebugPanel::FillWatches()
+{
+    const bool stopped = m_session.GetState() == Editor::DebugSession::State::Stopped;
+    std::vector<Editor::DebugValue> roots;
+    if (stopped)
+    {
+        for (const std::string& expression : m_session.WatchExpressions())
+        {
+            Editor::DebugValue root = {expression, expression, "", "", true, false};
+            for (const Editor::DebugWatch& watch : m_session.WatchValues())
+            {
+                if (watch.expression == expression)
+                {
+                    root = {expression,  expression, watch.type,
+                            watch.value, watch.ok,   watch.expandable};
+                    break;
+                }
+            }
+            roots.push_back(std::move(root));
+        }
+    }
+    m_watch_tree.SetRoots(roots, m_session.StopSerial(), m_session.SelectedFrame() == 0);
+    ShowTree(*m_watches, m_watch_tree);
+    m_watch_rows.clear();
+    if (stopped)
+    {
+        for (size_t index = 0; index < m_watch_tree.RowCount(); ++index)
+        {
+            const Editor::ValueTree::Row& row = m_watch_tree.At(index);
+            m_watch_rows.push_back(row.depth == 0 && !row.more ? row.expression : std::string());
+        }
+        return;
+    }
+    const size_t selected = m_watches->Selected();
+    for (const std::string& expression : m_session.WatchExpressions())
+    {
+        m_watches->AddItem(expression + " = <not available>");
+        m_watch_rows.push_back(expression);
+    }
+    if (selected < m_watch_rows.size())
+    {
+        m_watches->SetSelected(selected);
+    }
+}
+
+void DebugPanel::SetWatches(std::vector<std::string> watches)
+{
+    m_session.SetWatches(std::move(watches));
+    FillWatches();
+}
+
+bool DebugPanel::AddWatch(const std::string& expression)
+{
+    std::string text = expression;
+    while (!text.empty() && text.back() == ' ')
+    {
+        text.pop_back();
+    }
+    text.erase(0, text.find_first_not_of(' '));
+    if (!m_session.AddWatch(text))
+    {
+        return false;
+    }
+    FillWatches();
+    if (m_hooks.watches_changed)
+    {
+        m_hooks.watches_changed(m_session.WatchExpressions());
+    }
+    return true;
+}
+
+void DebugPanel::RemoveSelectedWatch()
+{
+    const size_t row = m_watches->Selected();
+    if (row >= m_watch_rows.size() || m_watch_rows[row].empty())
+    {
+        return;
+    }
+    const auto& all = m_session.WatchExpressions();
+    for (size_t index = 0; index < all.size(); ++index)
+    {
+        if (all[index] == m_watch_rows[row])
+        {
+            m_session.RemoveWatch(index);
+            break;
+        }
+    }
+    m_watches->SetSelected(UI::ListView::None);
+    FillWatches();
+    if (m_hooks.watches_changed)
+    {
+        m_hooks.watches_changed(m_session.WatchExpressions());
     }
 }
 
@@ -445,6 +620,26 @@ UI::ListView& DebugPanel::CallStack()
 UI::ListView& DebugPanel::Variables()
 {
     return *m_variables;
+}
+
+UI::ListView& DebugPanel::Watches()
+{
+    return *m_watches;
+}
+
+UI::TextField& DebugPanel::WatchInput()
+{
+    return *m_watch_input;
+}
+
+Editor::ValueTree& DebugPanel::LocalsTree()
+{
+    return m_locals_tree;
+}
+
+Editor::ValueTree& DebugPanel::WatchTree()
+{
+    return m_watch_tree;
 }
 
 UI::ListView& DebugPanel::Registers()

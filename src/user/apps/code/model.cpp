@@ -211,6 +211,43 @@ std::vector<Editor::Bookmark> ParseBreakpoints(const std::string& text, const st
     return found;
 }
 
+std::string SerializeWatches(const std::vector<std::string>& watches)
+{
+    std::string text;
+    for (const std::string& watch : watches)
+    {
+        text += watch + "\n";
+    }
+    return text;
+}
+
+std::vector<std::string> ParseWatches(const std::string& text)
+{
+    constexpr size_t MaximumWatches = 64;
+    constexpr size_t MaximumLength = 400;
+    std::vector<std::string> found;
+    size_t begin = 0;
+    while (begin < text.size() && found.size() < MaximumWatches)
+    {
+        size_t end = text.find('\n', begin);
+        end = end == std::string::npos ? text.size() : end;
+        std::string row = text.substr(begin, end - begin);
+        begin = end + 1;
+        const size_t first = row.find_first_not_of(" \t\r");
+        if (first == std::string::npos)
+        {
+            continue;
+        }
+        row = row.substr(first, row.find_last_not_of(" \t\r") - first + 1);
+        if (row.size() <= MaximumLength &&
+            std::find(found.begin(), found.end(), row) == found.end())
+        {
+            found.push_back(std::move(row));
+        }
+    }
+    return found;
+}
+
 std::string SerializeSession(const Session& session)
 {
     std::string text = std::string(SessionMagic) + "\n";

@@ -701,56 +701,13 @@ std::vector<FrameInfo> Debugger::Frames()
 std::vector<VariableInfo> Debugger::Variables(size_t frame)
 {
     std::vector<VariableInfo> rows;
-    const std::vector<FrameInfo> frames = Frames();
-    if (dwarf_ == nullptr || frame >= frames.size())
+    Scope scope;
+    std::unique_ptr<EvalContext> hold;
+    if (!ScopeAt(frame, &scope, &hold) || scope.function == nullptr)
     {
         return rows;
     }
-    // An outer frame is read through its frame pointer; the registers are the innermost
-    // frame's.
-    class OuterFrame : public EvalContext
-    {
-    public:
-        OuterFrame(Debugger& debugger, uint64_t frame_pointer)
-            : debugger_(debugger), frame_pointer_(frame_pointer)
-        {
-        }
-        bool ReadMemory(uint64_t address, void* buffer, size_t length) override
-        {
-            return debugger_.ReadMemory(address, buffer, length);
-        }
-        bool ReadRegister(uint32_t number, uint64_t* value) override
-        {
-            if (number < debugger_.arch_.dwarf_register_count &&
-                (debugger_.arch_.dwarf_registers[number] == debugger_.arch_.fp ||
-                 debugger_.arch_.dwarf_registers[number] == debugger_.arch_.sp))
-            {
-                *value = frame_pointer_;
-                return true;
-            }
-            return debugger_.ReadRegister(number, value);
-        }
-        bool NamedRegister(const std::string& name, uint64_t* value) override
-        {
-            return debugger_.NamedRegister(name, value);
-        }
-        std::string Describe(uint64_t address) const override
-        {
-            return debugger_.Describe(address);
-        }
-
-    private:
-        Debugger& debugger_;
-        uint64_t frame_pointer_;
-    };
-    OuterFrame outer(*this, frames[frame].frame_pointer);
-    const uint64_t pc = frames[frame].pc - base_ - (frame > 0 ? 1 : 0);
-    const Scope scope{dwarf_, dwarf_->FunctionAt(pc), pc, base_,
-                      frame > 0 ? static_cast<EvalContext*>(&outer) : this};
-    if (scope.function == nullptr)
-    {
-        return rows;
-    }
+    const uint64_t pc = scope.pc;
     for (const Variable& variable : dwarf_->Variables(*scope.function, pc))
     {
         VariableInfo row = {variable.name, TypeName(*dwarf_, variable.type), "",
@@ -759,7 +716,8 @@ std::vector<VariableInfo> Debugger::Variables(size_t frame)
         std::string error;
         if (ReadVariable(scope, variable, &value, &error))
         {
-            row.value = FormatValue(scope, value, 0, false);
+            row.value = ClipValue(FormatValue(scope, value, 0, false));
+            row.expandable = ExpandableValue(scope, value);
         }
         else
         {

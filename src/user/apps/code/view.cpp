@@ -371,6 +371,8 @@ void View::Build()
     code->SetOnChanged([this] { Edited(); });
     code->SetOnCaretMoved([this] { Refresh(); });
     code->SetOnGutterClick([this](size_t line) { ToggleBreakpoint(line); });
+    code->SetOnWordHover([this](const std::string& word) { ShowValueTip(word); });
+    code->SetOnWordClick([this](const std::string& word) { return GoToDefinition(word); });
     m_code = code.get();
     scroll->SetContent(std::move(code));
     m_scroll = scroll.get();
@@ -567,6 +569,13 @@ void View::Build()
     hooks.show = [this](const std::string& file, size_t line) { ShowExecution(file, line); };
     hooks.cleared = [this] { ClearExecution(); };
     hooks.reveal = [this] { ShowBuildTab(3); };
+    hooks.refreshed = [this]
+    {
+        m_code->SetTip("");
+        ApplyBookmarkLines();
+    };
+    hooks.watches_changed = [this](const std::vector<std::string>& watches)
+    { SaveWatches(watches); };
     m_debug = std::make_unique<DebugPanel>(m_window, std::move(hooks));
     auto debug_body = m_debug->BuildBody();
     debug_body->SetVisible(false);
@@ -847,6 +856,7 @@ void View::SetFolder(const std::string& path)
                                                                 : Editor::BuildConfig::Debug);
     }
     LoadBreakpoints();
+    LoadWatches();
     m_backend_chip->SetText(m_builds.Plan().Chip());
     m_tree.SetRoot(path);
     m_folder_label->SetText(path == "/" ? "/" : BaseName(path));
@@ -2365,6 +2375,64 @@ void View::LoadBreakpoints()
     SyncBreakpoints();
 }
 
+void View::LoadWatches()
+{
+    std::string text;
+    if (!m_folder.empty() && ReadAll(m_folder + "/.code/watches", &text))
+    {
+        m_debug->SetWatches(ParseWatches(text));
+    }
+}
+
+void View::SaveWatches(const std::vector<std::string>& watches) const
+{
+    if (m_folder.empty())
+    {
+        return;
+    }
+    const std::string directory = m_folder + "/.code";
+    mkdir(directory.c_str(), 0755);
+    if (FILE* file = fopen((directory + "/watches").c_str(), "w"))
+    {
+        const std::string text = SerializeWatches(watches);
+        fwrite(text.data(), 1, text.size(), file);
+        fclose(file);
+    }
+}
+
+void View::ShowValueTip(const std::string& word)
+{
+    std::string tip;
+    Editor::DebugValue value;
+    if (!word.empty() && m_debug->Session().GetState() == Editor::DebugSession::State::Stopped &&
+        m_debug->Session().Inspect(word, &value) && value.ok)
+    {
+        tip = word + " = " + value.value;
+        if (!value.type.empty())
+        {
+            tip += "  (" + value.type + ")";
+        }
+    }
+    m_code->SetTip(tip);
+}
+
+bool View::GoToDefinition(const std::string& word)
+{
+    std::string file;
+    size_t line = 0;
+    if (!m_debug->Session().Definition(word, &file, &line))
+    {
+        return false;
+    }
+    const std::string path = ResolveSource(file);
+    if (path.empty() || !PathExists(path))
+    {
+        return false;
+    }
+    JumpToLocation(path, line + 1, 1);
+    return true;
+}
+
 void View::SaveBreakpoints() const
 {
     if (m_folder.empty())
@@ -2612,9 +2680,26 @@ bool View::StartDebugInTerminal()
 
 void View::ApplyBookmarkLines()
 {
-    m_code->SetBreakpointLines(Active() != nullptr ? m_breakpoints.LinesIn(Active()->path)
-                                                   : std::vector<size_t>());
     const Tab* tab = Active();
+    std::vector<size_t> lines =
+        tab != nullptr ? m_breakpoints.LinesIn(tab->path) : std::vector<size_t>();
+    std::vector<size_t> pending;
+    if (tab != nullptr && m_debug != nullptr)
+    {
+        for (const Editor::DebugLocation& where : m_debug->Session().Pending())
+        {
+            if (where.file == tab->path)
+            {
+                pending.push_back(where.line);
+                lines.push_back(where.line);
+            }
+        }
+    }
+    std::sort(lines.begin(), lines.end());
+    lines.erase(std::unique(lines.begin(), lines.end()), lines.end());
+    std::sort(pending.begin(), pending.end());
+    m_code->SetBreakpointLines(std::move(lines));
+    m_code->SetPendingBreakpointLines(std::move(pending));
     m_code->SetBookmarkLines(tab != nullptr ? m_bookmarks.LinesIn(tab->path)
                                             : std::vector<size_t>());
     m_code->SetExecutionLine(tab != nullptr && !m_execution_path.empty() &&

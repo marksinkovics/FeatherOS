@@ -104,7 +104,7 @@ size_t ListView::AddItem(std::string_view text, std::optional<GlyphId> glyph)
     {
         return None;
     }
-    m_items.push_back({std::string(text), glyph, std::nullopt, {}});
+    m_items.push_back({std::string(text), glyph, std::nullopt, {}, std::nullopt});
     m_keys.Add();
     m_width_known = false;
     if (m_items.size() == 1)
@@ -183,6 +183,15 @@ void ListView::SetTrailing(size_t index, GlyphId glyph, std::string_view label)
     Invalidate(RowRectangle(index));
     InvalidateLayout();
     Notify(SemanticEvent::Children);
+}
+
+void ListView::SetItemTone(size_t index, std::optional<Tone> tone)
+{
+    if (index < m_items.size() && m_items[index].tone != tone)
+    {
+        m_items[index].tone = tone;
+        Invalidate();
+    }
 }
 
 void ListView::SetOnTrailing(std::function<void(size_t)> callback)
@@ -714,7 +723,9 @@ void ListView::PaintList(Graphics::Canvas& canvas, const Theme& theme)
             {
                 canvas.FillRoundedRectangle(row, Px(RadiusSmall), theme.accent);
             }
-            const Graphics::Color color = selected ? theme.on_accent : theme.text;
+            const Graphics::Color color = selected    ? theme.on_accent
+                                          : item.tone ? ToneColor(theme, *item.tone)
+                                                      : theme.text;
             int32_t left = row.x + Px(RowPaddingX);
             if (item.glyph)
             {

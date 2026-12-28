@@ -96,8 +96,8 @@ class CodeDebug(CodeBuild):
             "the stop at the breakpoint": r'Label "Stopped at breakpoint"',
             "the frame in main": r'ListItem "#0 main  main\.c:4"',
             "the frame after two steps": r'ListItem "#0 main  main\.c:6"',
-            "the locals": r'ListItem "a = 5 ',
-            "the second local": r'ListItem "b = 7 ',
+            "the locals": r'ListItem "  a = 5 ',
+            "the second local": r'ListItem "  b = 7 ',
             "the program output": r'TextArea "Program output" =".*Z',
             "the exit": r'Label "Exited with status 3"',
             "the script end": rf"^uitest: \[{len(SCRIPT)}\] exit 0",
@@ -371,3 +371,68 @@ class CodeDebugStep(CodeDebugCpp):
         (project / ".code").mkdir()
         # 0-based: line 15 of main.cpp, `std::cout << line << std::endl;`
         (project / ".code" / "breakpoints").write_text("14\tmain.cpp\n")
+
+
+def _watch(expression):
+    field = "TextField 'Watch expression' --window code"
+    return (
+        f"do {field} SetText '{expression}'",
+        f"click {field}",
+        "key Enter",
+    )
+
+
+WATCH_SCRIPT = (
+    "wait TextArea Code --window code --timeout 600000",
+    "click Button Debug --window code",
+    "advance 5000",
+    "click Tab Debug --window code",
+    "wait Label 'Stopped at breakpoint' --window code --timeout 400000",
+    _frame("main", 18),
+    *_watch("sum"),
+    *_watch("i * 2"),
+    *_watch("words"),
+    "advance 3000",
+    "dump --window code",
+    "focus List Watch --window code",
+    "key Down Down Down Enter",
+    "advance 3000",
+    "dump --window code",
+    "click Button 'Step Over' --window code",
+    _frame("main", 17),
+    "advance 3000",
+    "dump --window code",
+    "click Button Continue --window code",
+    "advance 5000",
+    "dump --window code",
+    "click Button Stop --window code",
+    "advance 2000",
+    "dump",
+)
+WATCH_SCRIPT_PATH = "/tmp/code-debug-watch"
+
+
+class CodeDebugWatch(CodeDebugCpp):
+    passed = (
+        "code showed watch expressions in the Debug tab at a breakpoint, "
+        "expanded a vector, kept both across a step and a continue"
+    )
+
+    Version = "code-debug-watch-disk-v1"
+    timeout = 800
+    ScriptLines = WATCH_SCRIPT
+    ScriptPath = WATCH_SCRIPT_PATH
+    ImageName = "code-debug-watch.img"
+    Needs = {
+        "the stop at the breakpoint": r'Label "Stopped at breakpoint"',
+        "the sum watch": r'ListItem "  sum = 0   \(int\)"',
+        "the expression watch": r'ListItem "  i \* 2 = 2   \(int\)"',
+        "the expanded watch": r'ListItem "- words = ',
+        "a member of the expanded watch": r'ListItem "    m_begin = ',
+        "the watch after the step": r'ListItem "  sum = 1   \(int\)"',
+    }
+
+    def Extra(self, project):
+        (project / ".code").mkdir()
+        # 0-based: line 18 of main.cpp, `sum += Square(i);`
+        (project / ".code" / "breakpoints").write_text("17\tmain.cpp\n")

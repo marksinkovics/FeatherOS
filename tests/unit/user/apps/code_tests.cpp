@@ -552,3 +552,19 @@ TEST_CASE("code: the breakpoint file keeps relative paths and drops bad rows", "
     CHECK(text == "3\ta.c\n0\t/q/b.c\n");
     CHECK(ParseBreakpoints(text + "x\ty\n\n5\n", "/p") == marks);
 }
+
+TEST_CASE("code: the watch file keeps one expression per line and drops duplicates", "[code]")
+{
+    const std::vector<std::string> watches = {"x", "p->next", "a[1] + 2"};
+    const std::string text = SerializeWatches(watches);
+    CHECK(text == "x\np->next\na[1] + 2\n");
+    CHECK(ParseWatches(text) == watches);
+    CHECK(ParseWatches("  x \r\n\nx\n\t\ny\n") == std::vector<std::string>{"x", "y"});
+    CHECK(ParseWatches(std::string(401, 'a') + "\nb\n") == std::vector<std::string>{"b"});
+    std::string many;
+    for (int index = 0; index < 100; ++index)
+    {
+        many += "w" + std::to_string(index) + "\n";
+    }
+    CHECK(ParseWatches(many).size() == 64);
+}

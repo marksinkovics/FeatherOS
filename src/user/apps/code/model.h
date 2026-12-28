@@ -92,6 +92,10 @@ std::string SerializeBreakpoints(const std::vector<Editor::Bookmark>& breakpoint
                                  const std::string& folder);
 std::vector<Editor::Bookmark> ParseBreakpoints(const std::string& text, const std::string& folder);
 
+// The project's `.code/watches`: one expression per line.
+std::string SerializeWatches(const std::vector<std::string>& watches);
+std::vector<std::string> ParseWatches(const std::string& text);
+
 std::string SerializeSession(const Session& session);
 Session ParseSession(std::string_view text);
 

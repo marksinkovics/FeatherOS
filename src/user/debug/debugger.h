@@ -8,6 +8,7 @@
 
 #include <functional>
 #include <map>
+#include <memory>
 #include <stdint.h>
 #include <string>
 #include <vector>
@@ -47,6 +48,19 @@ struct VariableInfo
     std::string type;
     std::string value;
     bool parameter;
+    // The value has members, elements or a pointee to show.
+    bool expandable = false;
+};
+
+// One row of a watch or of an expanded value. `expression` evaluates to it in its frame.
+struct ValueInfo
+{
+    std::string name;
+    std::string expression;
+    std::string type;
+    std::string value;
+    bool ok = true;
+    bool expandable = false;
 };
 
 struct RegisterInfo
@@ -148,6 +162,13 @@ public:
     // The arguments and locals visible at the frame's program counter; frame 0 is the innermost.
     std::vector<VariableInfo> Variables(size_t frame);
     std::vector<RegisterInfo> RegisterValues();
+    ValueInfo EvaluateExpression(size_t frame, const std::string& expression);
+    // The members, elements or pointee of an expression's value, `limit` of them from `first`;
+    // `*total` is how many there are.
+    std::vector<ValueInfo> Children(size_t frame, const std::string& expression, size_t first,
+                                    size_t limit, size_t* total);
+    // Where a variable visible in the frame, a global or a function is declared.
+    bool Definition(size_t frame, const std::string& name, std::string* file, size_t* line);
     const LastStop& Stop() const
     {
         return last_stop_;
@@ -158,6 +179,8 @@ public:
     std::string Describe(uint64_t address) const override;
 
 private:
+    class OuterFrame;
+    bool ScopeAt(size_t frame, Scope* scope, std::unique_ptr<EvalContext>* hold);
     bool Run();
     bool Resume(bool single);
     void Report(const StopEvent& event, bool single);
@@ -234,6 +257,10 @@ private:
 };
 
 std::string Hex(uint64_t value);
+// A value text cut to what one row can hold.
+std::string ClipValue(const std::string& text);
+// Whether a value has members, elements or a pointee to show (children are listed lazily).
+bool ExpandableValue(const Scope& scope, const Value& value);
 
 } // namespace FeatherOS::Debug
 

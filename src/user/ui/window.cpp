@@ -1930,6 +1930,12 @@ void Window::DismissTooltip()
     m_tip_done = true;
 }
 
+void Window::RestartTooltip()
+{
+    CancelTooltip();
+    UpdateTooltip();
+}
+
 void Window::CancelTooltip()
 {
     if (m_tip_timer != 0)

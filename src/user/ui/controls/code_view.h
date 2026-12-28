@@ -57,6 +57,10 @@ public:
     void SetOnCaretMoved(std::function<void()> callback);
     // A left press in the gutter (0-based line); the caret does not move.
     void SetOnGutterClick(std::function<void(size_t line)> callback);
+    // Called with the identifier under the pointer, empty when it left one.
+    void SetOnWordHover(std::function<void(const std::string& word)> callback);
+    // A click with Control or Super on an identifier; true when it was used and the caret stays.
+    void SetOnWordClick(std::function<bool(const std::string& word)> callback);
     // Output panes show no line numbers.
     void SetShowGutter(bool show);
     // Colours a whole line, ahead of the highlighter's; for an output pane.
@@ -73,6 +77,9 @@ public:
     // number.
     void SetBreakpointLines(std::vector<size_t> lines);
     const std::vector<size_t>& BreakpointLines() const;
+    // Breakpoint lines (a subset of the ones above, sorted) whose change the program has not seen
+    // yet: drawn hollow.
+    void SetPendingBreakpointLines(std::vector<size_t> lines);
     // The line a debugged program is stopped on (0-based): an arrow in the gutter and a tinted
     // line; nullopt for none.
     void SetExecutionLine(std::optional<size_t> line);
@@ -135,6 +142,8 @@ private:
     Point RootOrigin() const;
     int32_t TextLeft() const;
     int32_t LineTop(size_t line) const;
+    // The identifier at the point, empty when there is none; `start` is its offset.
+    std::string WordAtPoint(Point point, size_t* start) const;
     size_t OffsetAtPoint(Point point) const;
     int32_t ColumnX(size_t line, size_t byte) const;
     void MeasureWidth();
@@ -202,8 +211,12 @@ private:
     std::vector<Editor::Diagnostic> m_diagnostics;
     std::vector<size_t> m_bookmark_lines;
     std::vector<size_t> m_breakpoint_lines;
+    std::vector<size_t> m_pending_breakpoint_lines;
     std::optional<size_t> m_execution_line;
     std::function<void(size_t)> m_on_gutter;
+    std::function<void(const std::string&)> m_on_word_hover;
+    std::function<bool(const std::string&)> m_on_word_click;
+    size_t m_hover_word = SIZE_MAX;
     std::function<void()> m_on_changed;
     std::function<void()> m_on_caret;
 };

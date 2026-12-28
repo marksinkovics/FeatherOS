@@ -4,6 +4,7 @@
 #include "user/editor/debug_backend.h"
 #include "user/editor/debug_session.h"
 #include "user/editor/document.h"
+#include "user/editor/value_tree.h"
 #include "user/ui/controls/button.h"
 #include "user/ui/controls/code_view.h"
 #include "user/ui/controls/label.h"
@@ -38,6 +39,10 @@ public:
         std::function<void()> cleared;
         // The panel wants to be visible (a run began or stopped).
         std::function<void()> reveal;
+        // The session published something: the editor refreshes its breakpoint markers.
+        std::function<void()> refreshed;
+        // The watch list changed; the editor saves it.
+        std::function<void(const std::vector<std::string>& watches)> watches_changed;
     };
 
     DebugPanel(UI::Window& window, Hooks hooks);
@@ -59,6 +64,9 @@ public:
     bool Finish();
     bool RunToCursor(const std::string& file, size_t line);
     void SetBreakpoints(std::vector<Editor::DebugLocation> breakpoints);
+    void SetWatches(std::vector<std::string> watches);
+    bool AddWatch(const std::string& expression);
+    void RemoveSelectedWatch();
 
     bool Active() const;
     bool CanStart() const;
@@ -69,6 +77,10 @@ public:
     UI::ListView& CallStack();
     UI::ListView& Variables();
     UI::ListView& Registers();
+    UI::ListView& Watches();
+    UI::TextField& WatchInput();
+    Editor::ValueTree& LocalsTree();
+    Editor::ValueTree& WatchTree();
     UI::CodeView& Output();
     UI::TextField& Input();
     UI::PushButton& ContinueButton();
@@ -80,6 +92,9 @@ private:
     void FillStack();
     void FillVariables();
     void FillRegisters();
+    void FillWatches();
+    void ShowTree(UI::ListView& list, const Editor::ValueTree& tree);
+    void Activate(Editor::ValueTree& tree, UI::ListView& list, size_t row);
     void FillOutput();
     void UpdateButtons();
     void StartTimer();
@@ -113,6 +128,13 @@ private:
     UI::ListView* m_stack = nullptr;
     UI::ListView* m_variables = nullptr;
     UI::ListView* m_registers = nullptr;
+    UI::ListView* m_watches = nullptr;
+    UI::TextField* m_watch_input = nullptr;
+    UI::PushButton* m_watch_remove = nullptr;
+    Editor::ValueTree m_locals_tree;
+    Editor::ValueTree m_watch_tree;
+    // The watch expression of each row of the watch list; empty for a row that is not a root.
+    std::vector<std::string> m_watch_rows;
     UI::ScrollView* m_variables_scroll = nullptr;
     UI::ScrollView* m_registers_scroll = nullptr;
     UI::ScrollView* m_output_scroll = nullptr;

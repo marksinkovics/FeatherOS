@@ -82,6 +82,8 @@ constexpr uint16_t AtAbstractOrigin = 0x31;
 constexpr uint16_t AtCount = 0x37;
 constexpr uint16_t AtMemberLocation = 0x38;
 constexpr uint16_t AtDeclaration = 0x3c;
+constexpr uint16_t AtDeclFile = 0x3a;
+constexpr uint16_t AtDeclLine = 0x3b;
 constexpr uint16_t AtEncoding = 0x3e;
 constexpr uint16_t AtFrameBase = 0x40;
 constexpr uint16_t AtSpecification = 0x47;
@@ -296,6 +298,7 @@ bool DwarfInfo::Load(std::vector<uint8_t> image)
     abbrev_offsets_.clear();
     rows_.clear();
     files_.clear();
+    unit_files_.clear();
     functions_.clear();
     globals_.clear();
     types_.clear();
@@ -858,6 +861,23 @@ std::vector<uint8_t> DwarfInfo::ResolveLocation(const Unit& unit, const Value& v
     return code;
 }
 
+void DwarfInfo::Declaration(const Unit& unit, const Die& die, Variable* variable) const
+{
+    const Value* file = die.Get(AtDeclFile);
+    const Value* line = die.Get(AtDeclLine);
+    const auto base = unit_files_.find(unit.offset);
+    if (file == nullptr || line == nullptr || base == unit_files_.end())
+    {
+        return;
+    }
+    const uint64_t index = base->second + file->number;
+    if (index < files_.size())
+    {
+        variable->decl_file = static_cast<uint32_t>(index);
+        variable->decl_line = static_cast<uint32_t>(line->number);
+    }
+}
+
 void DwarfInfo::RecordGlobal(const Unit& unit, const Die& die)
 {
     const Value* location = die.Get(AtLocation);
@@ -874,6 +894,7 @@ void DwarfInfo::RecordGlobal(const Unit& unit, const Die& die)
     variable.location = ResolveLocation(unit, *location);
     variable.parameter = false;
     variable.depth = 0;
+    Declaration(unit, die, &variable);
     if (!variable.name.empty())
     {
         globals_.push_back({std::move(variable)});
@@ -944,6 +965,7 @@ bool DwarfInfo::ReadLineProgram(const Unit& unit, uint64_t offset, const std::st
 
     std::vector<std::string> directories;
     const size_t first_file = files_.size();
+    unit_files_[unit.offset] = first_file;
     auto add_file = [&](const std::string& name, uint64_t directory)
     {
         std::string base = unit.comp_dir;
@@ -1388,6 +1410,7 @@ void DwarfInfo::CollectVariables(const Unit& unit, Reader* reader, uint64_t pc, 
             variable.type = type != nullptr ? type->number : 0;
             variable.parameter = die.tag == TagParameter;
             variable.depth = depth;
+            Declaration(unit, die, &variable);
             if (const Value* location = die.Get(AtLocation);
                 location != nullptr && location->block != nullptr && location->form == FormExprloc)
             {

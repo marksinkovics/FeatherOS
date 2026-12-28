@@ -48,6 +48,9 @@ struct Variable
     std::vector<uint8_t> location;
     bool parameter;
     uint32_t depth;
+    // File index for FilePath; 0 and line 0 when the debug information does not say.
+    uint32_t decl_file = 0;
+    uint32_t decl_line = 0;
 };
 
 struct Member
@@ -249,6 +252,7 @@ private:
     bool ReadLineProgram(const Unit& unit, uint64_t offset, const std::string& name);
     void RecordFunction(const Die& die);
     void RecordGlobal(const Unit& unit, const Die& die);
+    void Declaration(const Unit& unit, const Die& die, Variable* variable) const;
     std::vector<uint8_t> ResolveLocation(const Unit& unit, const Value& value) const;
     void CollectVariables(const Unit& unit, Reader* reader, uint64_t pc, uint32_t depth,
                           std::vector<Variable>* out) const;
@@ -270,6 +274,7 @@ private:
     std::vector<Unit> units_;
     std::vector<std::vector<Abbrev>> abbrev_tables_;
     std::map<uint64_t, size_t> abbrev_offsets_;
+    std::map<uint64_t, size_t> unit_files_;
     std::vector<Row> rows_;
     std::vector<std::string> files_;
     std::vector<Function> functions_;
