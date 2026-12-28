@@ -424,6 +424,7 @@ void Debugger::Report(const StopEvent& event, bool single)
     if (event.kind != StopKind::Trap)
     {
         running_ = false;
+        attached_ = false;
         for (Breakpoint& breakpoint : breakpoints_)
         {
             breakpoint.inserted = false;
@@ -787,7 +788,11 @@ bool Debugger::Execute(const std::string& input)
     }
     else if (command == "quit" || command == "q")
     {
-        if (running_)
+        if (attached_)
+        {
+            Detach();
+        }
+        else if (running_)
         {
             tracee_.Kill();
             running_ = false;
@@ -902,11 +907,36 @@ bool Debugger::Execute(const std::string& input)
     {
         PrintBreakpoints();
     }
+    else if (command == "attach")
+    {
+        if (uint64_t process; ParseNumber(rest, &process))
+        {
+            Attach(process);
+        }
+        else
+        {
+            Print("attach needs a process ID.\n");
+        }
+    }
+    else if (command == "detach")
+    {
+        Detach();
+    }
+    else if (command == "thread")
+    {
+        SelectThread(rest);
+    }
+    else if (command == "info" && (rest == "threads" || rest == "thread"))
+    {
+        InfoThreads();
+    }
     else if (command == "help" || command == "h")
     {
-        Print("run [args], break <symbol|addr|file:line>, delete [n], continue, step, next,\n"
-              "finish, bt, regs, x/<n><b|h|w|g><x|d|u> <addr>, print[/x|/d] <expr>, list [spec],\n"
-              "info breakpoints|locals|args|line [spec], directory <dir>, quit\n");
+        Print(
+            "run [args], break <symbol|addr|file:line>, delete [n], continue, step, next,\n"
+            "finish, bt, regs, x/<n><b|h|w|g><x|d|u> <addr>, print[/x|/d] <expr>, list [spec],\n"
+            "info breakpoints|locals|args|line [spec]|threads, thread <n>, attach <pid>, detach,\n"
+            "directory <dir>, quit\n");
     }
     else
     {

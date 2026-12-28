@@ -7,9 +7,14 @@ namespace FeatherOS::Security
 
 uint64_t MayTrace(const TraceSubject& subject, const TraceTarget& target)
 {
-    if (target.init || target.process == subject.process || target.parent != subject.process)
+    if (target.init || target.process == subject.process)
     {
         return User::SyscallErrorNotChild;
+    }
+    if (target.parent != subject.process &&
+        (target.ancestor || (subject.rights & User::RightSignal) == 0))
+    {
+        return User::SyscallErrorNotPermitted;
     }
     if (target.real_user != subject.effective_user ||
         target.effective_user != subject.effective_user ||

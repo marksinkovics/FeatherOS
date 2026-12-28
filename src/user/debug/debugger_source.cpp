@@ -620,7 +620,11 @@ void Debugger::FinishFrame()
 
 void Debugger::Kill()
 {
-    if (running_)
+    if (attached_)
+    {
+        Detach();
+    }
+    else if (running_)
     {
         tracee_.Kill();
         running_ = false;

@@ -147,6 +147,27 @@ public:
     }
     StopEvent Wait() override { return pending; }
     void Kill() override {}
+    bool Attach(uint64_t process) override
+    {
+        attached = process;
+        return process == 7;
+    }
+    void Detach() override { detached++; }
+    bool Threads(std::vector<uint32_t>* out) override
+    {
+        *out = {1, 2};
+        return true;
+    }
+    bool SelectThread(uint32_t thread) override
+    {
+        if (thread != 1 && thread != 2)
+        {
+            return false;
+        }
+        selected = thread;
+        return true;
+    }
+    uint32_t SelectedThread() override { return selected; }
 
     uint64_t Pc() const { return index < script.size() ? script[index] : 0; }
 
@@ -158,6 +179,9 @@ public:
     int writes = 0;
     int continued = 0;
     int stepped = 0;
+    uint64_t attached = 0;
+    int detached = 0;
+    uint32_t selected = 1;
     StopEvent pending = {StopKind::Trap, 0};
 
 private:
@@ -533,4 +557,44 @@ TEST_CASE("debugger: step over does not run on when the program ends mid-line", 
     fixture.debugger->StepOver();
     CHECK(fixture.debugger->Stop().reason == StopReason::Exited);
     CHECK_FALSE(fixture.debugger->Running());
+}
+
+TEST_CASE("debugger: attach, threads and detach", "[debugger]")
+{
+    const auto image = MakeElf({{"alpha", 0x100}});
+    SymbolTable table;
+    REQUIRE(table.Load(image.data(), image.size()));
+    FakeTracee tracee(ArchX86_64());
+    tracee.script = {Base + 0x50, Base + 0x100};
+    std::vector<std::string> lines;
+    Debugger debugger(tracee, ArchX86_64(), table, [&](const std::string& s) { lines.push_back(s); });
+    REQUIRE(debugger.Execute("break alpha"));
+    REQUIRE(debugger.Execute("attach 9"));
+    CHECK(All(lines).find("Cannot attach to process 9.") != std::string::npos);
+    CHECK_FALSE(debugger.Running());
+
+    lines.clear();
+    REQUIRE(debugger.Execute("attach 7"));
+    CHECK(debugger.Running());
+    CHECK(All(lines).find("Attached to process 7") != std::string::npos);
+    CHECK(tracee.memory[Base + 0x100] == ArchX86_64().breakpoint[0]);
+
+    lines.clear();
+    REQUIRE(debugger.Execute("info threads"));
+    CHECK(All(lines).find("* 1") != std::string::npos);
+    CHECK(All(lines).find("  2") != std::string::npos);
+    lines.clear();
+    REQUIRE(debugger.Execute("thread 2"));
+    CHECK(tracee.selected == 2);
+    CHECK(All(lines).find("Switched to thread 2.") != std::string::npos);
+    lines.clear();
+    REQUIRE(debugger.Execute("thread 5"));
+    CHECK(tracee.selected == 2);
+    CHECK(All(lines).find("No thread 5.") != std::string::npos);
+
+    REQUIRE(debugger.Execute("detach"));
+    CHECK(tracee.detached == 1);
+    CHECK_FALSE(debugger.Running());
+    CHECK(tracee.memory[Base + 0x100] == 0x90);
+    CHECK(debugger.Breakpoints().size() == 1);
 }

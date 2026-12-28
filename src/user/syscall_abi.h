@@ -119,7 +119,8 @@ enum class SyscallNumber : uint64_t
 // does not decide the new number.
 constexpr SyscallNumber LastSyscallNumber = SyscallNumber::Trace;
 
-// Trace (docs/plans/debugger.md): the parent controls a child it traced. Every request but
+// Trace (docs/plans/debugger.md): a tracer controls a process it attached to, or a child it
+// started traced (Security::MayTrace). Every request but
 // TraceAttach needs the child traced by the caller; all but TraceAttach and TraceDetach need it
 // stopped (SyscallErrorWouldBlock otherwise). The child stops like a job-control stop: Wait with
 // WaitStopped reports it, with SignalTrap or the stop signal as the status.
@@ -142,7 +143,22 @@ enum class TraceRequest : uint64_t
     Step = 8,
     // The program's load bias (0 for a fixed-address image) as the return value.
     ImageBase = 9,
+    // buffer receives up to length uint32_t thread IDs (1 is the main thread); returns the count.
+    Threads = 10,
+    // Whether the process is running, stopped or gone, for a tracer that is not its parent (it
+    // gets no Wait report): returns a TraceState; value receives the stop signal or exit status.
+    Status = 11,
 };
+
+enum TraceState : uint64_t
+{
+    TraceRunning = 0,
+    TraceStopped = 1,
+    TraceGone = 2,
+};
+
+// address of Continue and Step: only the thread in `thread` runs; the other threads stay held.
+constexpr uint64_t TraceOnlyThread = 1;
 
 // value of WriteMemory: also write pages the program maps read-only (its text), for breakpoints.
 constexpr uint64_t TraceForce = 1;

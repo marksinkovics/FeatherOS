@@ -33,12 +33,29 @@ TEST_CASE("trace: a direct child with the caller's uid and fewer rights is allow
     CHECK(Security::MayTrace(Subject(1000, User::RightIpc), Child(1000, User::RightIpc)) == 0);
 }
 
-TEST_CASE("trace: only a direct child can be traced", "[security][trace]")
+TEST_CASE("trace: a process that is not a child needs RightSignal and must not be an ancestor",
+          "[security][trace]")
 {
-    Security::TraceTarget grandchild = Child(1000);
-    grandchild.parent = 99;
-    CHECK(Security::MayTrace(Subject(1000), grandchild) == User::SyscallErrorNotChild);
+    Security::TraceTarget stranger = Child(1000);
+    stranger.parent = 99;
+    CHECK(Security::MayTrace(Subject(1000), stranger) == 0);
+    CHECK(Security::MayTrace(Subject(1000, User::RightIpc), stranger) ==
+          User::SyscallErrorNotPermitted);
+    CHECK(Security::MayTrace(Subject(1000, User::RightSignal), stranger) == 0);
+    stranger.ancestor = true;
+    CHECK(Security::MayTrace(Subject(1000), stranger) == User::SyscallErrorNotPermitted);
 
+    Security::TraceTarget other_user = Child(1001);
+    other_user.parent = 99;
+    CHECK(Security::MayTrace(Subject(1000), other_user) == User::SyscallErrorNotPermitted);
+    Security::TraceTarget stronger = Child(1000, User::RightPower);
+    stronger.parent = 99;
+    CHECK(Security::MayTrace(Subject(1000, User::RightSignal), stronger) ==
+          User::SyscallErrorNotPermitted);
+}
+
+TEST_CASE("trace: never itself or init", "[security][trace]")
+{
     Security::TraceTarget self = Child(1000);
     self.process = Caller;
     CHECK(Security::MayTrace(Subject(1000), self) == User::SyscallErrorNotChild);

@@ -38,6 +38,7 @@ from smoke.cases.exception import CpuException
 from smoke.cases.exfat import ExFat
 from smoke.cases.fat32 import Fat32
 from smoke.cases.fdb import Fdb
+from smoke.cases.fdbattach import FdbAttach
 from smoke.cases.fdbsource import FdbSource
 from smoke.cases.fonts import Fonts
 from smoke.cases.git import Git
@@ -171,6 +172,11 @@ SWITCHES = {
         Fdb,
         "Run fdb on fdbtarget: a breakpoint, backtrace, registers, memory, "
         "single step, finish and the exit status",
+    ),
+    "fdbattach": (
+        FdbAttach,
+        "Run fdb on a running two-thread fdbtarget that is not its child: "
+        "attach, a breakpoint, info threads, thread, stepi and detach",
     ),
     "fdbsource": (
         FdbSource,

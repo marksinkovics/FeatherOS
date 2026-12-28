@@ -143,6 +143,7 @@ _usage() {
     printf 'LOGIN_FALLBACK_TEST=ON leaves /system/init.conf out of the initramfs: init must start /system/login on tty1 and no uid 0 shell.\n'
     printf 'FDB_TEST=ON runs fdb on fdbtarget: a breakpoint, backtrace, registers, memory, single step, finish and the exit status.\n'
     printf 'FDB_SOURCE_TEST=ON runs fdb on fdbtarget at source level: break file:line, list, info locals and args, print, next, finish and where.\n'
+    printf 'FDB_ATTACH_TEST=ON runs fdb -p on a running two-thread fdbtarget that is not its child: breakpoint, info threads, thread, stepi and detach.\n'
     printf 'TRACE_TEST=ON runs tracetest: a traced child stops, registers and memory are read and written, untraceable processes are refused.\n'
     printf 'MIGRATION_TEST=ON boots twice on a root from before owners and modes were enforced: init lists what it would change and applies it after a key.\n'
     printf 'ACCESS_TEST=ON runs uitest with the Tester role against elements under the compositor and advances compositor time.\n'
@@ -1544,6 +1545,9 @@ smoke_test() {
     fi
     if _is_on "${FDB_TEST:-OFF}"; then
         smoke_args+=(--expect-fdb)
+    fi
+    if _is_on "${FDB_ATTACH_TEST:-OFF}"; then
+        smoke_args+=(--expect-fdbattach)
     fi
     if _is_on "${FDB_SOURCE_TEST:-OFF}"; then
         smoke_args+=(--expect-fdbsource)

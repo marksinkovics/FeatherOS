@@ -102,6 +102,7 @@ add_library(featheros_user_support STATIC
     account_names.cpp
     debug/debugger.cpp
     debug/debugger_source.cpp
+    debug/debugger_threads.cpp
     debug/dwarf.cpp
     debug/elf_symbols.cpp
     debug/expression.cpp

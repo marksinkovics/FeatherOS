@@ -89,6 +89,7 @@ TOGGLES = (
     "TRACE_TEST",
     "FDB_TEST",
     "FDB_SOURCE_TEST",
+    "FDB_ATTACH_TEST",
     "TIMER_TEST",
     "SCHEDULER_TEST",
     "USER_PREEMPTION_TEST",
@@ -1099,6 +1100,8 @@ CASES = [
     *Both(896, "fdb", FDB_TEST=ON),
     # fdb at source level: DWARF lines, locals, print, next (debugger D3).
     *Both(898, "fdbsource", FDB_SOURCE_TEST=ON),
+    # fdb attaches to a process that is not its child and selects a thread.
+    *Both(930, "fdbattach", FDB_ATTACH_TEST=ON),
     # The recovery word: a uid 0 shell on tty1 and no services.
     *Both(228, "recovery", RECOVERY_TEST=ON),
     # login on tty1 of a root with a password (security design T25, T29).

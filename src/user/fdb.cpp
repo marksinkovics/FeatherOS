@@ -66,6 +66,13 @@ int main(int argc, char** argv)
 {
     int first = 1;
     const char* script_path = nullptr;
+    uint64_t attach_process = 0;
+    if (argc > 3 && strcmp(argv[1], "-p") == 0)
+    {
+        attach_process = strtoull(argv[2], nullptr, 10);
+        argv += 2;
+        argc -= 2;
+    }
     if (argc > 3 && strcmp(argv[1], "-x") == 0)
     {
         script_path = argv[2];
@@ -73,7 +80,7 @@ int main(int argc, char** argv)
     }
     if (argc <= first)
     {
-        fprintf(stderr, "usage: fdb [-x commands] <program> [args]\n");
+        fprintf(stderr, "usage: fdb [-p pid] [-x commands] <program> [args]\n");
         return 2;
     }
     argv += first - 1;
@@ -120,6 +127,10 @@ int main(int argc, char** argv)
     {
         printf("fdb: line information for %zu functions\n", dwarf.FunctionCount());
     }
+    if (attach_process != 0 && !debugger.Attach(attach_process))
+    {
+        return 1;
+    }
     if (script_path != nullptr)
     {
         std::vector<uint8_t> commands;
@@ -142,9 +153,6 @@ int main(int argc, char** argv)
             break;
         }
     }
-    if (debugger.Running())
-    {
-        tracee.Kill();
-    }
+    debugger.Kill();
     return 0;
 }

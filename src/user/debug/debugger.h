@@ -142,6 +142,8 @@ public:
         return DeleteBreakpoint(id);
     }
     void Kill();
+    bool Attach(uint64_t process);
+    void Detach();
     std::vector<FrameInfo> Frames();
     // The arguments and locals visible at the frame's program counter; frame 0 is the innermost.
     std::vector<VariableInfo> Variables(size_t frame);
@@ -172,6 +174,8 @@ private:
     void PrintRegisters();
     void PrintBacktrace();
     void PrintBreakpoints();
+    void InfoThreads();
+    void SelectThread(const std::string& argument);
 
     // Source-level commands and helpers (debugger_source.cpp).
     bool ReadRegister(uint32_t dwarf_register, uint64_t* value) override;
@@ -209,6 +213,7 @@ private:
     std::vector<Breakpoint> breakpoints_;
     int next_id_ = 1;
     bool running_ = false;
+    bool attached_ = false;
     uint64_t base_ = 0;
     // The last stop was a trap the debugger did not set; it is skipped on resuming.
     bool foreign_trap_ = false;

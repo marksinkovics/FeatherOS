@@ -34,9 +34,22 @@ public:
     StopEvent Wait() override;
     void Kill() override;
     void Interrupt() override;
+    bool Attach(uint64_t process) override;
+    void Detach() override;
+    bool Threads(std::vector<uint32_t>* threads) override;
+    bool SelectThread(uint32_t thread) override;
+    uint32_t SelectedThread() override
+    {
+        return thread_;
+    }
 
 private:
     std::atomic<uint64_t> process_{0};
+    // Not a child: the stop is read with TraceStatus, not Wait.
+    bool attached_ = false;
+    // 0 until the user picks one; then Step runs that thread alone.
+    uint32_t thread_ = 1;
+    bool thread_chosen_ = false;
     int input_ = -1;
     int output_ = -1;
     std::string directory_;

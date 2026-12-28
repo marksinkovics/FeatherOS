@@ -843,6 +843,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/zone_list.cpp"
     "${FEATHEROS_ROOT}/src/user/debug/debugger.cpp"
     "${FEATHEROS_ROOT}/src/user/debug/debugger_source.cpp"
+    "${FEATHEROS_ROOT}/src/user/debug/debugger_threads.cpp"
     "${FEATHEROS_ROOT}/src/user/debug/dwarf.cpp"
     "${FEATHEROS_ROOT}/src/user/debug/elf_symbols.cpp"
     "${FEATHEROS_ROOT}/src/user/debug/expression.cpp"

@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string>
+#include <vector>
 
 namespace FeatherOS::Debug
 {
@@ -70,6 +71,30 @@ public:
     // Ends the program from another thread while Wait is blocked: only signals it, Wait then
     // reports the exit.
     virtual void Interrupt() {}
+    // Attaches to a running process that need not be a child and waits until it has stopped.
+    virtual bool Attach(uint64_t process)
+    {
+        (void)process;
+        return false;
+    }
+    // Lets an attached process run on, untraced.
+    virtual void Detach() {}
+    // Thread IDs (1 is the main thread); false when the tracee has no thread list.
+    virtual bool Threads(std::vector<uint32_t>* threads)
+    {
+        (void)threads;
+        return false;
+    }
+    // The thread the register requests and Step use, and the thread of the last trap.
+    virtual bool SelectThread(uint32_t thread)
+    {
+        (void)thread;
+        return false;
+    }
+    virtual uint32_t SelectedThread()
+    {
+        return 1;
+    }
 };
 
 } // namespace FeatherOS::Debug

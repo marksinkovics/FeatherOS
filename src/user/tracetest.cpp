@@ -1,5 +1,6 @@
 #include "user/syscall.h"
 
+#include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -27,37 +28,18 @@ void Check(bool condition, const char* name)
 
 volatile uint64_t marker = 0;
 
-[[gnu::noinline]] void Redirected()
+void* Spin(void*)
 {
-    _exit(7);
-}
-
-int RunChild(const char* mode, int descriptor)
-{
-    if (strcmp(mode, "entry") == 0)
-    {
-        return 3;
-    }
-    if (strcmp(mode, "trap") == 0)
-    {
-#if defined(__x86_64__)
-        asm volatile("int3");
-#else
-        asm volatile("brk #0");
-#endif
-        return 0;
-    }
-    const uint64_t addresses[2] = {reinterpret_cast<uint64_t>(&marker),
-                                   reinterpret_cast<uint64_t>(&Redirected)};
-    if (write(descriptor, addresses, sizeof(addresses)) != static_cast<ssize_t>(sizeof(addresses)))
-    {
-        return 1;
-    }
     while (marker != 42)
     {
         User::Sleep(2);
     }
-    return 5;
+    return nullptr;
+}
+
+[[gnu::noinline]] void Redirected()
+{
+    _exit(7);
 }
 
 uint64_t Trace(User::TraceRequest request, uint64_t process, User::TraceBlock block = {})
@@ -101,7 +83,7 @@ struct LoopChild
     uint64_t redirect_address;
 };
 
-bool StartLoop(LoopChild* child)
+bool StartLoop(LoopChild* child, const char* mode = "loop")
 {
     int descriptors[2];
     if (pipe(descriptors) != 0)
@@ -109,7 +91,7 @@ bool StartLoop(LoopChild* child)
         return false;
     }
     char command[48];
-    snprintf(command, sizeof(command), "tracetest child loop %d", descriptors[1]);
+    snprintf(command, sizeof(command), "tracetest child %s %d", mode, descriptors[1]);
     child->process = User::Spawn(command);
     uint64_t addresses[2] = {};
     close(descriptors[1]);
@@ -120,6 +102,82 @@ bool StartLoop(LoopChild* child)
     child->marker_address = addresses[0];
     child->redirect_address = addresses[1];
     return started;
+}
+
+// Polls TraceStatus, the stop report of a tracer that is not the parent.
+bool StatusReaches(uint64_t process, uint64_t wanted, User::TraceBlock* block)
+{
+    for (int attempt = 0; attempt < 400; ++attempt)
+    {
+        *block = {};
+        if (User::Trace(User::TraceRequest::Status, process, block) == wanted)
+        {
+            return true;
+        }
+        User::Sleep(5);
+    }
+    return false;
+}
+
+int RunChild(const char* mode, int descriptor)
+{
+    if (strcmp(mode, "tracer") == 0)
+    {
+        User::TraceBlock block = {};
+        return Trace(User::TraceRequest::Attach, static_cast<uint64_t>(descriptor)) == 0 &&
+                       StatusReaches(static_cast<uint64_t>(descriptor), User::TraceStopped, &block)
+                   ? 0
+                   : 1;
+    }
+    if (strcmp(mode, "grand") == 0)
+    {
+        LoopChild inner = {};
+        if (!StartLoop(&inner))
+        {
+            return 1;
+        }
+        const uint64_t id = inner.process;
+        if (write(descriptor, &id, sizeof(id)) != static_cast<ssize_t>(sizeof(id)) ||
+            Trace(User::TraceRequest::Attach, static_cast<uint64_t>(getppid())) !=
+                User::SyscallErrorNotPermitted)
+        {
+            return 1;
+        }
+        uint64_t status = 0;
+        User::Wait(inner.process, &status, 0);
+        return 0;
+    }
+    if (strcmp(mode, "entry") == 0)
+    {
+        return 3;
+    }
+    if (strcmp(mode, "trap") == 0)
+    {
+#if defined(__x86_64__)
+        asm volatile("int3");
+#else
+        asm volatile("brk #0");
+#endif
+        return 0;
+    }
+    const uint64_t addresses[2] = {reinterpret_cast<uint64_t>(&marker),
+                                   reinterpret_cast<uint64_t>(&Redirected)};
+    if (write(descriptor, addresses, sizeof(addresses)) != static_cast<ssize_t>(sizeof(addresses)))
+    {
+        return 1;
+    }
+    pthread_t thread;
+    const bool threaded = strcmp(mode, "threads") == 0;
+    if (threaded && pthread_create(&thread, nullptr, Spin, nullptr) != 0)
+    {
+        return 1;
+    }
+    Spin(nullptr);
+    if (threaded)
+    {
+        pthread_join(thread, nullptr);
+    }
+    return 5;
 }
 
 #if defined(__x86_64__)
@@ -324,6 +382,101 @@ void DetachAndSignal()
           "detach: killed by the signal given on continue");
 }
 
+void Threads()
+{
+    LoopChild child = {};
+    Check(StartLoop(&child, "threads"), "threads: started");
+    Check(Trace(User::TraceRequest::Attach, child.process) == 0, "threads: attach");
+    uint64_t signal = 0;
+    Check(WaitStopped(child.process, &signal), "threads: stopped");
+    uint32_t ids[4] = {};
+    User::TraceBlock block = {};
+    block.buffer = reinterpret_cast<uint64_t>(ids);
+    block.length = 4;
+    Check(User::Trace(User::TraceRequest::Threads, child.process, &block) == 2 && ids[0] == 1 &&
+              ids[1] >= 2,
+          "threads: the main thread and one more");
+    User::TraceRegisters registers = {};
+    block = {};
+    block.buffer = reinterpret_cast<uint64_t>(&registers);
+    block.thread = ids[1];
+    Check(User::Trace(User::TraceRequest::GetRegisters, child.process, &block) == 0 &&
+              registers.values[PcIndex] != 0,
+          "threads: registers of the second thread");
+    block = {};
+    block.thread = ids[1];
+    block.address = User::TraceOnlyThread;
+    Check(User::Trace(User::TraceRequest::Step, child.process, &block) == 0, "threads: step it");
+    Check(WaitStopped(child.process, &signal) && signal == User::SignalTrap,
+          "threads: step stopped");
+    block = {};
+    Check(User::Trace(User::TraceRequest::Status, child.process, &block) == User::TraceStopped &&
+              block.thread == ids[1],
+          "threads: the trapping thread is reported");
+    block = {};
+    block.thread = 99;
+    Check(User::Trace(User::TraceRequest::Step, child.process, &block) ==
+              User::SyscallErrorInvalidArgument,
+          "threads: no such thread");
+    uint64_t value = 42;
+    Check(Memory(User::TraceRequest::WriteMemory, child.process, child.marker_address, &value,
+                 sizeof(value)) == 0,
+          "threads: marker written");
+    Check(Trace(User::TraceRequest::Continue, child.process) == 0, "threads: continue");
+    Check(WaitExit(child.process) == 5, "threads: both threads ended");
+}
+
+void NotChild()
+{
+    int descriptors[2];
+    Check(pipe(descriptors) == 0, "other: pipe");
+    char command[48];
+    snprintf(command, sizeof(command), "tracetest child grand %d", descriptors[1]);
+    const uint64_t middle = User::Spawn(command);
+    close(descriptors[1]);
+    uint64_t other = 0;
+    Check(read(descriptors[0], &other, sizeof(other)) == static_cast<ssize_t>(sizeof(other)),
+          "other: grandchild started");
+    close(descriptors[0]);
+    User::TraceBlock block = {};
+    Check(Trace(User::TraceRequest::Attach, other) == 0, "other: attach to a grandchild");
+    Check(StatusReaches(other, User::TraceStopped, &block) && block.value == User::SignalStop,
+          "other: stopped, seen by status");
+    User::TraceRegisters registers = {};
+    Check(Regs(User::TraceRequest::GetRegisters, other, &registers) == 0 &&
+              registers.values[PcIndex] != 0,
+          "other: registers");
+    Check(Trace(User::TraceRequest::Attach, other) == User::SyscallErrorBusy,
+          "other: already traced");
+    Check(Trace(User::TraceRequest::Status, middle) == User::SyscallErrorNotPermitted,
+          "other: status of a child that is not traced");
+    Check(Trace(User::TraceRequest::Detach, other) == 0, "other: detach");
+    Check(Trace(User::TraceRequest::Status, other) == User::SyscallErrorNotPermitted,
+          "other: status after detach");
+    Check(kill(static_cast<pid_t>(other), SIGKILL) == 0, "other: kill the grandchild");
+    Check(WaitExit(middle) == 0, "other: its parent refused to trace its own parent");
+}
+
+void TracerExit()
+{
+    LoopChild child = {};
+    Check(StartLoop(&child), "tracer exit: started");
+    char command[48];
+    snprintf(command, sizeof(command), "tracetest child tracer %llu",
+             static_cast<unsigned long long>(child.process));
+    const uint64_t tracer = User::Spawn(command);
+    Check(WaitExit(tracer) == 0, "tracer exit: a sibling traced it and exited");
+    Check(Trace(User::TraceRequest::Attach, child.process) == 0, "tracer exit: free to attach");
+    uint64_t signal = 0;
+    Check(WaitStopped(child.process, &signal), "tracer exit: stopped");
+    uint64_t value = 42;
+    Check(Memory(User::TraceRequest::WriteMemory, child.process, child.marker_address, &value,
+                 sizeof(value)) == 0,
+          "tracer exit: marker written");
+    Check(Trace(User::TraceRequest::Continue, child.process) == 0, "tracer exit: continue");
+    Check(WaitExit(child.process) == 5, "tracer exit: it ran on");
+}
+
 void Refusals()
 {
     Check(Trace(User::TraceRequest::Attach, User::ProcessId()) == User::SyscallErrorNotChild,
@@ -382,6 +535,9 @@ int main(int argc, char** argv)
     MemoryAndRegisters();
     Redirect();
     DetachAndSignal();
+    Threads();
+    NotChild();
+    TracerExit();
     Refusals();
     if (failures != 0)
     {

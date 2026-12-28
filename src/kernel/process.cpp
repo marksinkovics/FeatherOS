@@ -190,6 +190,8 @@ struct ProcessRecord
     // From a stop signal until SIGCONT; its threads wait on resumed meanwhile.
     bool stopped GUARDED_BY(process_lock);
     int stop_signal GUARDED_BY(process_lock);
+    // The thread of the last trace trap.
+    uint32_t stop_thread GUARDED_BY(process_lock);
     // The parent that traces this process, or 0 (Trace). SpawnTraced sets trace_start: the process
     // stops before its first instruction.
     ProcessId tracer GUARDED_BY(process_lock);
@@ -938,6 +940,11 @@ void SetStoppedLocked(ProcessRecord* process, bool stopped) REQUIRES(process_loc
 
 void ReportToParentLocked(ProcessRecord* process, Report report) REQUIRES(process_lock)
 {
+    // A stop belongs to the tracer when it is not the parent; the parent has no Wait to answer.
+    if (report == Report::Stopped && process->tracer != 0 && process->tracer != process->parent)
+    {
+        return;
+    }
     process->report = report;
     ProcessRecord* parent = FindProcessLocked(process->parent);
     if (parent != nullptr)
@@ -2777,10 +2784,10 @@ uint64_t TraceAttach(ProcessRecord* caller, ProcessRecord* child)
     {
         return User::SyscallErrorNotPermitted;
     }
-    const uint64_t allowed =
-        Security::MayTrace({caller->id, mine->user, mine->rights},
-                           {child->id, child->parent, child->parent == 0, theirs->real_user,
-                            theirs->user, theirs->saved_user, theirs->rights});
+    const uint64_t allowed = Security::MayTrace(
+        {caller->id, mine->user, mine->rights},
+        {child->id, child->parent, child->parent == 0, theirs->real_user, theirs->user,
+         theirs->saved_user, theirs->rights, DescendsFromLocked(caller, child->id)});
     if (allowed != 0)
     {
         return allowed;
@@ -2802,7 +2809,8 @@ uint64_t TraceAttach(ProcessRecord* caller, ProcessRecord* child)
 }
 
 uint64_t TraceResume(const ProcessRecord* caller, ProcessRecord* child, bool detach,
-                     uint64_t signal, bool step = false, uint32_t thread = 0)
+                     uint64_t signal, bool step = false, uint32_t thread = 0,
+                     bool only_thread = false)
 {
     if (!detach && signal != 0 && !Signals::IsValid(static_cast<int>(signal)))
     {
@@ -2817,13 +2825,14 @@ uint64_t TraceResume(const ProcessRecord* caller, ProcessRecord* child, bool det
     {
         return User::SyscallErrorWouldBlock;
     }
+    UserExecutionContext* selected = TraceContextLocked(child, thread);
+    if ((step || only_thread) && selected == nullptr)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
     if (step)
     {
-        UserExecutionContext* context = TraceContextLocked(child, thread);
-        if (context == nullptr)
-        {
-            return User::SyscallErrorInvalidArgument;
-        }
+        UserExecutionContext* context = selected;
         if (context->trace_frame == nullptr)
         {
             return User::SyscallErrorBusy;
@@ -2838,6 +2847,20 @@ uint64_t TraceResume(const ProcessRecord* caller, ProcessRecord* child, bool det
     if (child->stopped)
     {
         SetStoppedLocked(child, false);
+        if (only_thread && !detach)
+        {
+            if (selected != &child->program.execution_context)
+            {
+                child->program.execution_context.stopped = true;
+            }
+            for (ThreadRecord& other : child->threads)
+            {
+                if (other.id != 0 && &other.context != selected)
+                {
+                    other.context.stopped = true;
+                }
+            }
+        }
         Scheduler::WakeAll(child->resumed);
     }
     if (signal != 0)
@@ -2845,6 +2868,68 @@ uint64_t TraceResume(const ProcessRecord* caller, ProcessRecord* child, bool det
         SendSignalLocked(child, static_cast<int>(signal));
     }
     return 0;
+}
+
+uint64_t TraceThreadsRequest(ProcessRecord* caller, ProcessRecord* child,
+                             const User::TraceBlock& block)
+{
+    constexpr uint32_t Capacity = User::MaximumThreads;
+    uint32_t ids[Capacity];
+    uint32_t count = 0;
+    {
+        Sync::SpinLockGuard guard(process_lock);
+        if (child->tracer != caller->id)
+        {
+            return User::SyscallErrorNotPermitted;
+        }
+        if (child->task != 0 && Scheduler::GetState(child->task) != Scheduler::TaskState::Complete)
+        {
+            ids[count++] = 1;
+        }
+        for (const ThreadRecord& thread : child->threads)
+        {
+            if (thread.id != 0 && thread.task != 0 &&
+                Scheduler::GetState(thread.task) != Scheduler::TaskState::Complete)
+            {
+                ids[count++] = static_cast<uint32_t>(thread.id);
+            }
+        }
+    }
+    const uint32_t fit = block.length < count ? static_cast<uint32_t>(block.length) : count;
+    if (fit != 0 && !CopyToUser(*caller, block.buffer, ids, fit * sizeof(ids[0])))
+    {
+        return User::SyscallErrorBadAddress;
+    }
+    return count;
+}
+
+uint64_t TraceStatusRequest(ProcessRecord* caller, ProcessRecord* child, uint64_t block_address,
+                            User::TraceBlock block)
+{
+    uint64_t state = User::TraceRunning;
+    {
+        Sync::SpinLockGuard guard(process_lock);
+        if (child->tracer != caller->id)
+        {
+            return User::SyscallErrorNotPermitted;
+        }
+        if (child->exiting || (child->task != 0 &&
+                               Scheduler::GetState(child->task) == Scheduler::TaskState::Complete))
+        {
+            state = User::TraceGone;
+            block.value = child->exit_status;
+        }
+        else if (child->stopped)
+        {
+            state = User::TraceStopped;
+            block.value = static_cast<uint64_t>(child->stop_signal);
+            block.thread = child->stop_signal == User::SignalTrap && child->stop_thread != 0
+                               ? child->stop_thread
+                               : 1;
+        }
+    }
+    return CopyToUser(*caller, block_address, &block, sizeof(block)) ? state
+                                                                     : User::SyscallErrorBadAddress;
 }
 
 // The registers exist while the thread holds on its way back to user mode, which can lag the
@@ -2974,8 +3059,8 @@ uint64_t TraceSyscall(void* context, uint64_t request, uint64_t process_id, uint
         return User::SyscallErrorInvalidArgument;
     }
     ProcessPin pin;
-    ProcessRecord* child = pin.Acquire(process_id, caller->id);
-    if (child == nullptr)
+    ProcessRecord* child = pin.Acquire(process_id);
+    if (child == nullptr || child == caller)
     {
         return User::SyscallErrorNotChild;
     }
@@ -2986,9 +3071,15 @@ uint64_t TraceSyscall(void* context, uint64_t request, uint64_t process_id, uint
     case User::TraceRequest::Detach:
         return TraceResume(caller, child, true, 0);
     case User::TraceRequest::Continue:
-        return TraceResume(caller, child, false, block.value);
+        return TraceResume(caller, child, false, block.value, false, block.thread,
+                           (block.address & User::TraceOnlyThread) != 0);
     case User::TraceRequest::Step:
-        return TraceResume(caller, child, false, block.value, true, block.thread);
+        return TraceResume(caller, child, false, block.value, true, block.thread,
+                           (block.address & User::TraceOnlyThread) != 0);
+    case User::TraceRequest::Threads:
+        return TraceThreadsRequest(caller, child, block);
+    case User::TraceRequest::Status:
+        return TraceStatusRequest(caller, child, block_address, block);
     case User::TraceRequest::ImageBase:
         return TraceImageBase(caller, child);
     case User::TraceRequest::GetRegisters:
@@ -5308,6 +5399,7 @@ void HoldTracedStart(ProcessRecord* process)
         process->trace_start = false;
         SetStoppedLocked(process, true);
         process->stop_signal = User::SignalTrap;
+        process->stop_thread = 1;
         ReportToParentLocked(process, Report::Stopped);
     }
     HoldWhileStopped(&process->program.execution_context, nullptr);
@@ -5339,6 +5431,23 @@ uint64_t RunProcess(void* context)
         Console::Terminal(console)->ReleaseSettings(process->id);
     }
     PseudoTerminals::ReleaseSettings(process->id);
+    {
+        // A tracee that is not a child has no parent to kill it with this process.
+        Sync::SpinLockGuard guard(process_lock);
+        for (ProcessRecord* candidate = process_list; candidate != nullptr;
+             candidate = candidate->next)
+        {
+            if (candidate->tracer == process->id && candidate->parent != process->id)
+            {
+                candidate->tracer = 0;
+                if (candidate->stopped)
+                {
+                    SetStoppedLocked(candidate, false);
+                    Scheduler::WakeAll(candidate->resumed);
+                }
+            }
+        }
+    }
     for (;;)
     {
         ProcessId child = 0;
@@ -6461,6 +6570,7 @@ bool TraceTrap(UserExecutionContext* context)
     {
         SetStoppedLocked(process, true);
         process->stop_signal = User::SignalTrap;
+        process->stop_thread = context->thread_id;
         ReportToParentLocked(process, Report::Stopped);
     }
     return true;

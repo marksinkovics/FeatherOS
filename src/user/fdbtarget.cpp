@@ -1,4 +1,7 @@
+#include <pthread.h>
 #include <stdio.h>
+#include <string.h>
+#include <unistd.h>
 
 // A program for fdb's smoke tests: a chain of calls with frame pointers, built with -g -O0 so the
 // source-level commands have locals, a struct and an array to show. The smoke tests find their
@@ -41,8 +44,44 @@ extern "C"
     }
 }
 
-int main()
+namespace
 {
+
+void* HoldWorker(void*)
+{
+    for (;;)
+    {
+        fdbtarget_outer(5);
+        usleep(20000);
+    }
+}
+
+// Runs the call chain on two threads until it is killed, for the attach and thread tests.
+int Hold()
+{
+    printf("fdbtarget: pid %d\n", static_cast<int>(getpid()));
+    pthread_t worker;
+    if (pthread_create(&worker, nullptr, HoldWorker, nullptr) != 0)
+    {
+        return 1;
+    }
+    printf("fdbtarget: holding\n");
+    fflush(stdout);
+    for (;;)
+    {
+        fdbtarget_outer(3);
+        usleep(20000);
+    }
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    if (argc > 1 && strcmp(argv[1], "hold") == 0)
+    {
+        return Hold();
+    }
     const int result = fdbtarget_outer(3);
     printf("fdbtarget: result %d\n", result);
     return result;
