@@ -13,6 +13,12 @@ case "$MODE" in
 esac
 
 WORK=/opt/work
+# sudo starts programs with PATH=/bin:/sbin:/system only; the stick's tools live in /opt.
+case ":$PATH:" in
+    *:/opt/bin:*) ;;
+    *) PATH=$PATH:/opt/dev:/opt/bin ;;
+esac
+export PATH
 REPORT=$WORK/validate-report.txt
 # Control files and scratch go to the RAM root: every write to the stick's ext4 costs a journal commit.
 if [ -w /tmp ]; then
@@ -136,12 +142,13 @@ needs() {
     command -v "$1" >/dev/null 2>&1
 }
 
-dmesg_text() {
-    dmesg 2>/dev/null
+# Reads the file itself: dmesg through a pipe takes a task switch per block on slow hardware.
+kmsg_grep() {
+    grep "$@" /proc/kmsg 2>/dev/null
 }
 
 c_memory() {
-    line=$(dmesg_text | grep "usable RAM" | tail -n 1)
+    line=$(kmsg_grep "usable RAM" | tail -n 1)
     if [ -n "$line" ]; then
         DETAIL=${line#*usable RAM: }
         echo "$line"
@@ -158,9 +165,9 @@ c_memory() {
 }
 
 c_xhci() {
-    lines=$(dmesg_text | grep -i -e xhci -e "USB: interrupts")
+    lines=$(kmsg_grep -i -e xhci -e "USB: interrupts")
     if [ -z "$lines" ]; then
-        echo "no xhci line in dmesg (dmesg may need uid 0: sudo validate)"
+        echo "no xhci line in dmesg (/proc/kmsg needs uid 0: sudo validate)"
         return 77
     fi
     echo "$lines"
@@ -178,6 +185,9 @@ c_opt() {
 
 c_tools() {
     missing=
+    if ! grep " /opt " /proc/mounts >/dev/null 2>&1; then
+        echo "/opt is not mounted: make, ninja, cmake, git, cc, c++, ssh live there"
+    fi
     for tool in $TOOLS; do
         if command -v "$tool"; then
             :
@@ -297,7 +307,10 @@ EOF
 }
 
 c_cc_version() {
-    cc --version | head -n 1
+    text=$(cc --version 2>&1)
+    status=$?
+    echo "$text" | head -n 1
+    return $status
 }
 
 # One tiny file, no #include: the compiler starts and reads its own binary, but no headers or libraries.

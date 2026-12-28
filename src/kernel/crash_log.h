@@ -37,7 +37,7 @@ void Add(const Record& record);
 uint64_t Total();
 // The newest record first, NUL-terminated, whole blocks only; returns the length.
 size_t Format(char* buffer, size_t capacity);
-// Forgets everything; for tests.
+// Forgets everything; for tests and for the boot self-tests' deliberate faults.
 void Reset();
 
 } // namespace FeatherOS::CrashLog

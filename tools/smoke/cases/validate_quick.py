@@ -75,7 +75,9 @@ class UsbStickValidateQuick(UsbStickDevPerf):
     def Script(self, session):
         lines = [
             "sleep 2",
-            os.environ.get("VALIDATE_COMMAND", "/opt/work/validate quick"),
+            os.environ.get(
+                "VALIDATE_COMMAND", "sudo /opt/work/validate quick"
+            ),
             "cat /opt/work/validate-report.txt",
             f"echo {DEV_DONE}",
             "",
@@ -105,6 +107,8 @@ class UsbStickValidateQuick(UsbStickDevPerf):
                 return f"{word} {name}{result.limit_note}"
         if "validate: " not in text or ", 0 failed" not in text:
             return f"validate quick reported a failure{result.limit_note}"
+        if "PATH=/bin:/sbin:/system:/opt/dev:/opt/bin" not in text:
+            return f"validate did not add /opt to PATH{result.limit_note}"
         report = text.split("cat /opt/work/validate-report.txt", 1)[-1]
         if report.count("\n=== ") < len(starts) or "\nPASS " not in report:
             return f"the report file lacks steps{result.limit_note}"

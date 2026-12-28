@@ -12,6 +12,7 @@
 #endif
 #include "kernel/boot_options.h"
 #include "kernel/console.h"
+#include "kernel/crash_log.h"
 #include "kernel/display/display.h"
 #include "kernel/elf/elf_loader.h"
 #include "kernel/files.h"
@@ -907,6 +908,9 @@ void StartNetwork(KLogger& logger, const BootInfo& boot_info)
         KernelTest::StartConsoleReports();
     }
 #endif
+
+    // The boot self-tests fault a user program on purpose; /proc/crashes lists real programs only.
+    CrashLog::Reset();
 
     // init starts and supervises the services in /etc/init.conf; restart it if it ever exits.
     bool restarting = false;

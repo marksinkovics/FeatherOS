@@ -1,6 +1,8 @@
 #include "command_line.h"
 
+#include <fcntl.h>
 #include <stdio.h>
+#include <unistd.h>
 
 constexpr char Help[] = "usage: dmesg\n"
                         "Prints the kernel log, as far back as its 64 KiB ring reaches: the lines\n"
@@ -19,22 +21,32 @@ int main(int argc, char** argv)
         puts("usage: dmesg");
         return 1;
     }
-    FILE* file = fopen("/proc/kmsg", "r");
-    if (file == nullptr)
+    const int descriptor = open("/proc/kmsg", O_RDONLY);
+    if (descriptor < 0)
     {
         puts("dmesg: cannot open /proc/kmsg");
         return 1;
     }
-    for (int character; (character = fgetc(file)) != EOF;)
+    // Whole blocks: stdout is line buffered, and a write per line into a pipe costs a task switch
+    // each.
+    char block[4096];
+    ssize_t count;
+    while ((count = read(descriptor, block, sizeof(block))) > 0)
     {
-        if (putchar(character) == EOF)
+        ssize_t done = 0;
+        while (done < count)
         {
-            break;
+            const ssize_t written = write(1, block + done, static_cast<size_t>(count - done));
+            if (written <= 0)
+            {
+                close(descriptor);
+                return 1;
+            }
+            done += written;
         }
     }
-    const bool failed = ferror(file) != 0;
-    fclose(file);
-    if (failed)
+    close(descriptor);
+    if (count < 0)
     {
         puts("dmesg: read failed");
         return 1;
