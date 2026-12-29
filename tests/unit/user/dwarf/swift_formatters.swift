@@ -54,3 +54,26 @@ public var gDerived = Derived()
 public var gColor = Color.red
 public var gReply = Reply.none
 public var gColors: [Color] = []
+
+public struct Pair2<A, B> { var first: A; var second: B }
+public struct Wrap<T> { var items: [T]; var maybe: T?; var count: Int }
+public struct Nest<T> { var inner: Pair<T>; var tag: Int8 }
+public enum Maybe<T> { case none; case some(T) }
+public class Holder<T>
+{
+    var value: T
+    var count = 0
+    init(_ value: T) { self.value = value }
+}
+
+public var gPair2 = Pair2(first: 1, second: "x")
+public var gPairString = Pair(item: "")
+public var gWrap = Wrap<Int8>(items: [], maybe: nil, count: 0)
+public var gNest = Nest(inner: Pair(item: 0.5), tag: 0)
+public var gMaybe = Maybe<Int>.none
+public var gHolder = Holder(7)
+public var gPairPoint = Pair(item: Point(x: 1, y: 2))
+public var gPairBox = Pair(item: Box())
+public var gNested = Pair(item: Pair(item: 1))
+public var gBase: Base = Derived()
+public var gFn: (Int) -> Int = { $0 }

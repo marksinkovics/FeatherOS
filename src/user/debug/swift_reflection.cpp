@@ -13,6 +13,7 @@ namespace
 
 constexpr size_t MaximumTypes = 4096;
 constexpr uint32_t MaximumFields = 256;
+constexpr size_t MaximumArguments = 8;
 constexpr size_t MaximumDescriptors = 1 << 16;
 constexpr int MaximumDepth = 12;
 constexpr uint64_t MaximumObject = 1 << 16;
@@ -154,6 +155,17 @@ struct SwiftReflection::Parser
     std::vector<uint64_t> refs;
     size_t at = 0;
     size_t next_ref = 0;
+    const std::vector<Resolved>* bindings = nullptr;
+    // Mangling substitutions: identifiers and entities, in the order the mangler added them.
+    struct Sub
+    {
+        std::string text;
+        bool identifier = false;
+        bool bound = false;
+        uint64_t context = 0;
+        Resolved resolved;
+    };
+    std::vector<Sub> subs;
 
     bool More() const
     {
@@ -346,8 +358,12 @@ SwiftReflection::Resolved SwiftReflection::Generic(const DwarfInfo& dwarf, Parse
         resolved.text += arg.text;
     }
     resolved.text += 'G';
+    Parser::Sub bound;
+    bound.bound = true;
     if (auto found = shells_.find(resolved.text); found != shells_.end())
     {
+        bound.resolved = found->second;
+        parser->subs.push_back(bound);
         return found->second;
     }
     resolved.size = 8;
@@ -373,6 +389,8 @@ SwiftReflection::Resolved SwiftReflection::Generic(const DwarfInfo& dwarf, Parse
     }
     resolved.id = Add(dwarf, std::move(type), &resolved.issue);
     shells_[resolved.text] = resolved;
+    bound.resolved = resolved;
+    parser->subs.push_back(bound);
     return resolved;
 }
 
@@ -402,13 +420,43 @@ SwiftReflection::Resolved SwiftReflection::Atom(const DwarfInfo& dwarf, Parser* 
                 return Builtin(dwarf, core);
             }
         }
-        const Nominal& nominal = Context(dwarf, context);
-        resolved = nominal.self;
-        if (resolved.issue.empty() && parser->Peek() == 'y')
+        return Instance(dwarf, parser, depth, context);
+    }
+    if (first == 'x' || (first == 'q' && parser->Peek(1) != 'd'))
+    {
+        size_t index = 0;
+        ++parser->at;
+        if (first == 'q')
         {
-            resolved.issue = "unsupported: generic " + nominal.name;
+            size_t number = 0;
+            while (parser->Peek() >= '0' && parser->Peek() <= '9')
+            {
+                number = number * 10 + static_cast<size_t>(parser->Peek() - '0');
+                ++parser->at;
+                if (number > MaximumFields)
+                {
+                    resolved.issue = Invalid;
+                    return resolved;
+                }
+            }
+            if (!parser->Eat('_'))
+            {
+                resolved.issue = "unsupported: " + Readable(parser->text);
+                return resolved;
+            }
+            index = number + 1;
         }
-        return resolved;
+        if (parser->bindings == nullptr || index >= parser->bindings->size())
+        {
+            resolved.issue = "unsupported: generic parameter";
+            return resolved;
+        }
+        return (*parser->bindings)[index];
+    }
+    if ((first >= '0' && first <= '9') ||
+        (first == 'A' && parser->Peek(1) >= 'A' && parser->Peek(1) <= 'Z'))
+    {
+        return Named(dwarf, parser, depth);
     }
     if (first == 'S' && parser->Peek(1) != 0)
     {
@@ -451,7 +499,15 @@ SwiftReflection::Resolved SwiftReflection::Atom(const DwarfInfo& dwarf, Parser* 
         }
         const std::string text = parser->text.substr(parser->at, digits + length + 1);
         parser->at += text.size();
-        return Builtin(dwarf, text);
+        Parser::Sub name;
+        name.text = text.substr(1, digits - 1 + length);
+        name.identifier = true;
+        parser->subs.push_back(name);
+        Parser::Sub entity;
+        entity.text = text;
+        entity.resolved = Builtin(dwarf, text);
+        parser->subs.push_back(entity);
+        return entity.resolved;
     }
     resolved.issue = "unsupported: " + Readable(parser->text.substr(parser->at));
     return resolved;
@@ -464,16 +520,143 @@ SwiftReflection::Resolved SwiftReflection::Single(const DwarfInfo& dwarf, Parser
     {
         parser->at += 2;
         resolved = Wrap(dwarf, resolved);
+        Parser::Sub bound;
+        bound.bound = true;
+        bound.resolved = resolved;
+        parser->subs.push_back(bound);
     }
     return resolved;
 }
 
+SwiftReflection::Resolved SwiftReflection::Instance(const DwarfInfo& dwarf, Parser* parser,
+                                                    int depth, uint64_t context)
+{
+    std::vector<Resolved> args;
+    Resolved failed;
+    if (parser->Peek() != 'y')
+    {
+        return Context(dwarf, context, args).self;
+    }
+    if (!Arguments(dwarf, parser, depth + 1, &args, &failed.issue))
+    {
+        return failed.issue.empty() ? Context(dwarf, context, {}).self : failed;
+    }
+    Parser::Sub bound;
+    bound.bound = true;
+    bound.resolved = Context(dwarf, context, args).self;
+    parser->subs.push_back(bound);
+    return bound.resolved;
+}
+
+SwiftReflection::Resolved SwiftReflection::Named(const DwarfInfo& dwarf, Parser* parser, int depth)
+{
+    Resolved failed;
+    std::string chain;
+    for (int part = 0; part < MaximumDepth; ++part)
+    {
+        const char letter = parser->Peek();
+        if (letter == 'A' && parser->Peek(1) >= 'A' && parser->Peek(1) <= 'Z')
+        {
+            const size_t index = static_cast<size_t>(parser->Peek(1) - 'A');
+            parser->at += 2;
+            if (index >= parser->subs.size())
+            {
+                failed.issue = "unsupported: substitution";
+                return failed;
+            }
+            const Parser::Sub sub = parser->subs[index];
+            if (sub.identifier)
+            {
+                chain += sub.text;
+                continue;
+            }
+            if (sub.bound || !chain.empty())
+            {
+                return sub.resolved;
+            }
+            return Instance(dwarf, parser, depth, sub.context);
+        }
+        if (letter >= '0' && letter <= '9')
+        {
+            size_t length = 0;
+            size_t at = parser->at;
+            while (at < parser->text.size() && parser->text[at] >= '0' && parser->text[at] <= '9')
+            {
+                length = length * 10 + static_cast<size_t>(parser->text[at] - '0');
+                ++at;
+                if (length > MaximumName)
+                {
+                    failed.issue = Invalid;
+                    return failed;
+                }
+            }
+            if (at + length > parser->text.size())
+            {
+                failed.issue = Invalid;
+                return failed;
+            }
+            Parser::Sub name;
+            name.text = parser->text.substr(parser->at, at + length - parser->at);
+            name.identifier = true;
+            chain += name.text;
+            parser->subs.push_back(name);
+            parser->at = at + length;
+            continue;
+        }
+        if (letter == 'C' || letter == 'V' || letter == 'O')
+        {
+            ++parser->at;
+            chain += letter;
+            Index(dwarf);
+            auto found = contexts_.find(chain);
+            if (found == contexts_.end())
+            {
+                failed.issue = "unsupported: " + Readable(chain);
+                return failed;
+            }
+            Parser::Sub entity;
+            entity.text = chain;
+            entity.context = found->second;
+            parser->subs.push_back(entity);
+            return Instance(dwarf, parser, depth, found->second);
+        }
+        break;
+    }
+    failed.issue = "unsupported: " + Readable(parser->text.substr(parser->at));
+    return failed;
+}
+
+bool SwiftReflection::Arguments(const DwarfInfo& dwarf, Parser* parser, int depth,
+                                std::vector<Resolved>* args, std::string* issue)
+{
+    if (!parser->Eat('y'))
+    {
+        *issue = "unsupported: " + Readable(parser->text);
+        return false;
+    }
+    while (!parser->Eat('G'))
+    {
+        if (args->size() >= MaximumArguments || !parser->More())
+        {
+            *issue = "unsupported: " + Readable(parser->text);
+            return false;
+        }
+        args->push_back(Sequence(dwarf, parser, depth, false));
+        if (!args->back().issue.empty())
+        {
+            *issue = args->back().issue;
+            return false;
+        }
+    }
+    return !args->empty();
+}
+
 SwiftReflection::Resolved SwiftReflection::Sequence(const DwarfInfo& dwarf, Parser* parser,
-                                                    int depth)
+                                                    int depth, bool labels)
 {
     Resolved first = Single(dwarf, parser, depth);
     const char next = parser->Peek();
-    if (!first.issue.empty() || (next != '_' && !(next >= '0' && next <= '9')))
+    if (!first.issue.empty() || (next != '_' && !(labels && next >= '0' && next <= '9')))
     {
         return first;
     }
@@ -549,10 +732,12 @@ SwiftReflection::Resolved SwiftReflection::Sequence(const DwarfInfo& dwarf, Pars
     return resolved;
 }
 
-SwiftReflection::Resolved SwiftReflection::FromMangled(const DwarfInfo& dwarf, uint64_t address)
+SwiftReflection::Resolved SwiftReflection::FromMangled(const DwarfInfo& dwarf, uint64_t address,
+                                                       const std::vector<Resolved>& bindings)
 {
     Resolved resolved;
     Parser parser;
+    parser.bindings = &bindings;
     for (uint64_t at = address; parser.text.size() < MaximumMangled;)
     {
         const uint8_t* byte = dwarf.ImageAt(at, 1);
@@ -626,7 +811,7 @@ void SwiftReflection::LayOutStruct(const DwarfInfo& dwarf, Nominal* nominal, uin
             nominal->self.issue = Invalid;
             return;
         }
-        const Resolved type = FromMangled(dwarf, type_at);
+        const Resolved type = FromMangled(dwarf, type_at, nominal->args);
         if (!type.issue.empty())
         {
             nominal->self.issue = type.issue;
@@ -669,7 +854,7 @@ void SwiftReflection::LayOutEnum(const DwarfInfo& dwarf, Nominal* nominal, uint6
         }
         if (type_at != 0)
         {
-            payload = FromMangled(dwarf, type_at);
+            payload = FromMangled(dwarf, type_at, nominal->args);
             if ((flags & 1) != 0 || !payload.issue.empty())
             {
                 nominal->self.issue =
@@ -698,9 +883,15 @@ void SwiftReflection::LayOutEnum(const DwarfInfo& dwarf, Nominal* nominal, uint6
     nominal->self.size = (count == 1 || payload.inhabitants) ? payload.size : payload.size + 1;
 }
 
-SwiftReflection::Nominal& SwiftReflection::Context(const DwarfInfo& dwarf, uint64_t context)
+SwiftReflection::Nominal& SwiftReflection::Context(const DwarfInfo& dwarf, uint64_t context,
+                                                   const std::vector<Resolved>& args)
 {
-    auto [found, inserted] = nominals_.try_emplace(context);
+    std::string argument_text;
+    for (const Resolved& arg : args)
+    {
+        argument_text += arg.text;
+    }
+    auto [found, inserted] = nominals_.try_emplace({context, argument_text});
     Nominal& nominal = found->second;
     if (nominal.state == Nominal::State::Busy)
     {
@@ -711,6 +902,7 @@ SwiftReflection::Nominal& SwiftReflection::Context(const DwarfInfo& dwarf, uint6
         return nominal;
     }
     nominal.state = Nominal::State::Busy;
+    nominal.args = args;
     Index(dwarf);
     auto fail = [&](const std::string& issue) -> Nominal&
     {
@@ -735,7 +927,7 @@ SwiftReflection::Nominal& SwiftReflection::Context(const DwarfInfo& dwarf, uint6
     {
         return fail("unsupported: " + nominal.name);
     }
-    if ((flags & GenericFlag) != 0)
+    if (((flags & GenericFlag) != 0) == args.empty())
     {
         return fail("unsupported: generic " + nominal.name);
     }
@@ -746,10 +938,14 @@ SwiftReflection::Nominal& SwiftReflection::Context(const DwarfInfo& dwarf, uint6
     }
     nominal.descriptor = fields->second;
     nominal.self.text = nominal.core;
+    if (!args.empty())
+    {
+        nominal.self.text += "y" + argument_text + "G";
+    }
     TypeInfo type;
     type.kind = Kind::Struct;
     type.name = nominal.name;
-    type.linkage = "$s" + nominal.core + "D";
+    type.linkage = "$s" + nominal.self.text + "D";
     if (nominal.letter == 'V')
     {
         LayOutStruct(dwarf, &nominal, nominal.descriptor);
@@ -768,7 +964,7 @@ SwiftReflection::Nominal& SwiftReflection::Context(const DwarfInfo& dwarf, uint6
         object.name = nominal.name;
         object.lazy = true;
         nominal.object = Add(dwarf, std::move(object), &nominal.self.issue);
-        objects_[nominal.object] = nominal.core;
+        objects_[nominal.object] = ObjectKey{context, args};
     }
     nominal.state = Nominal::State::Done;
     if (!nominal.self.issue.empty())
@@ -832,7 +1028,7 @@ bool SwiftReflection::ApplyTuple(const DwarfInfo& dwarf, const std::string& core
 
 void SwiftReflection::Complete(const DwarfInfo& dwarf, TypeInfo* type)
 {
-    const std::string& link = type->linkage;
+    const std::string& link = type->linkage.empty() ? type->name : type->linkage;
     if (type->kind != Kind::Struct || !type->members.empty() || link.size() < 5 ||
         link.compare(0, 2, "$s") != 0 || link.back() != 'D')
     {
@@ -843,13 +1039,41 @@ void SwiftReflection::Complete(const DwarfInfo& dwarf, TypeInfo* type)
     auto context = contexts_.find(core);
     if (context == contexts_.end())
     {
+        if (core[0] >= '0' && core[0] <= '9')
+        {
+            Parser parser;
+            parser.text = core;
+            const Resolved named = Sequence(dwarf, &parser, 0);
+            const TypeInfo* shell =
+                named.issue.empty() && !parser.More() ? dwarf.Type(named.id) : nullptr;
+            if (shell == nullptr)
+            {
+                type->issue = named.issue.empty() ? "unsupported: " + Readable(link) : named.issue;
+                return;
+            }
+            if (type->size != 0 && shell->issue.empty() && shell->object == 0 &&
+                type->size != shell->size)
+            {
+                type->issue = "unsupported: layout";
+                return;
+            }
+            type->linkage = link;
+            type->size = shell->size;
+            type->name = shell->name;
+            type->members = shell->members;
+            type->swift_enum = shell->swift_enum;
+            type->cases = shell->cases;
+            type->object = shell->object;
+            type->issue = shell->issue;
+            return;
+        }
         if (core.back() == 't' && core.find('_') != std::string::npos)
         {
             ApplyTuple(dwarf, core, type);
         }
         return;
     }
-    const Nominal& nominal = Context(dwarf, context->second);
+    const Nominal& nominal = Context(dwarf, context->second, {});
     if (nominal.self.issue.empty() && type->size != 0 && nominal.letter != 'C' &&
         type->size != nominal.self.size)
     {
@@ -859,17 +1083,11 @@ void SwiftReflection::Complete(const DwarfInfo& dwarf, TypeInfo* type)
     Apply(dwarf, nominal, type);
 }
 
-bool SwiftReflection::LayOutObject(const DwarfInfo& dwarf, const std::string& core,
+bool SwiftReflection::LayOutObject(const DwarfInfo& dwarf, const ObjectKey& key,
                                    std::vector<Field>* members, uint64_t* size, std::string* issue)
 {
-    auto start = contexts_.find(core);
     std::vector<uint64_t> chain;
-    if (start == contexts_.end())
-    {
-        *issue = Invalid;
-        return false;
-    }
-    uint64_t context = start->second;
+    uint64_t context = key.context;
     while (context != 0)
     {
         auto fields = descriptors_.find(context);
@@ -921,7 +1139,7 @@ bool SwiftReflection::LayOutObject(const DwarfInfo& dwarf, const std::string& co
                 *issue = Invalid;
                 return false;
             }
-            const Resolved type = FromMangled(dwarf, type_at);
+            const Resolved type = FromMangled(dwarf, type_at, key.args);
             if (!type.issue.empty())
             {
                 *issue = type.issue;
@@ -943,13 +1161,41 @@ bool SwiftReflection::LayOutObject(const DwarfInfo& dwarf, const std::string& co
     return true;
 }
 
+uint64_t SwiftReflection::ContextOf(const DwarfInfo& dwarf, const std::string& core)
+{
+    Index(dwarf);
+    auto found = contexts_.find(core);
+    return found == contexts_.end() ? 0 : found->second;
+}
+
+uint64_t SwiftReflection::DynamicClass(const DwarfInfo& dwarf, uint64_t descriptor,
+                                       std::string* name)
+{
+    Index(dwarf);
+    uint32_t flags;
+    if (descriptors_.find(descriptor) == descriptors_.end() ||
+        !ReadU32(dwarf, descriptor, &flags) || (flags & KindMask) != KindClass ||
+        (flags & GenericFlag) != 0)
+    {
+        return 0;
+    }
+    const Nominal& nominal = Context(dwarf, descriptor, {});
+    if (nominal.letter != 'C' || !nominal.self.issue.empty())
+    {
+        return 0;
+    }
+    *name = nominal.name;
+    return nominal.object;
+}
+
 void SwiftReflection::FillObject(const DwarfInfo& dwarf, uint64_t id, TypeInfo* type)
 {
     type->lazy = false;
-    auto core = objects_.find(id);
+    auto object = objects_.find(id);
     std::vector<Field> members;
     uint64_t size = 0;
-    if (core == objects_.end() || !LayOutObject(dwarf, core->second, &members, &size, &type->issue))
+    if (object == objects_.end() ||
+        !LayOutObject(dwarf, object->second, &members, &size, &type->issue))
     {
         if (type->issue.empty())
         {

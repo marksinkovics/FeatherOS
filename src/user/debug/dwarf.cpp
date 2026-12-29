@@ -1732,6 +1732,16 @@ const uint8_t* DwarfInfo::ImageAt(uint64_t address, uint64_t size) const
     return nullptr;
 }
 
+uint64_t DwarfInfo::SwiftDynamicClass(uint64_t descriptor, std::string* name) const
+{
+    return swift_.DynamicClass(*this, descriptor, name);
+}
+
+uint64_t DwarfInfo::SwiftContext(const std::string& core) const
+{
+    return swift_.ContextOf(*this, core);
+}
+
 const TypeInfo* DwarfInfo::Type(uint64_t id) const
 {
     if (id == 0)
@@ -1766,6 +1776,19 @@ const TypeInfo* DwarfInfo::Type(uint64_t id) const
     else
     {
         swift_.Complete(*this, &type);
+        if (type.linkage.empty() && type.members.size() == 1 && type.members[0].name.empty() &&
+            type.members[0].offset == 0)
+        {
+            const TypeInfo* inner = Type(type.members[0].type);
+            if (inner != nullptr && inner->kind == TypeInfo::Kind::Struct &&
+                inner->linkage.compare(0, 2, "$s") == 0 &&
+                (!inner->members.empty() || inner->swift_enum || inner->object != 0))
+            {
+                const uint64_t size = type.size;
+                type = *inner;
+                type.size = size != 0 ? size : inner->size;
+            }
+        }
     }
     return &(types_[id] = std::move(type));
 }

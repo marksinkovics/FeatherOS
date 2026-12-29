@@ -15,6 +15,9 @@ using Kind = TypeInfo::Kind;
 constexpr size_t TreePayload = 32;
 constexpr size_t HashPayload = 16;
 constexpr int ClimbLimit = 128;
+constexpr size_t MaximumClassPreview = 4;
+// Offset of the context descriptor pointer in a Swift class's metadata (no Objective-C fields).
+constexpr uint64_t ClassDescription = 40;
 
 enum class Plan
 {
@@ -480,9 +483,25 @@ uint64_t SwiftStride(uint64_t size)
     return (size + align - 1) / align * align;
 }
 
+std::string DescribeClosure(const Scope& scope, const uint8_t* data, size_t size)
+{
+    const uint64_t function = Load(data, size, 0);
+    std::string symbol = scope.context != nullptr ? scope.context->Describe(function) : "";
+    return "closure {fn " + (symbol.empty() ? Hex(function) : symbol) + ", context " +
+           Hex(Load(data, size, 8)) + "}";
+}
+
 Described DescribeSwiftOptional(const Scope& scope, const SwiftType& swift, const uint8_t* data,
                                 size_t size)
 {
+    if (swift.info->template_args.empty() && size == 16 &&
+        Mangled(*swift.info).find("Ieg") != std::string::npos)
+    {
+        Described closure;
+        closure.value.summary =
+            Load(data, size, 0) == 0 ? "nil" : "some {" + DescribeClosure(scope, data, size) + "}";
+        return closure;
+    }
     if (swift.info->template_args.empty())
     {
         Described unknown;
@@ -496,6 +515,13 @@ Described DescribeSwiftOptional(const Scope& scope, const SwiftType& swift, cons
         const TypeInfo* stripped = StructOf(scope, payload_type);
         return stripped != nullptr ? ClassifySwift(scope, *stripped) : SwiftType{};
     }();
+    if (inner.kind == SwiftKind::Closure && size == 16)
+    {
+        Described closure;
+        closure.value.summary =
+            Load(data, size, 0) == 0 ? "nil" : "some {" + DescribeClosure(scope, data, size) + "}";
+        return closure;
+    }
     bool none = false;
     if (payload == 0 || payload > size)
     {
@@ -673,24 +699,56 @@ Described DescribeSwiftEnum(const Scope& scope, const TypeInfo& info, const uint
     return described;
 }
 
+uint64_t DynamicObject(const Scope& scope, uint64_t static_object, uint64_t pointer,
+                       std::string* name)
+{
+    uint64_t isa = 0;
+    uint64_t description = 0;
+    if (pointer != 0 && scope.context != nullptr && ReadWord(scope, pointer, &isa) && isa != 0 &&
+        ReadWord(scope, isa + ClassDescription, &description) && description >= scope.base)
+    {
+        std::string dynamic_name;
+        const uint64_t dynamic =
+            scope.dwarf->SwiftDynamicClass(description - scope.base, &dynamic_name);
+        if (dynamic != 0)
+        {
+            if (name != nullptr)
+            {
+                *name = dynamic_name;
+            }
+            return dynamic;
+        }
+    }
+    return static_object;
+}
+
 Described DescribeSwiftClass(const Scope& scope, const TypeInfo& info, const uint8_t* data,
                              size_t size)
 {
     Described described;
-    const TypeInfo* object = scope.dwarf->Type(info.object);
+    const uint64_t pointer = Load(data, size, 0);
+    std::string name = info.name;
+    const uint64_t object_id = DynamicObject(scope, info.object, pointer, &name);
+    const TypeInfo* object = scope.dwarf->Type(object_id);
     if (object == nullptr || !object->issue.empty())
     {
         described.value.summary = object == nullptr ? "<invalid>" : object->issue;
         return described;
     }
-    const uint64_t pointer = Load(data, size, 0);
-    described.value.summary = info.name + " " + Hex(pointer);
+    described.value.summary = name + " " + Hex(pointer);
     if (pointer != 0 && !object->members.empty())
     {
         described.plan = Plan::Object;
-        described.node_type = info.object;
+        described.node_type = object_id;
         described.head = pointer;
         described.value.count = object->members.size();
+        const size_t shown = std::min(object->members.size(), MaximumClassPreview);
+        for (size_t index = 0; index < shown; ++index)
+        {
+            const Member& member = object->members[index];
+            described.value.fields.push_back({member.name, member.type, pointer + member.offset});
+        }
+        described.value.more_fields = object->members.size() > shown;
     }
     return described;
 }
@@ -765,7 +823,8 @@ Described DescribeSwift(const Scope& scope, const TypeInfo& type, const uint8_t*
             swift.info->issue.empty() ? "unsupported: tuple" : swift.info->issue;
         return described;
     case SwiftKind::Closure:
-        described.value.summary = "unsupported: closure";
+        described.value.summary =
+            size == 16 ? DescribeClosure(scope, data, size) : "unsupported: closure";
         return described;
     case SwiftKind::Protocol:
         described.value.summary = "unsupported: existential";
@@ -895,6 +954,11 @@ bool TreeNext(const Scope& scope, const Described& described, uint64_t* node)
 }
 
 } // namespace
+
+uint64_t SwiftObjectType(const Scope& scope, uint64_t static_object, uint64_t pointer)
+{
+    return DynamicObject(scope, static_object, pointer, nullptr);
+}
 
 bool IsLibraryType(const TypeInfo& type)
 {

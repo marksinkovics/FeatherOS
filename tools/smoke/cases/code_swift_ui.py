@@ -7,7 +7,6 @@ from smoke.boot import PANIC_MARKER
 from smoke.cases import toolchain_disk
 from smoke.cases.base import Case
 from smoke.cases.code_debug import _watch
-from smoke.cases.code_editor import Echoed
 from smoke.cases.swiftemb import TRIPLE, SwiftToolchain
 from smoke.script import Lines
 
@@ -15,9 +14,22 @@ TOOLS = Path(__file__).resolve().parents[2]
 VERSION = "code-swift-ui-disk-v1"
 SOURCE = TOOLS / "usb_projects" / "hello-ui-swift"
 PROJECT = "/opt/work/hello-ui-swift"
-SCRIPT_PATH = "/tmp/code-swift-ui"
+SCRIPT_PATH = "/opt/work/code-swift-ui.script"
 # "LINE<tab>FILE", LINE counted from 0: main.swift line 29, run at startup.
 BREAKPOINTS = "28\tmain.swift\n"
+
+
+def _forget(*rows):
+    return tuple(
+        step
+        for row in rows
+        for step in (
+            f"click ListItem '{row}' --window code",
+            "click Button Remove --window code",
+        )
+    )
+
+
 SCRIPT = (
     "wait TextArea Code --window code --timeout 600000",
     "click Button Build --window code",
@@ -40,6 +52,20 @@ SCRIPT = (
     *_watch("probeText"),
     *_watch("probePoint"),
     *_watch("probeBox"),
+    "advance 3000",
+    "dump --window code",
+    *_forget(
+        "+ probeNumbers = count=3 {10, 20, 30}   (const struct {...})",
+        "+ probeMaybe = some {7}   (const struct {...})",
+        '  probeText = "a Swift string stored on the heap"   '
+        "(const struct String)",
+        '+ probePoint = {x = 3, ratio = 1.5, tag = "pt"}   '
+        "(const struct ProbePoint)",
+    ),
+    *_watch("probePair"),
+    *_watch("probeWords"),
+    *_watch("probeBase"),
+    *_watch("probeFn"),
     "advance 3000",
     "dump --window code",
     "advance 40000",
@@ -88,9 +114,22 @@ class CodeSwiftUi(Case):
                 "let probeBox = ProbeBox(); "
                 "let probeNumbers = [10, 20, 30]; "
                 "let probeMaybe: Int? = 7; "
-                'let probeText = "a Swift string stored on the heap"\n',
+                'let probeText = "a Swift string stored on the heap"; '
+                "struct ProbePair<T> { var a: T; var b: T }; "
+                "class ProbeBase { var id = 1 }; "
+                'final class ProbeKid: ProbeBase { var label = "kid" }; '
+                "let probePair = ProbePair(a: 4, b: 9); "
+                'let probeWords = ProbePair(a: "x", b: "y"); '
+                "let probeBase: ProbeBase = ProbeKid(); "
+                "let probeFn: (Int) -> Int = { $0 + 1 }; "
+                'print("probe pair \\(probePair.a) \\(probePair.b) '
+                "id \\(probeBase.id) fn \\(probeFn(1)) "
+                'words \\(probeWords.a)\\(probeWords.b)")\n',
                 1,
             )
+        )
+        (self.staging / "work" / "code-swift-ui.script").write_text(
+            "\n".join(SCRIPT) + "\n"
         )
         (project / ".code").mkdir(exist_ok=True)
         (project / ".code" / "run").write_text("build/hello\n")
@@ -136,7 +175,6 @@ class CodeSwiftUi(Case):
             "sleep 3",
             "chown 1000 /opt/work /opt/work/.swift-module-cache",
             *(f"chown 1000 {PROJECT}{name}" for name in names),
-            *Echoed(SCRIPT_PATH, SCRIPT),
             "compositor --log --dev --start "
             f'"code {PROJECT}/main.swift" '
             f'--start-role tester "uitest --script {SCRIPT_PATH}"',
@@ -164,6 +202,12 @@ class CodeSwiftUi(Case):
             or "ended by signal" in late
         ):
             return f"a user program faulted{result.limit_note}"
+        printed = re.search(
+            r"probe pair (\d+) (\d+) id (\d+) fn (\d+) words (\w)(\w)", text
+        )
+        if printed is None:
+            return f"the program printed no probe line{result.limit_note}"
+        first, second, ident, called, word_a, word_b = printed.groups()
         checks = {
             "the built window": r'Label "Hello from FeatherOS Swift"',
             "the click": r'Label "Clicked 1 times"',
@@ -181,7 +225,27 @@ class CodeSwiftUi(Case):
             "a Swift struct watch": (
                 r'ListItem "[+ -] probePoint = \{x = 3, ratio = 1.5, tag = '
             ),
-            "a Swift class watch": r'ListItem "[+ -] probeBox = ProbeBox 0x',
+            "a Swift class watch": (
+                r'ListItem "[+ -] probeBox = ProbeBox 0x[0-9a-f]+ '
+                r'\{count = 5, title = \\?"box\\?"\}'
+            ),
+            "a generic Int struct watch": (
+                rf'ListItem "[+ -] probePair = '
+                rf"\{{a = {first}, b = {second}\}}"
+            ),
+            "a generic String struct watch": (
+                r'ListItem "[+ -] probeWords = '
+                rf'\{{a = \\?"{word_a}\\?", b = \\?"{word_b}\\?"\}}'
+            ),
+            "a closure watch": (
+                r'ListItem "[+ -]? ?probeFn = '
+                r"closure \{fn [^,]+, context 0x[0-9a-f]+\}"
+            ),
+            "the subclass of a base typed variable": (
+                r'ListItem "[+ -] probeBase = ProbeKid 0x[0-9a-f]+ '
+                rf'\{{id = {ident}, label = \\?"kid\\?"\}}'
+            ),
+            "the closure result": rf"fn {called} words",
             "the script end": rf"^uitest: \[{len(SCRIPT)}\] exit 0",
         }
         missing = [

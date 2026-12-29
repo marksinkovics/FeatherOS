@@ -173,6 +173,9 @@ public:
     uint64_t ArrayOf(uint64_t element, std::vector<uint64_t> dimensions) const;
     // Registers a type that has no DIE (Swift reflection builds these) and returns its id.
     uint64_t AddType(TypeInfo type) const;
+    // The object layout of the Swift class whose context descriptor sits at a link-time address.
+    uint64_t SwiftDynamicClass(uint64_t descriptor, std::string* name) const;
+    uint64_t SwiftContext(const std::string& core) const;
     // The bytes of the image at a link-time address of an allocated section; null when the range
     // does not lie inside one section.
     const uint8_t* ImageAt(uint64_t address, uint64_t size) const;

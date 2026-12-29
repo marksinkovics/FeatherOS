@@ -798,7 +798,8 @@ private:
         {
             uint64_t object = 0;
             memcpy(&object, value.bytes.data(), std::min<size_t>(8, value.bytes.size()));
-            if (!Fetch(scope_, type->object, object, &value, error_))
+            if (!Fetch(scope_, SwiftObjectType(scope_, type->object, object), object, &value,
+                       error_))
             {
                 return false;
             }
@@ -1347,6 +1348,22 @@ std::string FormatLibraryText(const Scope& scope, uint64_t type_id, const TypeIn
     if (!*handled)
     {
         return "";
+    }
+    if (!library.fields.empty() && depth == 0)
+    {
+        std::string text = library.summary + " {";
+        for (size_t index = 0; index < library.fields.size(); ++index)
+        {
+            const LibraryChild& field = library.fields[index];
+            const uint64_t width = scope.dwarf->SizeOf(field.type);
+            std::vector<uint8_t> bytes(width);
+            const bool ok = width != 0 && width <= MaximumPreviewBytes &&
+                            scope.context->ReadMemory(field.address, bytes.data(), width);
+            text += (index != 0 ? ", " : "") + field.name + " = " +
+                    (ok ? FormatAt(scope, field.type, bytes.data(), width, format, false, depth + 1)
+                        : std::string("<invalid>"));
+        }
+        return text + (library.more_fields ? ", ...}" : "}");
     }
     const uint64_t stride =
         library.element_type != 0 ? scope.dwarf->SizeOf(library.element_type) : 0;

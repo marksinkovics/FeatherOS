@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string>
+#include <vector>
 
 namespace FeatherOS::Debug
 {
@@ -30,6 +31,9 @@ struct LibraryValue
     // A single payload inside the value's own bytes (optional): element_address is 0.
     bool payload_inside = false;
     size_t payload_offset = 0;
+    // The first fields of an object, previewed as `name = value` at the top level only.
+    std::vector<LibraryChild> fields;
+    bool more_fields = false;
 };
 
 // Name of the member that selects a synthetic child: `value.__child_<n>`.
@@ -39,6 +43,9 @@ constexpr const char* LibraryChildPrefix = "__child_";
 constexpr size_t MaximumLibraryElements = 1 << 20;
 constexpr size_t MaximumLibraryWalk = 256;
 
+// The object layout of the class an object pointer really points to (read from its metadata),
+// or `static_object` when the metadata does not name an indexed non-generic class.
+uint64_t SwiftObjectType(const Scope& scope, uint64_t static_object, uint64_t pointer);
 // True for the types FormatLibraryValue handles, decided by name only.
 bool IsLibraryType(const TypeInfo& type);
 // False when the type is not one a formatter knows (the generic struct form applies).

@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace FeatherOS::Debug
@@ -31,6 +32,11 @@ public:
     void Complete(const DwarfInfo& dwarf, TypeInfo* type);
     // Reads the members of a class's object layout (TypeInfo::lazy).
     void FillObject(const DwarfInfo& dwarf, uint64_t id, TypeInfo* type);
+    // The object layout of the non-generic class whose context descriptor is at the link-time
+    // address `descriptor`, or 0; `name` receives the class name.
+    uint64_t DynamicClass(const DwarfInfo& dwarf, uint64_t descriptor, std::string* name);
+    // The context descriptor of a nominal type by its core mangled name, or 0.
+    uint64_t ContextOf(const DwarfInfo& dwarf, const std::string& core);
 
 private:
     struct Field
@@ -64,21 +70,32 @@ private:
         Resolved self;
         std::vector<Field> fields;
         std::vector<SwiftCase> cases;
+        std::vector<Resolved> args;
         uint64_t object = 0;
+    };
+    struct ObjectKey
+    {
+        uint64_t context = 0;
+        std::vector<Resolved> args;
     };
     struct Parser;
 
     void Index(const DwarfInfo& dwarf);
     std::string CoreOf(const DwarfInfo& dwarf, uint64_t context, int depth) const;
-    Nominal& Context(const DwarfInfo& dwarf, uint64_t context);
+    Nominal& Context(const DwarfInfo& dwarf, uint64_t context, const std::vector<Resolved>& args);
     void Apply(const DwarfInfo& dwarf, const Nominal& nominal, TypeInfo* type) const;
     void LayOutStruct(const DwarfInfo& dwarf, Nominal* nominal, uint64_t fields);
     void LayOutEnum(const DwarfInfo& dwarf, Nominal* nominal, uint64_t fields);
-    bool LayOutObject(const DwarfInfo& dwarf, const std::string& core, std::vector<Field>* members,
+    bool LayOutObject(const DwarfInfo& dwarf, const ObjectKey& key, std::vector<Field>* members,
                       uint64_t* size, std::string* issue);
-    Resolved FromMangled(const DwarfInfo& dwarf, uint64_t address);
+    Resolved FromMangled(const DwarfInfo& dwarf, uint64_t address,
+                         const std::vector<Resolved>& bindings);
     Resolved Single(const DwarfInfo& dwarf, Parser* parser, int depth);
-    Resolved Sequence(const DwarfInfo& dwarf, Parser* parser, int depth);
+    Resolved Sequence(const DwarfInfo& dwarf, Parser* parser, int depth, bool labels = true);
+    bool Arguments(const DwarfInfo& dwarf, Parser* parser, int depth, std::vector<Resolved>* args,
+                   std::string* issue);
+    Resolved Instance(const DwarfInfo& dwarf, Parser* parser, int depth, uint64_t context);
+    Resolved Named(const DwarfInfo& dwarf, Parser* parser, int depth);
     Resolved Atom(const DwarfInfo& dwarf, Parser* parser, int depth);
     Resolved Generic(const DwarfInfo& dwarf, Parser* parser, int depth, int arguments,
                      const char* kind);
@@ -91,9 +108,9 @@ private:
     // Core mangled name ("7module5NameV") to context descriptor, and context to FieldDescriptor.
     std::map<std::string, uint64_t> contexts_;
     std::map<uint64_t, uint64_t> descriptors_;
-    std::map<uint64_t, Nominal> nominals_;
+    std::map<std::pair<uint64_t, std::string>, Nominal> nominals_;
     std::map<std::string, Resolved> shells_;
-    std::map<uint64_t, std::string> objects_;
+    std::map<uint64_t, ObjectKey> objects_;
     Nominal cycle_;
     size_t types_ = 0;
 };

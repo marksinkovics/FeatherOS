@@ -455,9 +455,13 @@ TEST_CASE("formatters: swift struct, enum and tuple fields", "[formatters][swift
     PokeSmall(rig.memory, rig.Address("gTuple") + 8, "ab");
     CHECK(rig.Print("gTuple") == "{0 = 4, 1 = \"ab\"}");
 
-    CHECK(rig.Print("gClosure").find("unsupported") != std::string::npos);
+    CHECK(rig.Print("gClosure") == "nil");
+    rig.memory.Poke(rig.Address("gClosure"), 0x401000);
+    CHECK(rig.Print("gClosure") == "some {closure {fn 0x401000, context 0x0}}");
+    rig.memory.Poke(rig.Address("gFn"), 0x401000);
+    rig.memory.Poke(rig.Address("gFn") + 8, Heap);
+    CHECK(rig.Print("gFn") == "closure {fn 0x401000, context 0x500000}");
     CHECK(rig.Print("gShape").find("unsupported") != std::string::npos);
-    CHECK(rig.Print("gPair").find("unsupported") != std::string::npos);
 }
 
 TEST_CASE("formatters: swift nested fields, classes and payload enums", "[formatters][swift]")
@@ -483,7 +487,7 @@ TEST_CASE("formatters: swift nested fields, classes and payload enums", "[format
     rig.memory.Poke(object, Heap);
     rig.memory.Poke(Heap + 16, 11);
     PokeSmall(rig.memory, Heap + 24, "lbl");
-    CHECK(rig.Print("gDerived") == "Derived 0x500000");
+    CHECK(rig.Print("gDerived") == "Derived 0x500000 {id = 11, label = \"lbl\", next = nil}");
     CHECK(rig.Expandable("gDerived"));
     CHECK(rig.Print("gDerived.id") == "11");
     CHECK(rig.Print("gDerived.label") == "\"lbl\"");
@@ -491,7 +495,8 @@ TEST_CASE("formatters: swift nested fields, classes and payload enums", "[format
     CHECK(rig.Print("gDerived.next") == "nil");
     rig.memory.Poke(Heap + 40, Heap);
     CHECK(rig.Print("gDerived.next") == "some {Derived 0x500000}");
-    CHECK(rig.Print("gDerived.next.__child_0") == "Derived 0x500000");
+    CHECK(rig.Print("gDerived.next.__child_0") ==
+          "Derived 0x500000 {id = 11, label = \"lbl\", next = some {Derived 0x500000}}");
 
     CHECK(rig.Print("gColor") == "red");
     rig.memory.Poke(rig.Address("gColor"), 2, 1);
@@ -509,6 +514,101 @@ TEST_CASE("formatters: swift nested fields, classes and payload enums", "[format
     CHECK(rig.Print("gReply") == "value {12}");
     rig.memory.Poke(reply + 8, 2, 1);
     CHECK(rig.Print("gReply") == "<invalid>");
+}
+
+TEST_CASE("formatters: swift generic user types", "[formatters][swift]")
+{
+    Rig rig("swift_formatters_x86_64.fixture");
+    CHECK(rig.Print("gPair") == "{item = 0}");
+    rig.memory.Poke(rig.Address("gPair"), 5);
+    CHECK(rig.Print("gPair") == "{item = 5}");
+    CHECK(rig.Print("gPair.item") == "5");
+
+    const uint64_t pair2 = rig.Address("gPair2");
+    rig.memory.Poke(pair2, 3);
+    PokeSmall(rig.memory, pair2 + 8, "ab");
+    CHECK(rig.Print("gPair2") == "{first = 3, second = \"ab\"}");
+
+    PokeSmall(rig.memory, rig.Address("gPairString"), "hi");
+    CHECK(rig.Print("gPairString") == "{item = \"hi\"}");
+
+    const uint64_t wrap = rig.Address("gWrap");
+    rig.memory.Poke(wrap + 8, 7, 1);
+    rig.memory.Poke(wrap + 16, 2);
+    const std::string wrapped = rig.Print("gWrap");
+    INFO(wrapped);
+    CHECK(wrapped.find("maybe = some {7}") != std::string::npos);
+    CHECK(wrapped.find("count = 2") != std::string::npos);
+    CHECK(wrapped.find("items = ") != std::string::npos);
+
+    const uint64_t nest = rig.Address("gNest");
+    const double half = 0.5;
+    uint64_t bits;
+    std::memcpy(&bits, &half, 8);
+    rig.memory.Poke(nest, bits);
+    rig.memory.Poke(nest + 8, 4, 1);
+    CHECK(rig.Print("gNest") == "{inner = {item = 0.5}, tag = 4}");
+    CHECK(rig.Print("gNest.inner.item") == "0.5");
+
+    CHECK(rig.Print("gMaybe") == "some {0}");
+    rig.memory.Poke(rig.Address("gMaybe") + 8, 1, 1);
+    CHECK(rig.Print("gMaybe") == "none");
+    rig.memory.Poke(rig.Address("gMaybe") + 8, 0, 1);
+    rig.memory.Poke(rig.Address("gMaybe"), 9);
+    CHECK(rig.Print("gMaybe") == "some {9}");
+
+    const uint64_t holder = rig.Address("gHolder");
+    rig.memory.Poke(holder, Heap);
+    rig.memory.Poke(Heap + 16, 21);
+    rig.memory.Poke(Heap + 24, 2);
+    CHECK(rig.Print("gHolder") == "Holder 0x500000 {value = 21, count = 2}");
+    CHECK(rig.Print("gHolder.value") == "21");
+    CHECK(rig.Print("gHolder.count") == "2");
+
+    const uint64_t point = rig.Address("gPairPoint");
+    rig.memory.Poke(point, 1);
+    rig.memory.Poke(point + 8, 0);
+    CHECK(rig.Print("gPairPoint") == "{item = {x = 1, y = 0}}");
+
+    CHECK(rig.Print("gPairBox") == "{item = Box 0x0}");
+    CHECK(rig.Print("gNested") == "{item = {item = 0}}");
+
+    rig.memory.Poke(rig.Address("gNested"), 8);
+    CHECK(rig.Print("gNested.item.item") == "8");
+}
+
+TEST_CASE("formatters: swift class preview and dynamic type", "[formatters][swift]")
+{
+    Rig rig("swift_formatters_x86_64.fixture");
+    const uint64_t base = rig.Address("gBase");
+    const uint64_t metadata = Heap + 0x1000;
+    rig.memory.Poke(base, Heap);
+    rig.memory.Poke(Heap + 16, 3);
+    PokeSmall(rig.memory, Heap + 24, "ab");
+    CHECK(rig.Print("gBase") == "Base 0x500000 {id = 3}");
+
+    const uint64_t derived = rig.dwarf.SwiftContext("7swiftfx7DerivedC");
+    REQUIRE(derived != 0);
+    rig.memory.Poke(Heap, metadata);
+    rig.memory.Poke(metadata + 40, derived);
+    CHECK(rig.Print("gBase") == "Derived 0x500000 {id = 3, label = \"ab\", next = nil}");
+    CHECK(rig.Print("gBase.label") == "\"ab\"");
+    CHECK(rig.Print("gBase.id") == "3");
+
+    rig.memory.Poke(metadata + 40, 0x1234);
+    CHECK(rig.Print("gBase") == "Base 0x500000 {id = 3}");
+    rig.memory.Poke(Heap, 0x10);
+    CHECK(rig.Print("gBase") == "Base 0x500000 {id = 3}");
+    rig.memory.Poke(Heap, 0);
+    CHECK(rig.Print("gBase") == "Base 0x500000 {id = 3}");
+    rig.memory.Poke(base, 0);
+    CHECK(rig.Print("gBase") == "Base 0x0");
+
+    const uint64_t record = rig.dwarf.SwiftContext("7swiftfx3RecV");
+    rig.memory.Poke(base, Heap);
+    rig.memory.Poke(Heap, metadata);
+    rig.memory.Poke(metadata + 40, record);
+    CHECK(rig.Print("gBase") == "Base 0x500000 {id = 3}");
 }
 
 TEST_CASE("formatters: swift reflection survives corrupt metadata", "[formatters][swift]")
@@ -541,7 +641,9 @@ TEST_CASE("formatters: swift reflection survives corrupt metadata", "[formatters
         }
         Rig rig("swift_formatters_x86_64.fixture");
         rig.dwarf = dwarf;
-        for (const char* name : {"gPoint", "gRec", "gDerived", "gMode", "gColor", "gReply", "gTuple"})
+        for (const char* name :
+             {"gBase", "gFn", "gClosure", "gPoint", "gRec", "gDerived", "gMode", "gColor", "gReply",
+              "gTuple", "gPair", "gPair2", "gWrap", "gNest", "gMaybe", "gHolder", "gNested"})
         {
             const std::string text = rig.Print(name);
             CHECK(text.size() < 4096);
