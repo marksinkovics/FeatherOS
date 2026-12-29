@@ -12,6 +12,11 @@ case "$MODE" in
         ;;
 esac
 
+if [ "$MODE" != __step ] && [ "$(id -u)" != 0 ]; then
+    echo "validate needs uid 0 (memory, xhci and the log partition copy): running it through sudo"
+    exec sudo "$SELF" "$@"
+fi
+
 WORK=/opt/work
 # sudo starts programs with PATH=/bin:/sbin:/system only; the stick's tools live in /opt.
 case ":$PATH:" in
