@@ -5,6 +5,7 @@
 #include "user/ui/clipboard.h"
 #include "user/ui/controls/button.h"
 #include "user/ui/controls/code_view.h"
+#include "user/ui/controls/divider.h"
 #include "user/ui/controls/panel.h"
 #include "user/ui/controls/simple.h"
 #include "user/ui/layout.h"
@@ -18,32 +19,12 @@ namespace
 {
 
 constexpr int32_t BarHeight = 44;
-constexpr int32_t SideWidth = 248;
 constexpr int32_t OutlineWidth = 200;
 constexpr int32_t OutlineThreshold = 900;
 constexpr int32_t Margin = 8;
 constexpr int32_t WideCodeColumns = 70;
 
 using Direction = UI::Box::Direction;
-
-class Body : public UI::Box
-{
-public:
-    explicit Body(UI::Widget* outline) : Box(Direction::Row), m_outline(outline) {}
-
-    void Arrange(const UI::Rectangle& bounds) override
-    {
-        const bool wide = bounds.width >= Px(OutlineThreshold);
-        if (m_outline->Visible() != wide)
-        {
-            m_outline->SetVisible(wide);
-        }
-        Box::Arrange(bounds);
-    }
-
-private:
-    UI::Widget* m_outline;
-};
 
 class FitScroll : public UI::ScrollView
 {
@@ -113,6 +94,53 @@ std::unique_ptr<UI::Label> Wrapped(std::string_view text, UI::TypeRole role, UI:
 
 } // namespace
 
+class SplitBody : public UI::Box
+{
+public:
+    SplitBody(UI::Widget* outline, UI::Panel* side)
+        : Box(Direction::Row), m_outline(outline), m_side(side)
+    {
+    }
+
+    void SetWanted(int32_t design)
+    {
+        m_wanted = design;
+        InvalidateLayout();
+    }
+
+    int32_t Wanted() const
+    {
+        return m_wanted;
+    }
+
+    int32_t Effective() const
+    {
+        return m_effective;
+    }
+
+    void Arrange(const UI::Rectangle& bounds) override
+    {
+        const bool wide = bounds.width >= Px(OutlineThreshold);
+        if (m_outline->Visible() != wide)
+        {
+            m_outline->SetVisible(wide);
+        }
+        const int32_t scale = std::max(1, Scale());
+        const int32_t room =
+            static_cast<int32_t>(static_cast<int64_t>(bounds.width) * 1000 / scale) -
+            UI::Divider::Thickness - (wide ? OutlineWidth : 0);
+        m_effective = ClampSideWidth(m_wanted, room);
+        m_side->SetFixedWidth(m_effective);
+        Box::Arrange(bounds);
+    }
+
+private:
+    UI::Widget* m_outline;
+    UI::Panel* m_side;
+    int32_t m_wanted = DefaultSideWidth;
+    int32_t m_effective = DefaultSideWidth;
+};
+
 View::View(UI::Window& window, Library& library, Hooks hooks, Settings settings)
     : m_window(window), m_library(library), m_hooks(std::move(hooks)),
       m_settings(std::move(settings))
@@ -158,7 +186,6 @@ void View::Build()
     content->Add(std::move(bar));
 
     auto side = std::make_unique<UI::Panel>(Direction::Column, UI::Panel::Fill::Surface);
-    side->SetFixedWidth(SideWidth);
     side->SetEdge(UI::Panel::Edge::Right);
     side->SetPadding({Margin, Margin, Margin, Margin});
     side->SetSpacing(Margin);
@@ -225,9 +252,28 @@ void View::Build()
     article->SetFocusable(true);
     m_scroll = article.get();
 
-    auto body = std::make_unique<Body>(outline_widget);
+    auto divider = std::make_unique<UI::Divider>(
+        UI::Divider::Orientation::Vertical, [this](int32_t moved)
+        { SetSideWidth(m_drag_start + moved * 1000 / std::max(1, m_body->Scale())); });
+    divider->SetLabel("Resize topics");
+    divider->SetOnPress([this] { m_drag_start = m_body->Effective(); });
+    divider->SetOnRelease([this] { Save(); });
+    divider->SetOnDoubleClick(
+        [this]
+        {
+            SetSideWidth(DefaultSideWidth);
+            Save();
+        });
+
+    auto body = std::make_unique<SplitBody>(outline_widget, side.get());
+    m_body = body.get();
+    if (m_settings.side_width != 0)
+    {
+        body->SetWanted(m_settings.side_width);
+    }
     body->SetLayout(grows);
     body->Add(std::move(side));
+    body->Add(std::move(divider));
     body->Add(std::move(article));
     body->Add(std::move(outline_panel));
     content->Add(std::move(body));
@@ -291,6 +337,12 @@ void View::Save()
     {
         m_hooks.save(m_settings);
     }
+}
+
+void View::SetSideWidth(int32_t design)
+{
+    m_body->SetWanted(std::max(MinimumSideWidth, design));
+    m_settings.side_width = m_body->Wanted() == DefaultSideWidth ? 0 : m_body->Wanted();
 }
 
 void View::SetLanguage(Language language)

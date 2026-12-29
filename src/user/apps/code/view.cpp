@@ -1,8 +1,8 @@
 #include "view.h"
 
-#include "divider.h"
 #include "user/desktop/session/session_client.h"
 #include "user/editor/project_root.h"
+#include "user/ui/controls/divider.h"
 #include "user/ui/directory_lister.h"
 #include "user/ui/event.h"
 #include "user/ui/file_dialog.h"
@@ -475,8 +475,8 @@ void View::Build()
     column->Add(std::move(overlay));
     m_column = column.get();
 
-    auto divider = std::make_unique<PanelDivider>(
-        [this](int32_t moved)
+    auto divider = std::make_unique<UI::Divider>(
+        UI::Divider::Orientation::Horizontal, [this](int32_t moved)
         { SetPanelHeight(m_drag_start_height + moved * 1000 / std::max(1, m_divider->Scale())); });
     divider->SetOnPress([this] { m_drag_start_height = PanelHeight(); });
     m_divider = divider.get();
@@ -1474,7 +1474,7 @@ void View::SetPanelHeight(int32_t height)
     const UI::Rectangle column = m_column->Bounds();
     const int32_t scale = std::max(1, m_divider->Scale());
     const int32_t room = static_cast<int32_t>(static_cast<int64_t>(column.height) * 1000 / scale) -
-                         PanelDivider::Height;
+                         UI::Divider::Thickness;
     m_panel_height = ClampPanelHeight(height, room);
     ApplyPanelHeight();
 }

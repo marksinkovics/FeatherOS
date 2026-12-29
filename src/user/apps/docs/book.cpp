@@ -713,6 +713,21 @@ Settings ParseSettings(std::string_view text)
         {
             settings.topic = std::string(value);
         }
+        else if (key == "side")
+        {
+            int64_t width = 0;
+            for (const char c : value)
+            {
+                if (c < '0' || c > '9' || width > 100000)
+                {
+                    width = 0;
+                    break;
+                }
+                width = width * 10 + (c - '0');
+            }
+            settings.side_width =
+                width >= MinimumSideWidth && width <= 4000 ? static_cast<int32_t>(width) : 0;
+        }
     }
     return settings;
 }
@@ -724,7 +739,17 @@ std::string FormatSettings(const Settings& settings)
     {
         text += "topic=" + settings.topic + "\n";
     }
+    if (settings.side_width != 0)
+    {
+        text += "side=" + std::to_string(settings.side_width) + "\n";
+    }
     return text;
+}
+
+int32_t ClampSideWidth(int32_t wanted, int32_t room)
+{
+    const int32_t most = std::max(MinimumSideWidth, room - MinimumArticleWidth);
+    return std::clamp(wanted, MinimumSideWidth, most);
 }
 
 } // namespace FeatherOS::DocsApp

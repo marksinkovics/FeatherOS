@@ -2,6 +2,7 @@
 #define FEATHEROS_USER_APPS_DOCS_BOOK_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include <string>
 #include <string_view>
@@ -128,7 +129,16 @@ struct Settings
 {
     Language language = Language::Swift;
     std::string topic;
+    int32_t side_width = 0;
 };
+
+constexpr int32_t DefaultSideWidth = 248;
+constexpr int32_t MinimumSideWidth = 140;
+constexpr int32_t MinimumArticleWidth = 320;
+
+// `room` is the width the tree and the article share, in design pixels; the article keeps its
+// minimum unless that would push the tree under its own.
+int32_t ClampSideWidth(int32_t wanted, int32_t room);
 
 Settings ParseSettings(std::string_view text);
 std::string FormatSettings(const Settings& settings);

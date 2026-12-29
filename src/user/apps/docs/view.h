@@ -32,6 +32,8 @@ struct Hooks
     std::function<void(const Settings&)> save;
 };
 
+class SplitBody;
+
 class View
 {
 public:
@@ -72,6 +74,7 @@ private:
     void FillOutline();
     void Follow(const std::string& target);
     void Save();
+    void SetSideWidth(int32_t design);
 
     UI::Window& m_window;
     Library& m_library;
@@ -89,6 +92,8 @@ private:
     UI::ListView* m_outline = nullptr;
     UI::ScrollView* m_scroll = nullptr;
     UI::SegmentedControl* m_language = nullptr;
+    SplitBody* m_body = nullptr;
+    int32_t m_drag_start = 0;
 };
 
 } // namespace FeatherOS::DocsApp

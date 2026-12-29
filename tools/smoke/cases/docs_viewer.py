@@ -12,6 +12,13 @@ SCRIPT = (
     "click Button C++ --window docs",
     "advance 300",
     "dump",
+    "dump --bounds",
+    "drag Separator 'Resize topics' TextField Search --window docs",
+    "advance 300",
+    "dump --bounds",
+    "click --double Separator 'Resize topics' --window docs",
+    "advance 300",
+    "dump --bounds",
     "click ListItem 'Open a window' --window docs",
     "advance 300",
     "dump",
@@ -59,6 +66,18 @@ class DocsViewer(Case):
         )
         if 'ListItem "Open a window' in filtered:
             return f"the search did not filter the topics{result.limit_note}"
+        edges = [
+            int(x)
+            for x in re.findall(
+                r'Separator "Resize topics" \{[^}]*\} (-?\d+),', text
+            )
+        ]
+        if len(edges) < 3:
+            return f"the divider was dumped {len(edges)} times"
+        if not edges[1] < edges[0]:
+            return f"dragging the divider did not narrow the tree {edges}"
+        if edges[2] != edges[0]:
+            return f"a double click did not reset the tree {edges}"
         checks = {
             "the window": r'== docs "Documentation"',
             "the first topic": r'ListItem "Your first console app',

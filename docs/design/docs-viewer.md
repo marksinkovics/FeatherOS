@@ -22,6 +22,7 @@ Caps (all in `book.h`): index 64 KiB, 1000 topics, 200 groups, article 512 KiB, 
 
 - Top bar: book title, "Language:" and a Swift / C++ segmented control. The choice and the open topic are saved in `~/.config/docs/settings`.
 - Left: a search box (case-insensitive text match over titles, headings and prose, not code) and the topic list grouped by section.
+- A divider (`UI::Divider`, shared with the Code bottom panel) between the tree and the article resizes the tree: minimum 140 px, the article keeps 320 px (also on window resize), double click resets to 248. The width is saved as `side=` in the settings.
 - Right: the article in a scroll view (title, lede, chips, blocks). Code blocks are read-only `CodeView`s with a Copy button and a file-name header; they scroll sideways instead of wrapping.
 - At 900 px or wider an "On this page" outline column lists the headings and scrolls to them.
 - `code`: Help > Developer Documentation starts `docs` through the session (`AskLaunch`).

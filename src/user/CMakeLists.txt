@@ -160,7 +160,6 @@ add_library(featheros_user_support STATIC
     apps/code/model.cpp
     apps/code/tree.cpp
     apps/code/tree_view.cpp
-    apps/code/divider.cpp
     apps/code/debug_panel.cpp
     apps/code/view.cpp
     apps/notes/model.cpp
@@ -465,6 +464,7 @@ add_library(featheros_user_support STATIC
     ui/controls/activity_button.cpp
     ui/controls/doc_tab.cpp
     ui/controls/panel.cpp
+    ui/controls/divider.cpp
     ui/controls/text_area.cpp
     ui/controls/text_field.cpp
     ui/controls/toggle.cpp

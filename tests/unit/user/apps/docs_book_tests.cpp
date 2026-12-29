@@ -249,3 +249,18 @@ TEST_CASE("docs settings round trip and reject junk", "[docs]")
     REQUIRE(ParseSettings("language=cobol\ntopic=../x\n").topic.empty());
     REQUIRE(ParseSettings("").language == Language::Swift);
 }
+
+TEST_CASE("docs side width is clamped and saved", "[docs]")
+{
+    REQUIRE(ClampSideWidth(10, 1000) == MinimumSideWidth);
+    REQUIRE(ClampSideWidth(300, 1000) == 300);
+    REQUIRE(ClampSideWidth(900, 1000) == 1000 - MinimumArticleWidth);
+    REQUIRE(ClampSideWidth(900, 200) == MinimumSideWidth);
+    Settings settings;
+    REQUIRE(FormatSettings(settings).find("side") == std::string::npos);
+    settings.side_width = 321;
+    REQUIRE(ParseSettings(FormatSettings(settings)).side_width == 321);
+    REQUIRE(ParseSettings("side=50\n").side_width == 0);
+    REQUIRE(ParseSettings("side=9999999999999999999\n").side_width == 0);
+    REQUIRE(ParseSettings("side=abc\n").side_width == 0);
+}
