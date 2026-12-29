@@ -110,6 +110,7 @@ _usage() {
     printf 'ZLIB_TEST=ON puts ztest (built by the zlib action, tools/zlib/) on the FEATHERTOOLS disk and runs it: checksum vectors, compress and uncompress, a gzip header round trip, gzopen files and a 1 MiB deflate.\n'
     printf 'SH_TEST=ON runs the sh subset (src/user/sh/) in QEMU: quoting, substitution, control flow, pipes, redirects, functions, a shebang script and /bin/sh.\n'
     printf 'ONDEVICE_REAL_TEST=ON builds wc and calc from src/user on the device with ninja at ONDEVICE_REAL_OPT (default -O1) and compares them with the host-built programs.\n'
+    printf 'DOCS_TEST=ON opens the docs app on the sdk book under the compositor and drives it with uitest (language switch, topic click, search).\n'
     printf 'CODE_EDITOR_TEST=ON opens a C file in the code app under the compositor, edits it with uitest (typing, undo, find), saves it and opens it again.\n'
     printf 'DEV_UX_TEST=ON boots a FEATHERTOOLS disk laid out for daily use (create_toolchain_disk.py --dev-ux) and runs cc, c++, ar and ld.lld by name: C and C++ (with exceptions) compile, link and run with no page-limit prefix and no flags; swiftc reports a missing frontend.\n'
     printf 'BINTOOLS_TEST=ON boots a FEATHERTOOLS disk with the LLVM binary utilities (llvm-tools action) and runs nm, objdump, size, readelf, strip, ranlib and cxxfilt on an object compiled on the device, then symbolises a crash address with symbolizer and addr2line.\n'
@@ -1125,6 +1126,8 @@ _image_inputs() {
     cp -R "$SCRIPT_DIR/initramfs/srv" "$root_dir/"
     cp -R "$SCRIPT_DIR/initramfs/fonts" "$SCRIPT_DIR/initramfs/gui" "$SCRIPT_DIR/initramfs/apps" \
         "$SCRIPT_DIR/initramfs/zoneinfo" "$system_dir/"
+    mkdir -p "$system_dir/share/doc"
+    cp -R "$SCRIPT_DIR/docs/books/." "$system_dir/share/doc/"
     # Debug builds keep their debug information and symbols in build/<arch>/programs for gdb; the
     # copies the system runs leave both out, so they stay small (Embedded Swift's mangled names
     # alone take a quarter of a Swift program, and debug information three quarters of a
@@ -1711,6 +1714,9 @@ smoke_test() {
     fi
     if _is_on "${CODE_EDITOR_TEST:-OFF}"; then
         smoke_args+=(--expect-code-editor)
+    fi
+    if _is_on "${DOCS_TEST:-OFF}"; then
+        smoke_args+=(--expect-docs-viewer)
     fi
     if _is_on "${CODE_BUILD_TEST:-OFF}"; then
         smoke_args+=(--expect-code-build)

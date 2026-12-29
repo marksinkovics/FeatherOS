@@ -80,6 +80,7 @@ public:
     bool FindShown() const;
     void HideBars();
     void ToggleBuildPanel();
+    void OpenDocumentation();
     bool BuildPanelShown() const;
     // Saves the changed files, then builds, and with `run` runs the project's target after it.
     bool StartBuild(bool run, std::vector<std::string> run_prefix = {});

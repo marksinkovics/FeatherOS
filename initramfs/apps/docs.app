@@ -1,0 +1,12 @@
+name=Documentation
+short=Docs
+description=Read the developer documentation
+icon=file
+color=#2f7d6b
+command=/system/docs
+category=Accessories
+keywords=documentation docs help sdk manual reference swift cpp
+flags=
+role=
+rights=ipc,signal
+view=

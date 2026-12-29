@@ -103,7 +103,7 @@ def check_pairs(path, items, errors):
 
 
 def check_topic(path, ids, errors):
-    text = path.read_text()
+    text = (ROOT / path).read_text()
     lines = text.splitlines()
     keys = {}
     index = 0

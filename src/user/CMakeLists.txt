@@ -15,7 +15,7 @@ set(FEATHEROS_PROGRAMS
     uicard:uicard hwreport:hwreport lsusb:lsusb mousetest:mousetest dmesg:dmesg eject:eject shutdownrace:shutdownrace
     compositor:desktop/compositor/compositor wintest:wintest sleeptest:sleeptest elements:elements dragtest:dragtest
     chmod:chmod chown:chown id:id whoami:whoami passwd:passwd login:login useradd:useradd sectest:sectest memfill:memfill mounttest:mounttest limittest:limittest viewtest:viewtest settest:settest sudo:sudo su:su service:service sysconf:sysconf withpages:withpages toolrun:toolrun swiftc:swiftc ldshim:ldshim
-    trash:trash desktop:desktop_main launch:launch deskshell:shell_main greeter:greeter_main sessiontest:sessiontest notes:notes code:code calculator:calculator_app viewer:viewer taskmanager:tasks_app settings:settings_app files:files_app terminal:terminal_app uitest:uitest screenshot:screenshot portal:desktop/portal/portal_main portaltest:portaltest grantprobe:grantprobe
+    trash:trash desktop:desktop_main launch:launch deskshell:shell_main greeter:greeter_main sessiontest:sessiontest notes:notes code:code docs:docs calculator:calculator_app viewer:viewer taskmanager:tasks_app settings:settings_app files:files_app terminal:terminal_app uitest:uitest screenshot:screenshot portal:desktop/portal/portal_main portaltest:portaltest grantprobe:grantprobe
     timezone:timezone sh:sh/main
     sed:tools/sed awk:tools/awk find:tools/find xargs:tools/xargs diff:tools/diff cmp:tools/cmp patch:tools/patch tar:tools/tar gzip:tools/gzip uniq:tools/uniq tr:tools/tr cut:tools/cut basename:tools/basename dirname:tools/dirname expr:tools/expr true:tools/true false:tools/false tee:tools/tee uname:tools/uname which:tools/which realpath:tools/realpath mktemp:tools/mktemp stat:tools/stat du:tools/du install:tools/install gunzip:tools/gzip zcat:tools/gzip
 )
@@ -152,6 +152,11 @@ add_library(featheros_user_support STATIC
     apps/calc/keypad.cpp
     apps/calc/view.cpp
     apps/notes/markdown.cpp
+    apps/docs/book.cpp
+    apps/docs/library.cpp
+    apps/docs/samples.cpp
+    apps/docs/rich_text.cpp
+    apps/docs/view.cpp
     apps/code/model.cpp
     apps/code/tree.cpp
     apps/code/tree_view.cpp

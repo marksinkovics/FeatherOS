@@ -729,7 +729,7 @@ SwiftReflection::Nominal& SwiftReflection::Context(const DwarfInfo& dwarf, uint6
     nominal.letter = kind == KindClass    ? 'C'
                      : kind == KindStruct ? 'V'
                      : kind == KindEnum   ? 'O'
-                                          : 0;
+                                          : '\0';
     nominal.core = CoreOf(dwarf, context, 0);
     if (nominal.letter == 0 || nominal.core.empty())
     {

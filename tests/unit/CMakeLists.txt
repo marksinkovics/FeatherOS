@@ -240,6 +240,8 @@ add_executable(featheros_unit_tests
     user/apps/viewer_model_tests.cpp
     user/apps/code_tests.cpp
     user/apps/code_tree_tests.cpp
+    user/apps/docs_book_tests.cpp
+    user/apps/docs_library_tests.cpp
     user/apps/notes_view_tests.cpp
     user/apps/ntp_tests.cpp
     user/apps/settings_facts_tests.cpp
@@ -663,6 +665,11 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/apps/calc/keypad.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/calc/view.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/notes/markdown.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/docs/book.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/docs/library.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/docs/samples.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/docs/rich_text.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/docs/view.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/code/model.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/code/tree.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/code/tree_view.cpp"

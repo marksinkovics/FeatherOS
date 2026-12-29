@@ -273,6 +273,10 @@ if [ "$TOOLS_MIB" -ne 0 ]; then
         cp -R "$SCRIPT_DIR"/usb_projects/. "$dev_staging/work/"
         chmod 755 "$dev_staging/work/validate"
         [ -d "$BUILD_DIR/cmake-share" ] && cp -R "$BUILD_DIR/cmake-share" "$dev_staging/share"
+        mkdir -p "$dev_staging/share/samples"
+        for sample in "$SCRIPT_DIR"/usb_projects/hello-*; do
+            cp -R "$sample" "$dev_staging/share/samples/"
+        done
         for program in make ninja cmake git swift-frontend; do
             [ -f "$BUILD_DIR/$program" ] || die "DEV_STICK needs $BUILD_DIR/$program (./build.sh --arch x86_64 $program)"
             tools_args+=(--program "$BUILD_DIR/$program")

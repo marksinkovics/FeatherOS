@@ -86,6 +86,7 @@ TOGGLES = (
     "DEV_UX_TEST",
     "BINTOOLS_TEST",
     "CODE_EDITOR_TEST",
+    "DOCS_TEST",
     "MIGRATION_TEST",
     "TRACE_TEST",
     "FDB_TEST",
@@ -996,6 +997,7 @@ CASES = [
     # The LLVM binary utilities on the device (nm, objdump, strip, symbolizer).
     *Both(830, "bintools", BINTOOLS_TEST=ON),
     *Both(800, "code_editor", CODE_EDITOR_TEST=ON),
+    *Both(1000, "docs_viewer", DOCS_TEST=ON),
     *Both(802, "code_build", CODE_BUILD_TEST=ON),
     # code editor: check on save, search, bookmarks, git panel (E4, E5).
     # code editor: CMake configure, build and run of a project (hello-cpp).

@@ -32,6 +32,7 @@ from smoke.cases.compositor_hostile import CompositorHostile
 from smoke.cases.compositor_stats import CompositorStats
 from smoke.cases.cxx_corpus import CxxCorpus
 from smoke.cases.devux import DevUx
+from smoke.cases.docs_viewer import DocsViewer
 from smoke.cases.dungeon import Dungeon
 from smoke.cases.elements import Elements
 from smoke.cases.entropy import Entropy
@@ -525,6 +526,11 @@ SWITCHES = {
         CodeEditor,
         "Edit, find, save and reopen a C file in the code editor "
         "under the compositor",
+    ),
+    "docs-viewer": (
+        DocsViewer,
+        "Open the docs app on the sdk book, switch the code language, open "
+        "a topic and filter the topics by a search under the compositor",
     ),
     "devux": (
         DevUx,

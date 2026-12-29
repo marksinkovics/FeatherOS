@@ -1,6 +1,7 @@
 #include "view.h"
 
 #include "divider.h"
+#include "user/desktop/session/session_client.h"
 #include "user/editor/project_root.h"
 #include "user/ui/directory_lister.h"
 #include "user/ui/event.h"
@@ -750,6 +751,19 @@ void View::BuildMenus()
     debug->AddItem("Debug in Terminal", [this] { StartDebugInTerminal(); });
     UI::MenuModel* view = m_menus.AddMenu("View");
     view->AddItem("Toggle Build Panel", [this] { ToggleBuildPanel(); }).shortcut = "Super+J";
+    UI::MenuModel* help = m_menus.AddMenu("Help");
+    help->AddItem("Developer Documentation", [this] { OpenDocumentation(); });
+}
+
+void View::OpenDocumentation()
+{
+    Desktop::Session::Answer answer;
+    const Desktop::Session::AskError error = Desktop::Session::AskLaunch("docs", false, &answer);
+    if (error != Desktop::Session::AskError::None ||
+        answer.status != Desktop::Session::LaunchStatus::Started)
+    {
+        Fail("The documentation was not opened", "Documentation could not be started.");
+    }
 }
 
 const UI::MenuBarModel& View::Menus() const
