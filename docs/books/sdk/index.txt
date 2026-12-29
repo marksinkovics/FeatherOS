@@ -1,0 +1,32 @@
+title: Developing apps for FeatherOS
+
+# Get started
+first-console | Your first console app | new
+first-window | Your first window | new
+project | Project layout and building | new
+run | Run, debug and test in Code | new
+
+# Console apps
+args | Arguments, environment, exit codes | new
+files | Files and directories | new
+proc | Processes and pipes | soon
+net | Sockets and HTTP | soon
+term | Terminal input and raw mode | soon
+
+# Window apps
+window | Open a window | new
+layout | Layout: Box, spacing, padding | new
+controls | Controls: Label, Button, List, Table | new
+events | Events, keys and menus | new
+dialogs | File dialogs and alerts | soon
+dnd | Clipboard and drag and drop | soon
+
+# System
+rights | Rights and sandboxing | soon
+limits | Memory, page limits, files | new
+swift | Swift on FeatherOS: what works | new
+
+# Reference
+posix | C library (POSIX subset)
+ui-ref | UI toolkit classes
+syscalls | System calls

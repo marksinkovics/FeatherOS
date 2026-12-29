@@ -1534,6 +1534,8 @@ add_test(NAME gui.scene
 # No matrix case but the splash's, and no *_TEST run, gets boot=splash or Limine's quiet (M38 T13).
 add_test(NAME build.command_lines
     COMMAND python3 "${FEATHEROS_ROOT}/tools/check_command_lines.py")
+add_test(NAME docs.sdk_book
+    COMMAND python3 "${FEATHEROS_ROOT}/tools/check_sdk_book.py")
 # The Swift programs' host-testable parts, as one host executable per program built with the
 # toolchain's own standard library rather than Embedded Swift. Skipped without a Swift toolchain.
 set(FEATHEROS_SWIFTC "" CACHE FILEPATH "swiftc from a swift.org toolchain, for the Swift tests")
