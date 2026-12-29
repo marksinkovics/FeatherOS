@@ -403,9 +403,14 @@ TEST_CASE("a breakpoint without code and a failed launch are reported", "[debug-
         REQUIRE(f.session.Unverified().size() == 1);
         CHECK(f.session.Unverified()[0].line == 998);
         f.session.SetBreakpoints({{"/p/a.cpp", 4}});
-        REQUIRE(f.Wait([&] { return f.session.Unverified().size() == 1; }));
-        f.session.SetBreakpoints({});
         REQUIRE(f.Wait([&] { return f.session.Unverified().empty(); }));
+        f.session.SetBreakpoints({});
+        REQUIRE(f.Wait(
+            [&]
+            {
+                std::lock_guard<std::mutex> guard(f.current->lock);
+                return f.current->cleared.size() == 2;
+            }));
     }
     Fixture g;
     g.fail = true;

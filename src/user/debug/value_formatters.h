@@ -31,6 +31,8 @@ struct LibraryValue
     // A single payload inside the value's own bytes (optional): element_address is 0.
     bool payload_inside = false;
     size_t payload_offset = 0;
+    // The single element is shown after `summary` without braces (an existential's value).
+    bool bare = false;
     // The first fields of an object, previewed as `name = value` at the top level only.
     std::vector<LibraryChild> fields;
     bool more_fields = false;

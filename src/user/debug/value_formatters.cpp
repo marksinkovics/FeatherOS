@@ -16,6 +16,10 @@ constexpr size_t TreePayload = 32;
 constexpr size_t HashPayload = 16;
 constexpr int ClimbLimit = 128;
 constexpr size_t MaximumClassPreview = 4;
+constexpr uint64_t SwiftBoxHeader = 16;
+constexpr uint64_t SwiftStructMetadata = 0x200;
+constexpr uint64_t SwiftEnumMetadata = 0x201;
+constexpr uint64_t SwiftLastMetadataKind = 0x7ff;
 // Offset of the context descriptor pointer in a Swift class's metadata (no Objective-C fields).
 constexpr uint64_t ClassDescription = 40;
 
@@ -300,6 +304,7 @@ enum class SwiftKind
     Tuple,
     Closure,
     Protocol,
+    Weak,
 };
 
 struct SwiftType
@@ -307,6 +312,7 @@ struct SwiftType
     SwiftKind kind = SwiftKind::Other;
     const TypeInfo* info = nullptr;
     char nominal = 0;
+    std::string core;
 };
 
 const std::string& Mangled(const TypeInfo& type)
@@ -340,8 +346,13 @@ SwiftType ClassifySwift(const Scope& scope, const TypeInfo& type)
     }
     const std::string core = link.substr(2, link.size() - 3);
     result.nominal = core.empty() ? 0 : core.back();
-    if (core == "Si" || core == "s4Int8V" || core == "s5Int16V" || core == "s5Int32V" ||
-        core == "s5Int64V")
+    result.core = core;
+    if (core.size() > 2 && core.compare(core.size() - 2, 2, "Xw") == 0)
+    {
+        result.kind = SwiftKind::Weak;
+    }
+    else if (core == "Si" || core == "s4Int8V" || core == "s5Int16V" || core == "s5Int32V" ||
+             core == "s5Int64V")
     {
         result.kind = SwiftKind::Integer;
     }
@@ -386,9 +397,14 @@ SwiftType ClassifySwift(const Scope& scope, const TypeInfo& type)
     {
         result.kind = SwiftKind::Closure;
     }
-    else if (core.size() > 1 && core.compare(core.size() - 2, 2, "_p") == 0)
+    else if ((core.size() > 1 && core.compare(core.size() - 2, 2, "_p") == 0) || core == "yp" ||
+             core == "yXl" || core == "s9AnyObjecta")
     {
         result.kind = SwiftKind::Protocol;
+        if (core == "s9AnyObjecta")
+        {
+            result.core = "yXl";
+        }
     }
     return result;
 }
@@ -483,10 +499,87 @@ uint64_t SwiftStride(uint64_t size)
     return (size + align - 1) / align * align;
 }
 
+// "closure #N in module.function" for the mangled name of a closure in a global function or a
+// type's method (`$s5hello3runyS2iFS2icfU_`); "" for anything else.
+std::string ReadableClosure(const std::string& name)
+{
+    const size_t marker = name.rfind('U');
+    if (name.rfind("$s", 0) != 0 || marker == std::string::npos || marker < 3 ||
+        name[marker - 1] != 'f' || name.back() != '_')
+    {
+        return "";
+    }
+    size_t index = 1;
+    if (marker + 2 != name.size())
+    {
+        if (name.size() - marker > 6)
+        {
+            return "";
+        }
+        size_t number = 0;
+        for (size_t at = marker + 1; at + 1 < name.size(); ++at)
+        {
+            if (name[at] < '0' || name[at] > '9')
+            {
+                return "";
+            }
+            number = number * 10 + static_cast<size_t>(name[at] - '0');
+        }
+        index = number + 2;
+    }
+    const std::string body = name.substr(2, marker - 3);
+    std::string path;
+    size_t at = 0;
+    for (bool module = true; at < body.size() && body[at] >= '0' && body[at] <= '9'; module = false)
+    {
+        size_t length = 0;
+        while (at < body.size() && body[at] >= '0' && body[at] <= '9' && length < 1000)
+        {
+            length = length * 10 + static_cast<size_t>(body[at++] - '0');
+        }
+        if (length == 0 || at + length > body.size())
+        {
+            return "";
+        }
+        path += (path.empty() ? "" : ".") + body.substr(at, length);
+        at += length;
+        if (module || at >= body.size() || (body[at] >= '0' && body[at] <= '9'))
+        {
+            continue;
+        }
+        if (body[at] == 'V' || body[at] == 'C' || body[at] == 'O')
+        {
+            ++at;
+            continue;
+        }
+        const size_t end = body.find('F', at);
+        if (end == std::string::npos)
+        {
+            return "";
+        }
+        at = end + 1;
+    }
+    return path.empty() ? "" : "closure #" + std::to_string(index) + " in " + path;
+}
+
 std::string DescribeClosure(const Scope& scope, const uint8_t* data, size_t size)
 {
     const uint64_t function = Load(data, size, 0);
     std::string symbol = scope.context != nullptr ? scope.context->Describe(function) : "";
+    if (symbol.size() > 2 && symbol.front() == '<' && symbol.back() == '>')
+    {
+        const size_t plus = symbol.find('+');
+        const std::string name =
+            symbol.substr(1, (plus == std::string::npos ? symbol.size() - 1 : plus) - 1);
+        const std::string readable = ReadableClosure(name);
+        if (!readable.empty())
+        {
+            symbol =
+                "<" + readable +
+                (plus == std::string::npos ? "" : symbol.substr(plus, symbol.size() - 1 - plus)) +
+                ">";
+        }
+    }
     return "closure {fn " + (symbol.empty() ? Hex(function) : symbol) + ", context " +
            Hex(Load(data, size, 8)) + "}";
 }
@@ -609,18 +702,97 @@ Described DescribeSwiftBuffer(const Scope& scope, const SwiftType& swift, const 
     return described;
 }
 
+// Inline payload bytes, or the contents of an `indirect` case's heap box (16 bytes of header).
+Described PayloadRow(const SwiftCase& one, const uint8_t* data, size_t size)
+{
+    Described described;
+    described.plan = Plan::Single;
+    described.name = "value";
+    described.value.summary = one.name;
+    described.value.count = 1;
+    described.node_type = one.payload;
+    described.value.element_type = one.payload;
+    if (one.indirect)
+    {
+        const uint64_t box = Load(data, size, 0);
+        if (box == 0)
+        {
+            return Invalid();
+        }
+        described.head = box + SwiftBoxHeader;
+        described.value.element_address = box + SwiftBoxHeader;
+        return described;
+    }
+    described.relative = true;
+    described.value.payload_inside = true;
+    return described;
+}
+
+Described EmptyCase(const std::vector<SwiftCase>& cases, uint64_t empty)
+{
+    Described described;
+    size_t seen = 0;
+    for (const SwiftCase& one : cases)
+    {
+        if (one.payload == 0 && seen++ == empty)
+        {
+            described.value.summary = one.name;
+            return described;
+        }
+    }
+    return Invalid();
+}
+
+Described DescribeSwiftMultiEnum(const TypeInfo& info, const uint8_t* data, size_t size)
+{
+    std::vector<const SwiftCase*> payloads;
+    for (const SwiftCase& one : info.cases)
+    {
+        if (one.payload != 0)
+        {
+            payloads.push_back(&one);
+        }
+    }
+    if (info.swift_tag_offset + info.swift_tag_bytes > size)
+    {
+        return Invalid();
+    }
+    const uint64_t tag = Load(data, size, info.swift_tag_offset, info.swift_tag_bytes);
+    if (tag < payloads.size())
+    {
+        return PayloadRow(*payloads[tag], data, size);
+    }
+    if (tag == payloads.size())
+    {
+        return EmptyCase(info.cases,
+                         Load(data, size, 0, std::min<size_t>(info.swift_tag_offset, 4)));
+    }
+    return Invalid();
+}
+
 Described DescribeSwiftEnum(const Scope& scope, const TypeInfo& info, const uint8_t* data,
                             size_t size)
 {
     Described described;
     const std::vector<SwiftCase>& cases = info.cases;
+    if (info.swift_tag_bytes != 0)
+    {
+        return DescribeSwiftMultiEnum(info, data, size);
+    }
     size_t payload_case = cases.size();
+    size_t payloads = 0;
     for (size_t index = 0; index < cases.size(); ++index)
     {
         if (cases[index].payload != 0)
         {
             payload_case = index;
+            ++payloads;
         }
+    }
+    if (payloads > 1)
+    {
+        described.value.summary = "unsupported: enum payload";
+        return described;
     }
     if (payload_case == cases.size())
     {
@@ -632,8 +804,9 @@ Described DescribeSwiftEnum(const Scope& scope, const TypeInfo& info, const uint
         described.value.summary = cases[tag].name;
         return described;
     }
-    const uint64_t payload_type = cases[payload_case].payload;
-    const uint64_t payload = SwiftSizeOf(scope, payload_type);
+    const SwiftCase& with_payload = cases[payload_case];
+    const uint64_t payload_type = with_payload.payload;
+    const uint64_t payload = with_payload.indirect ? 8 : SwiftSizeOf(scope, payload_type);
     const TypeInfo* stripped = StructOf(scope, payload_type);
     const SwiftType inner = stripped != nullptr ? ClassifySwift(scope, *stripped) : SwiftType{};
     const uint64_t empties = cases.size() - 1;
@@ -654,8 +827,9 @@ Described DescribeSwiftEnum(const Scope& scope, const TypeInfo& info, const uint
         empty = Load(data, size, 0, std::min<size_t>(payload, 8));
     }
     else if (size == payload && payload == 8 &&
-             (inner.kind == SwiftKind::Array || inner.kind == SwiftKind::Dictionary ||
-              inner.kind == SwiftKind::Set || inner.nominal == 'C'))
+             (with_payload.indirect || inner.kind == SwiftKind::Array ||
+              inner.kind == SwiftKind::Dictionary || inner.kind == SwiftKind::Set ||
+              inner.nominal == 'C'))
     {
         empty = Load(data, size, 0);
         has_payload = empty >= empties;
@@ -673,30 +847,9 @@ Described DescribeSwiftEnum(const Scope& scope, const TypeInfo& info, const uint
     }
     if (!has_payload)
     {
-        if (empty >= empties)
-        {
-            return Invalid();
-        }
-        size_t seen = 0;
-        for (size_t index = 0; index < cases.size(); ++index)
-        {
-            if (index != payload_case && seen++ == empty)
-            {
-                described.value.summary = cases[index].name;
-                return described;
-            }
-        }
-        return Invalid();
+        return empty >= empties ? Invalid() : EmptyCase(cases, empty);
     }
-    described.plan = Plan::Single;
-    described.name = "value";
-    described.value.summary = cases[payload_case].name;
-    described.value.count = 1;
-    described.node_type = payload_type;
-    described.relative = true;
-    described.value.element_type = payload_type;
-    described.value.payload_inside = true;
-    return described;
+    return PayloadRow(with_payload, data, size);
 }
 
 uint64_t DynamicObject(const Scope& scope, uint64_t static_object, uint64_t pointer,
@@ -750,6 +903,131 @@ Described DescribeSwiftClass(const Scope& scope, const TypeInfo& info, const uin
         }
         described.value.more_fields = object->members.size() > shown;
     }
+    return described;
+}
+
+Described DescribeWeak(const Scope& scope, const TypeInfo& info, const uint8_t* data, size_t size)
+{
+    Described described;
+    const uint64_t side = Load(data, size, 0);
+    if (side == 0)
+    {
+        described.value.summary = "nil";
+        return described;
+    }
+    uint64_t object = 0;
+    if (!ReadWord(scope, side, &object))
+    {
+        return Invalid();
+    }
+    if (object == 0)
+    {
+        described.value.summary = "nil";
+        return described;
+    }
+    const TypeInfo* target =
+        info.template_args.size() == 1 ? scope.dwarf->Strip(info.template_args[0]) : nullptr;
+    if (target == nullptr || target->object == 0)
+    {
+        described.value.summary = "unsupported: weak reference";
+        return described;
+    }
+    return DescribeSwiftClass(scope, *target, reinterpret_cast<const uint8_t*>(&object), 8);
+}
+
+// An existential container: a three word inline buffer (or a pointer to a heap box), the type
+// metadata and one witness table per protocol; class-bound ones are one reference and the tables.
+Described DescribeExistential(const Scope& scope, const SwiftType& swift, const uint8_t* data,
+                              size_t size)
+{
+    Described described;
+    const std::string& core = swift.core;
+    bool opaque = true;
+    if (core == "yXl")
+    {
+        opaque = false;
+    }
+    else if (core != "yp")
+    {
+        if (size >= 40 && (size - 32) % 8 == 0)
+        {
+            opaque = true;
+        }
+        else if (size >= 16 && size % 8 == 0)
+        {
+            opaque = false;
+        }
+        else
+        {
+            described.value.summary = "unsupported: existential";
+            return described;
+        }
+    }
+    uint64_t metadata = 0;
+    if (opaque)
+    {
+        metadata = Load(data, size, 3 * 8);
+    }
+    else if (!ReadWord(scope, Load(data, size, 0), &metadata))
+    {
+        return Invalid();
+    }
+    uint64_t kind = 0;
+    if (!ReadWord(scope, metadata, &kind))
+    {
+        return Invalid();
+    }
+    const bool is_class = kind == 0 || kind > SwiftLastMetadataKind;
+    if (!is_class && kind != SwiftStructMetadata && kind != SwiftEnumMetadata)
+    {
+        described.value.summary = "unsupported: existential of metadata kind " + Hex(kind);
+        return described;
+    }
+    uint64_t description = 0;
+    if (!ReadWord(scope, metadata + (is_class ? ClassDescription : 8), &description) ||
+        description < scope.base)
+    {
+        return Invalid();
+    }
+    std::string issue;
+    const uint64_t type_id = scope.dwarf->SwiftTypeOfDescriptor(description - scope.base, &issue);
+    const TypeInfo* dynamic = scope.dwarf->Type(type_id);
+    if (dynamic == nullptr)
+    {
+        described.value.summary = issue.empty() ? "<invalid>" : issue;
+        return described;
+    }
+    if (is_class)
+    {
+        const TypeInfo* target = scope.dwarf->Strip(type_id);
+        const uint64_t object = Load(data, size, 0);
+        if (target != nullptr && target->object != 0 && object != 0)
+        {
+            return DescribeSwiftClass(scope, *target, reinterpret_cast<const uint8_t*>(&object), 8);
+        }
+    }
+    const uint64_t width = SwiftSizeOf(scope, type_id);
+    const bool inline_value = !opaque || is_class || width <= 3 * 8;
+    described.plan = Plan::Single;
+    described.name = "value";
+    described.node_type = type_id;
+    described.value.count = 1;
+    described.value.bare = true;
+    described.value.element_type = type_id;
+    described.value.summary = is_class ? "" : dynamic->name;
+    if (inline_value)
+    {
+        described.relative = true;
+        described.value.payload_inside = true;
+        return described;
+    }
+    const uint64_t box = Load(data, size, 0);
+    if (box == 0)
+    {
+        return Invalid();
+    }
+    described.head = box + SwiftBoxHeader;
+    described.value.element_address = box + SwiftBoxHeader;
     return described;
 }
 
@@ -827,8 +1105,9 @@ Described DescribeSwift(const Scope& scope, const TypeInfo& type, const uint8_t*
             size == 16 ? DescribeClosure(scope, data, size) : "unsupported: closure";
         return described;
     case SwiftKind::Protocol:
-        described.value.summary = "unsupported: existential";
-        return described;
+        return DescribeExistential(scope, swift, data, size);
+    case SwiftKind::Weak:
+        return DescribeWeak(scope, *swift.info, data, size);
     case SwiftKind::Other:
         break;
     }
@@ -973,7 +1252,7 @@ bool FormatLibraryValue(const Scope& scope, uint64_t, const TypeInfo& type, cons
         return false;
     }
     const Described described = Describe(scope, type, data, size);
-    if (described.value.summary.empty())
+    if (described.value.summary.empty() && !described.value.bare)
     {
         return false;
     }

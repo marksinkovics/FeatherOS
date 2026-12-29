@@ -1737,6 +1737,11 @@ uint64_t DwarfInfo::SwiftDynamicClass(uint64_t descriptor, std::string* name) co
     return swift_.DynamicClass(*this, descriptor, name);
 }
 
+uint64_t DwarfInfo::SwiftTypeOfDescriptor(uint64_t descriptor, std::string* issue) const
+{
+    return swift_.TypeOfDescriptor(*this, descriptor, issue);
+}
+
 uint64_t DwarfInfo::SwiftContext(const std::string& core) const
 {
     return swift_.ContextOf(*this, core);

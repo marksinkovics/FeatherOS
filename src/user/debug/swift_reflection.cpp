@@ -194,6 +194,7 @@ void SwiftReflection::Reset()
     nominals_.clear();
     shells_.clear();
     objects_.clear();
+    boxes_.clear();
     cycle_ = Nominal();
     cycle_.state = Nominal::State::Done;
     cycle_.self.issue = "unsupported: layout";
@@ -298,6 +299,7 @@ SwiftReflection::Resolved SwiftReflection::Builtin(const DwarfInfo& dwarf, const
         resolved.size = builtin.size;
         resolved.align = std::min<uint64_t>(builtin.size, 8);
         resolved.inhabitants = builtin.inhabitants;
+        resolved.dense = text != "Sb" && text != "SS";
         resolved.id = Add(dwarf, std::move(type), &resolved.issue);
         shells_[text] = resolved;
         return resolved;
@@ -305,6 +307,34 @@ SwiftReflection::Resolved SwiftReflection::Builtin(const DwarfInfo& dwarf, const
     Resolved unknown;
     unknown.issue = "unsupported: " + Readable(text);
     return unknown;
+}
+
+SwiftReflection::Resolved SwiftReflection::Weak(const DwarfInfo& dwarf, const Resolved& referent)
+{
+    Resolved resolved;
+    const TypeInfo* wrapper = dwarf.Type(referent.id);
+    if (wrapper == nullptr || wrapper->template_args.size() != 1 || referent.text.size() < 2 ||
+        referent.text.compare(referent.text.size() - 2, 2, "Sg") != 0)
+    {
+        resolved.issue = "unsupported: weak reference";
+        return resolved;
+    }
+    resolved.text = referent.text + "Xw";
+    if (auto found = shells_.find(resolved.text); found != shells_.end())
+    {
+        return found->second;
+    }
+    resolved.size = 8;
+    resolved.align = 8;
+    TypeInfo type;
+    type.kind = Kind::Struct;
+    type.name = "weak";
+    type.linkage = "$s" + resolved.text + "D";
+    type.size = 8;
+    type.template_args.push_back(wrapper->template_args[0]);
+    resolved.id = Add(dwarf, std::move(type), &resolved.issue);
+    shells_[resolved.text] = resolved;
+    return resolved;
 }
 
 SwiftReflection::Resolved SwiftReflection::Wrap(const DwarfInfo& dwarf, const Resolved& payload)
@@ -525,6 +555,16 @@ SwiftReflection::Resolved SwiftReflection::Single(const DwarfInfo& dwarf, Parser
         bound.resolved = resolved;
         parser->subs.push_back(bound);
     }
+    if (resolved.issue.empty() && parser->Peek() == 'X' &&
+        (parser->Peek(1) == 'w' || parser->Peek(1) == 'o' || parser->Peek(1) == 'u'))
+    {
+        const bool weak = parser->Peek(1) == 'w';
+        parser->at += 2;
+        if (weak)
+        {
+            resolved = Weak(dwarf, resolved);
+        }
+    }
     return resolved;
 }
 
@@ -664,6 +704,7 @@ SwiftReflection::Resolved SwiftReflection::Sequence(const DwarfInfo& dwarf, Pars
     tuple.kind = Kind::Struct;
     Resolved resolved;
     resolved.inhabitants = false;
+    resolved.dense = true;
     Resolved element = first;
     std::string text;
     uint64_t offset = 0;
@@ -686,6 +727,8 @@ SwiftReflection::Resolved SwiftReflection::Sequence(const DwarfInfo& dwarf, Pars
             label = parser->text.substr(parser->at, length);
             parser->at += length;
         }
+        resolved.dense =
+            resolved.dense && element.dense && offset == RoundUp(offset, element.align);
         offset = RoundUp(offset, element.align);
         Member member{};
         member.name = label.empty() ? std::to_string(index) : label;
@@ -799,6 +842,7 @@ void SwiftReflection::LayOutStruct(const DwarfInfo& dwarf, Nominal* nominal, uin
         return;
     }
     uint64_t offset = 0;
+    nominal->self.dense = count != 0;
     for (uint32_t index = 0; index < count; ++index)
     {
         const uint64_t record = fields + DescriptorSize + index * RecordSize;
@@ -817,6 +861,8 @@ void SwiftReflection::LayOutStruct(const DwarfInfo& dwarf, Nominal* nominal, uin
             nominal->self.issue = type.issue;
             return;
         }
+        nominal->self.dense =
+            nominal->self.dense && type.dense && offset == RoundUp(offset, type.align);
         offset = RoundUp(offset, type.align);
         field.type = type.id;
         field.offset = offset;
@@ -836,8 +882,7 @@ void SwiftReflection::LayOutEnum(const DwarfInfo& dwarf, Nominal* nominal, uint6
         nominal->self.issue = Invalid;
         return;
     }
-    size_t payloads = 0;
-    Resolved payload;
+    std::vector<Resolved> payloads;
     for (uint32_t index = 0; index < count; ++index)
     {
         const uint64_t record = fields + DescriptorSize + index * RecordSize;
@@ -854,33 +899,74 @@ void SwiftReflection::LayOutEnum(const DwarfInfo& dwarf, Nominal* nominal, uint6
         }
         if (type_at != 0)
         {
-            payload = FromMangled(dwarf, type_at, nominal->args);
-            if ((flags & 1) != 0 || !payload.issue.empty())
+            Resolved payload;
+            one.indirect = (flags & 1) != 0;
+            if (one.indirect)
             {
-                nominal->self.issue =
-                    (flags & 1) != 0 ? "unsupported: enum payload" : payload.issue;
+                TypeInfo box;
+                box.kind = Kind::Struct;
+                box.lazy = true;
+                payload.size = 8;
+                payload.align = 8;
+                payload.inhabitants = true;
+                payload.id = Add(dwarf, std::move(box), &payload.issue);
+                boxes_[payload.id] = BoxKey{type_at, nominal->args};
+            }
+            else
+            {
+                payload = FromMangled(dwarf, type_at, nominal->args);
+            }
+            if (!payload.issue.empty())
+            {
+                nominal->self.issue = payload.issue;
                 return;
             }
             one.payload = payload.id;
-            ++payloads;
+            payloads.push_back(payload);
         }
         nominal->cases.push_back(one);
     }
-    if (payloads > 1)
-    {
-        nominal->self.issue = "unsupported: enum payload";
-        return;
-    }
-    if (payloads == 0)
+    if (payloads.empty())
     {
         nominal->self.size = count <= 1 ? 0 : count <= 256 ? 1 : 2;
         nominal->self.align = std::max<uint64_t>(nominal->self.size, 1);
         nominal->self.inhabitants = count > 1 && count < 256;
         return;
     }
-    nominal->self.align = payload.align;
+    if (payloads.size() == 1)
+    {
+        const Resolved& payload = payloads[0];
+        nominal->self.align = payload.align;
+        nominal->self.inhabitants = true;
+        nominal->self.size = (count == 1 || payload.inhabitants) ? payload.size : payload.size + 1;
+        return;
+    }
+    // Several payloads share the payload area. The tag goes into spare bits when every payload
+    // has some in common; only the layout that needs an extra tag byte (a payload as wide as the
+    // area with no spare bit at all) is decoded.
+    uint64_t area = 0;
+    uint64_t align = 1;
+    for (const Resolved& payload : payloads)
+    {
+        area = std::max(area, payload.size);
+        align = std::max(align, payload.align);
+    }
+    bool dense = false;
+    for (const Resolved& payload : payloads)
+    {
+        dense = dense || (payload.dense && payload.size == area);
+    }
+    const size_t empties = count - payloads.size();
+    if (!dense || payloads.size() + (empties != 0 ? 1 : 0) > 255 || (empties != 0 && area < 4))
+    {
+        nominal->self.issue = "unsupported: enum payload";
+        return;
+    }
+    nominal->tag_offset = static_cast<uint32_t>(area);
+    nominal->tag_bytes = 1;
+    nominal->self.size = area + 1;
+    nominal->self.align = align;
     nominal->self.inhabitants = true;
-    nominal->self.size = (count == 1 || payload.inhabitants) ? payload.size : payload.size + 1;
 }
 
 SwiftReflection::Nominal& SwiftReflection::Context(const DwarfInfo& dwarf, uint64_t context,
@@ -999,6 +1085,8 @@ void SwiftReflection::Apply(const DwarfInfo&, const Nominal& nominal, TypeInfo* 
     {
         type->swift_enum = true;
         type->cases = nominal.cases;
+        type->swift_tag_offset = nominal.tag_offset;
+        type->swift_tag_bytes = nominal.tag_bytes;
     }
     else
     {
@@ -1063,6 +1151,8 @@ void SwiftReflection::Complete(const DwarfInfo& dwarf, TypeInfo* type)
             type->members = shell->members;
             type->swift_enum = shell->swift_enum;
             type->cases = shell->cases;
+            type->swift_tag_offset = shell->swift_tag_offset;
+            type->swift_tag_bytes = shell->swift_tag_bytes;
             type->object = shell->object;
             type->issue = shell->issue;
             return;
@@ -1188,9 +1278,66 @@ uint64_t SwiftReflection::DynamicClass(const DwarfInfo& dwarf, uint64_t descript
     return nominal.object;
 }
 
+uint64_t SwiftReflection::TypeOfDescriptor(const DwarfInfo& dwarf, uint64_t descriptor,
+                                           std::string* issue)
+{
+    static const struct
+    {
+        const char* core;
+        const char* text;
+    } scalars[] = {
+        {"s3IntV", "Si"},           {"s4UIntV", "Su"},          {"s6DoubleV", "Sd"},
+        {"s5FloatV", "Sf"},         {"s4BoolV", "Sb"},          {"s6StringV", "SS"},
+        {"s4Int8V", "s4Int8V"},     {"s5Int16V", "s5Int16V"},   {"s5Int32V", "s5Int32V"},
+        {"s5Int64V", "s5Int64V"},   {"s5UInt8V", "s5UInt8V"},   {"s6UInt16V", "s6UInt16V"},
+        {"s6UInt32V", "s6UInt32V"}, {"s6UInt64V", "s6UInt64V"},
+    };
+    Index(dwarf);
+    uint32_t flags;
+    if (!ReadU32(dwarf, descriptor, &flags))
+    {
+        *issue = Invalid;
+        return 0;
+    }
+    const std::string core = CoreOf(dwarf, descriptor, 0);
+    for (const auto& scalar : scalars)
+    {
+        if (core == scalar.core)
+        {
+            const Resolved resolved = Builtin(dwarf, scalar.text);
+            *issue = resolved.issue;
+            return resolved.id;
+        }
+    }
+    if ((flags & GenericFlag) != 0)
+    {
+        *issue = "unsupported: generic " + Readable(core);
+        return 0;
+    }
+    const Nominal& nominal = Context(dwarf, descriptor, {});
+    if (!nominal.self.issue.empty() || nominal.self.id == 0)
+    {
+        *issue = nominal.self.issue.empty() ? Invalid : nominal.self.issue;
+        return 0;
+    }
+    return nominal.self.id;
+}
+
 void SwiftReflection::FillObject(const DwarfInfo& dwarf, uint64_t id, TypeInfo* type)
 {
     type->lazy = false;
+    if (auto box = boxes_.find(id); box != boxes_.end())
+    {
+        const Resolved payload = FromMangled(dwarf, box->second.type_at, box->second.args);
+        const TypeInfo* shell = payload.issue.empty() ? dwarf.Type(payload.id) : nullptr;
+        if (shell == nullptr)
+        {
+            type->issue = payload.issue.empty() ? Invalid : payload.issue;
+            return;
+        }
+        *type = *shell;
+        return;
+    }
     auto object = objects_.find(id);
     std::vector<Field> members;
     uint64_t size = 0;

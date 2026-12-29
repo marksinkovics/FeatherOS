@@ -19,6 +19,8 @@ struct SwiftCase
     std::string name;
     // Type id of the associated value; 0 for a case without one.
     uint64_t payload = 0;
+    // The payload is a heap box (an `indirect` case); the enum holds one reference to it.
+    bool indirect = false;
 };
 
 // Field, enum case and class layout of Swift types, read from the binary's reflection sections
@@ -37,6 +39,10 @@ public:
     uint64_t DynamicClass(const DwarfInfo& dwarf, uint64_t descriptor, std::string* name);
     // The context descriptor of a nominal type by its core mangled name, or 0.
     uint64_t ContextOf(const DwarfInfo& dwarf, const std::string& core);
+    // The type (a class is its reference type) of the non-generic nominal type or standard
+    // library scalar whose context descriptor is at the link-time address `descriptor`, or 0 with
+    // `issue` set.
+    uint64_t TypeOfDescriptor(const DwarfInfo& dwarf, uint64_t descriptor, std::string* issue);
 
 private:
     struct Field
@@ -51,6 +57,8 @@ private:
         uint64_t size = 0;
         uint64_t align = 1;
         bool inhabitants = false;
+        // Every bit of every byte is a value bit: no spare bits, so an enum puts its tag elsewhere.
+        bool dense = false;
         std::string text;
         std::string issue;
     };
@@ -72,10 +80,19 @@ private:
         std::vector<SwiftCase> cases;
         std::vector<Resolved> args;
         uint64_t object = 0;
+        uint32_t tag_offset = 0;
+        uint8_t tag_bytes = 0;
     };
     struct ObjectKey
     {
         uint64_t context = 0;
+        std::vector<Resolved> args;
+    };
+    // The payload type of an `indirect` case, resolved when first used: it usually contains the
+    // enum itself, which is still being laid out.
+    struct BoxKey
+    {
+        uint64_t type_at = 0;
         std::vector<Resolved> args;
     };
     struct Parser;
@@ -101,6 +118,7 @@ private:
                      const char* kind);
     Resolved Wrap(const DwarfInfo& dwarf, const Resolved& payload);
     Resolved Builtin(const DwarfInfo& dwarf, const std::string& text);
+    Resolved Weak(const DwarfInfo& dwarf, const Resolved& referent);
     uint64_t Add(const DwarfInfo& dwarf, TypeInfo type, std::string* issue);
     bool ApplyTuple(const DwarfInfo& dwarf, const std::string& core, TypeInfo* type);
 
@@ -111,6 +129,7 @@ private:
     std::map<std::pair<uint64_t, std::string>, Nominal> nominals_;
     std::map<std::string, Resolved> shells_;
     std::map<uint64_t, ObjectKey> objects_;
+    std::map<uint64_t, BoxKey> boxes_;
     Nominal cycle_;
     size_t types_ = 0;
 };

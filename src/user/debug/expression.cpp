@@ -1369,9 +1369,10 @@ std::string FormatLibraryText(const Scope& scope, uint64_t type_id, const TypeIn
         library.element_type != 0 ? scope.dwarf->SizeOf(library.element_type) : 0;
     if (stride == 0 || stride > MaximumPreviewBytes || library.count == 0)
     {
-        return library.summary;
+        return library.summary.empty() ? "<value>" : library.summary;
     }
-    std::string text = library.summary + " {";
+    std::string text = library.bare ? (library.summary.empty() ? "" : library.summary + " ")
+                                    : library.summary + " {";
     const size_t shown = std::min(library.count, MaximumPreviewElements);
     std::vector<uint8_t> bytes(stride);
     for (size_t index = 0; index < shown; ++index)
@@ -1393,6 +1394,10 @@ std::string FormatLibraryText(const Scope& scope, uint64_t type_id, const TypeIn
         text += (index != 0 ? ", " : "") + (ok ? FormatAt(scope, library.element_type, bytes.data(),
                                                           stride, format, false, depth + 1)
                                                : std::string("<invalid>"));
+    }
+    if (library.bare)
+    {
+        return text;
     }
     return text + (library.count > shown ? ", ...}" : "}");
 }

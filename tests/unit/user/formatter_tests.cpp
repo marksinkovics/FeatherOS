@@ -47,7 +47,7 @@ public:
     }
     std::string Describe(uint64_t) const override
     {
-        return "";
+        return symbol;
     }
     void Poke(uint64_t address, uint64_t value, size_t width = 8)
     {
@@ -57,6 +57,7 @@ public:
         }
     }
     std::map<uint64_t, uint8_t> bytes;
+    std::string symbol;
 };
 
 struct Rig
@@ -461,6 +462,22 @@ TEST_CASE("formatters: swift struct, enum and tuple fields", "[formatters][swift
     rig.memory.Poke(rig.Address("gFn"), 0x401000);
     rig.memory.Poke(rig.Address("gFn") + 8, Heap);
     CHECK(rig.Print("gFn") == "closure {fn 0x401000, context 0x500000}");
+    const std::pair<const char*, const char*> symbols[] = {
+        {"<$s5helloS2icfU_>", "<closure #1 in hello>"},
+        {"<$s5hello3runyS2iFS2icfU_+12>", "<closure #1 in hello.run+12>"},
+        {"<$s5hello1TV2goSiyFSiycfU0_>", "<closure #2 in hello.T.go>"},
+        {"<$s5hello1TV2goSiyFSiycfU11_>", "<closure #13 in hello.T.go>"},
+        {"<$s5hello3runyS2iF>", "<$s5hello3runyS2iF>"},
+        {"<$s5hello99runfU_>", "<$s5hello99runfU_>"},
+        {"<main+4>", "<main+4>"},
+        {"<$sfU_>", "<$sfU_>"},
+    };
+    for (const auto& [raw, readable] : symbols)
+    {
+        rig.memory.symbol = raw;
+        CHECK(rig.Print("gFn") == std::string("closure {fn ") + readable + ", context 0x500000}");
+    }
+    rig.memory.symbol.clear();
     CHECK(rig.Print("gShape").find("unsupported") != std::string::npos);
 }
 
@@ -609,6 +626,120 @@ TEST_CASE("formatters: swift class preview and dynamic type", "[formatters][swif
     rig.memory.Poke(Heap, metadata);
     rig.memory.Poke(metadata + 40, record);
     CHECK(rig.Print("gBase") == "Base 0x500000 {id = 3}");
+}
+
+TEST_CASE("formatters: swift existentials", "[formatters][swift]")
+{
+    Rig rig("swift_formatters_x86_64.fixture");
+    const uint64_t container = rig.Address("gAnyShape");
+    const uint64_t metadata = Heap + 0x1000;
+    const uint64_t point = rig.dwarf.SwiftContext("7swiftfx5PointV");
+    const uint64_t wide = rig.dwarf.SwiftContext("7swiftfx4WideV");
+    REQUIRE(point != 0);
+    REQUIRE(wide != 0);
+
+    rig.memory.Poke(metadata, 0x200);
+    rig.memory.Poke(metadata + 8, point);
+    rig.memory.Poke(container, 5);
+    const double ratio = 1.5;
+    uint64_t bits;
+    std::memcpy(&bits, &ratio, 8);
+    rig.memory.Poke(container + 8, bits);
+    rig.memory.Poke(container + 24, metadata);
+    CHECK(rig.Print("gAnyShape") == "Point {x = 5, y = 1.5}");
+    CHECK(rig.Expandable("gAnyShape"));
+
+    rig.memory.Poke(metadata + 8, wide);
+    rig.memory.Poke(container, Heap);
+    for (uint64_t index = 0; index < 4; ++index)
+    {
+        rig.memory.Poke(Heap + 16 + 8 * index, index + 1);
+    }
+    CHECK(rig.Print("gAnyShape") == "Wide {a = 1, b = 2, c = 3, d = 4}");
+    rig.memory.Poke(container, 0);
+    CHECK(rig.Print("gAnyShape") == "<invalid>");
+
+    rig.memory.Poke(container, Heap);
+    rig.memory.Poke(metadata, 0x300);
+    CHECK(rig.Print("gAnyShape").find("unsupported") != std::string::npos);
+    rig.memory.Poke(metadata, 0x200);
+    rig.memory.Poke(metadata + 8, 0x1234);
+    CHECK(rig.Print("gAnyShape") == "<invalid>");
+    rig.memory.Poke(container + 24, 0);
+    CHECK(rig.Print("gAnyShape") == "<invalid>");
+    rig.memory.Poke(container + 24, 0x10);
+    CHECK(rig.Print("gAnyShape") == "<invalid>");
+
+    const uint64_t tagged = rig.dwarf.SwiftContext("7swiftfx6TaggedC");
+    REQUIRE(tagged != 0);
+    rig.memory.Poke(metadata, 0);
+    rig.memory.Poke(metadata + 40, tagged);
+    rig.memory.Poke(Heap, metadata);
+    rig.memory.Poke(Heap + 0x100, metadata);
+    rig.memory.Poke(rig.Address("gNamed"), Heap + 0x100);
+    CHECK(rig.Print("gNamed") == "Tagged 0x500100 {tag = 0, title = \"\"}");
+    rig.memory.Poke(rig.Address("gAnyObject"), Heap + 0x100);
+    CHECK(rig.Print("gAnyObject") == "Tagged 0x500100 {tag = 0, title = \"\"}");
+    rig.memory.Poke(rig.Address("gAnyObject"), 0);
+    CHECK(rig.Print("gAnyObject") == "<invalid>");
+}
+
+TEST_CASE("formatters: swift multi-payload and indirect enums", "[formatters][swift]")
+{
+    Rig rig("swift_formatters_x86_64.fixture");
+    const uint64_t figure = rig.Address("gFigure");
+    CHECK(rig.Print("gFigure") == "circle {0}");
+    rig.memory.Poke(figure + 16, 2, 1);
+    CHECK(rig.Print("gFigure") == "none");
+    rig.memory.Poke(figure, 1);
+    CHECK(rig.Print("gFigure") == "point");
+    rig.memory.Poke(figure, 2);
+    CHECK(rig.Print("gFigure") == "<invalid>");
+    rig.memory.Poke(figure + 16, 0, 1);
+    rig.memory.Poke(figure, 3);
+    CHECK(rig.Print("gFigure") == "circle {3}");
+    rig.memory.Poke(figure + 8, 4);
+    rig.memory.Poke(figure + 16, 1, 1);
+    const std::string rect = rig.Print("gFigure");
+    INFO(rect);
+    CHECK(rect.find("rect {") == 0);
+    CHECK(rect.find("3") != std::string::npos);
+    CHECK(rect.find("4") != std::string::npos);
+    rig.memory.Poke(figure + 16, 3, 1);
+    CHECK(rig.Print("gFigure") == "<invalid>");
+
+    const uint64_t chain = rig.Address("gChain");
+    CHECK(rig.Print("gChain") == "end");
+    rig.memory.Poke(chain, Heap);
+    rig.memory.Poke(Heap + 16, 7);
+    const std::string link = rig.Print("gChain");
+    INFO(link);
+    CHECK(link.find("link {") == 0);
+    CHECK(link.find("7") != std::string::npos);
+    CHECK(link.find("end") != std::string::npos);
+    CHECK(rig.Expandable("gChain"));
+}
+
+TEST_CASE("formatters: swift weak and unowned references", "[formatters][swift]")
+{
+    Rig rig("swift_formatters_x86_64.fixture");
+    const uint64_t object = Heap;
+    const uint64_t side = Heap + 0x800;
+    const uint64_t target = Heap + 0x1000;
+    rig.memory.Poke(rig.Address("gLink"), object);
+    rig.memory.Poke(object + 16, 1);
+    rig.memory.Poke(object + 40, 2);
+    rig.memory.Poke(target + 16, 9);
+    CHECK(rig.Print("gLink") == "Link 0x500000 {count = 1, next = nil, up = nil, spare = 2}");
+    rig.memory.Poke(object + 24, side);
+    rig.memory.Poke(side, target);
+    CHECK(rig.Print("gLink.next") == "Link 0x501000 {count = 9, next = nil, up = nil, spare = 0}");
+    rig.memory.Poke(side, 0);
+    CHECK(rig.Print("gLink.next") == "nil");
+    rig.memory.Poke(object + 24, 0x10);
+    CHECK(rig.Print("gLink.next") == "<invalid>");
+    rig.memory.Poke(object + 32, target);
+    CHECK(rig.Print("gLink.up") == "some {Link 0x501000}");
 }
 
 TEST_CASE("formatters: swift reflection survives corrupt metadata", "[formatters][swift]")

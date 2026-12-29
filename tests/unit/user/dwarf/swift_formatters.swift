@@ -77,3 +77,18 @@ public var gPairBox = Pair(item: Box())
 public var gNested = Pair(item: Pair(item: 1))
 public var gBase: Base = Derived()
 public var gFn: (Int) -> Int = { $0 }
+
+public enum Figure { case circle(Int); case rect(Int, Int); case none; case point }
+public indirect enum Chain { case end; case link(Int, Chain) }
+public struct Wide: Shape { var a: Int; var b: Int; var c: Int; var d: Int; public var sides: Int { a } }
+public protocol Named: AnyObject { var tag: Int { get } }
+public final class Tagged: Named { public var tag = 1; var title = "t" }
+public final class Link { var count = 1; weak var next: Link?; unowned var up: Link?; var spare = 2 }
+
+public var gAnyShape: any Shape = Point(x: 0, y: 0)
+public var gAny: Any = 0
+public var gAnyObject: AnyObject = Tagged()
+public var gNamed: any Named = Tagged()
+public var gFigure = Figure.none
+public var gChain = Chain.end
+public var gLink = Link()

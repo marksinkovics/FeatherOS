@@ -30,6 +30,35 @@ def _forget(*rows):
     )
 
 
+BATCH_ONE = (
+    "+ probeNumbers = count=3 {10, 20, 30}   (const struct {...})",
+    "+ probeMaybe = some {7}   (const struct {...})",
+    '  probeText = "a Swift string stored on the heap"   '
+    "(const struct String)",
+    '+ probePoint = {x = 3, ratio = 1.5, tag = "pt"}   '
+    "(const struct ProbePoint)",
+    "+ probePair = {a = 4, b = 9}   (const struct ProbePair)",
+)
+BATCH_TWO = (
+    '+ probeWords = {a = "x", b = "y"}   (const struct ProbePair)',
+    "  probeFn = closure {fn <closure #1 in hello>, context 0x0}   "
+    "(const struct $sS2iIegyd_D)",
+    "+ probeSquare = ProbeSquare {side = 6}   (const struct ProbeShape)",
+    "+ probeBig = ProbeBig {a = 1, b = 2, c = 3, d = 4}   "
+    "(const struct ProbeShape)",
+    "+ probeAny = Int 42   (const struct $sypD)",
+)
+BATCH_THREE = (
+    "+ probeFigure = rect {{0 = 3, 1 = 4}}   (const struct ProbeFigure)",
+    "+ probeList = node {{0 = 1, 1 = node {{0 = 2, 1 = end}}}}   "
+    "(const struct ProbeList)",
+)
+
+
+def _batch(*names):
+    return tuple(step for name in names for step in _watch(name))
+
+
 SCRIPT = (
     "wait TextArea Code --window code --timeout 600000",
     "click Button Build --window code",
@@ -47,28 +76,22 @@ SCRIPT = (
     "advance 20000",
     "click Tab Debug --window code",
     "dump --window code",
-    *_watch("probeNumbers"),
-    *_watch("probeMaybe"),
-    *_watch("probeText"),
-    *_watch("probePoint"),
-    *_watch("probeBox"),
-    "advance 3000",
-    "dump --window code",
-    *_forget(
-        "+ probeNumbers = count=3 {10, 20, 30}   (const struct {...})",
-        "+ probeMaybe = some {7}   (const struct {...})",
-        '  probeText = "a Swift string stored on the heap"   '
-        "(const struct String)",
-        '+ probePoint = {x = 3, ratio = 1.5, tag = "pt"}   '
-        "(const struct ProbePoint)",
+    *_batch(
+        "probeNumbers", "probeMaybe", "probeText", "probePoint", "probePair"
     ),
-    *_watch("probePair"),
-    *_watch("probeWords"),
-    *_watch("probeBase"),
-    *_watch("probeFn"),
     "advance 3000",
     "dump --window code",
-    "advance 40000",
+    *_forget(*BATCH_ONE),
+    *_batch("probeWords", "probeFn", "probeSquare", "probeBig", "probeAny"),
+    "advance 3000",
+    "dump --window code",
+    *_forget(*BATCH_TWO),
+    *_batch("probeFigure", "probeList"),
+    "advance 3000",
+    "dump --window code",
+    *_forget(*BATCH_THREE),
+    *_batch("probeBox", "probeBase", "probeNamed", "probeLink", "probeLeaf"),
+    "advance 3000",
     "dump --window code",
     "advance 40000",
     "dump --window code",
@@ -122,9 +145,43 @@ class CodeSwiftUi(Case):
                 'let probeWords = ProbePair(a: "x", b: "y"); '
                 "let probeBase: ProbeBase = ProbeKid(); "
                 "let probeFn: (Int) -> Int = { $0 + 1 }; "
+                "protocol ProbeShape { var area: Int { get } }; "
+                "struct ProbeSquare: ProbeShape { var side = 6; "
+                "var area: Int { side * side } }; "
+                "struct ProbeBig: ProbeShape { var a = 1; var b = 2; "
+                "var c = 3; var d = 4; var area: Int { a + d } }; "
+                "protocol ProbeNamed: AnyObject { "
+                "var label: String { get } }; "
+                'final class ProbeTag: ProbeNamed { var label = "tag"; '
+                "var n = 8 }; "
+                "enum ProbeFigure { case circle(Int), rect(Int, Int), none }; "
+                "indirect enum ProbeList { case end; "
+                "case node(Int, ProbeList) }; "
+                "final class ProbeLink { var count = 4; "
+                "weak var next: ProbeLink?; unowned var up: ProbeLink?; "
+                "init(up: ProbeLink?) { self.up = up } }; "
+                "let probeSquare: ProbeShape = ProbeSquare(); "
+                "let probeBig: ProbeShape = ProbeBig(); "
+                "let probeAny: Any = 42; "
+                "let probeNamed: ProbeNamed = ProbeTag(); "
+                "let probeW = 3; let probeH = 4; "
+                "let probeFigure = ProbeFigure.rect(probeW, probeH); "
+                "let probeHead = 1; let probeNext = 2; "
+                "let probeList = ProbeList.node(probeHead, "
+                ".node(probeNext, .end)); "
+                "let probeLeaf = ProbeLink(up: nil); "
+                "let probeLink = ProbeLink(up: probeLeaf); "
+                "probeLink.next = probeLeaf; "
                 'print("probe pair \\(probePair.a) \\(probePair.b) '
                 "id \\(probeBase.id) fn \\(probeFn(1)) "
-                'words \\(probeWords.a)\\(probeWords.b)")\n',
+                'words \\(probeWords.a)\\(probeWords.b)"); '
+                'print("probe shapes '
+                "\\((probeSquare as! ProbeSquare).side) "
+                "\\((probeBig as! ProbeBig).d) "
+                "any \\(probeAny) tag \\(probeNamed.label) "
+                "link \\(probeLink.count) "
+                "fig \\(probeW) \\(probeH) "
+                'list \\(probeHead) \\(probeNext)")\n',
                 1,
             )
         )
@@ -208,6 +265,17 @@ class CodeSwiftUi(Case):
         if printed is None:
             return f"the program printed no probe line{result.limit_note}"
         first, second, ident, called, word_a, word_b = printed.groups()
+        shapes = re.search(
+            r"probe shapes (\d+) (\d+) any (\d+) tag (\w+) link (\d+) "
+            r"fig (\d+) (\d+) list (\d+) (\d+)",
+            text,
+        )
+        if shapes is None:
+            return f"the program printed no shapes line{result.limit_note}"
+        side, deep, anything, label, links, width, height, head, after = (
+            shapes.groups()
+        )
+        address = r"0x[0-9a-f]+"
         checks = {
             "the built window": r'Label "Hello from FeatherOS Swift"',
             "the click": r'Label "Clicked 1 times"',
@@ -244,6 +312,39 @@ class CodeSwiftUi(Case):
             "the subclass of a base typed variable": (
                 r'ListItem "[+ -] probeBase = ProbeKid 0x[0-9a-f]+ '
                 rf'\{{id = {ident}, label = \\?"kid\\?"\}}'
+            ),
+            "an inline struct in a protocol value": (
+                rf'ListItem "[+ -] probeSquare = ProbeSquare '
+                rf"\{{side = {side}\}}"
+            ),
+            "a boxed struct in a protocol value": (
+                r'ListItem "[+ -] probeBig = ProbeBig '
+                r"\{a = 1, b = 2, c = 3, "
+                rf"d = {deep}\}}"
+            ),
+            "an Any holding an Int": (
+                rf'ListItem "[+ -] probeAny = Int {anything}   '
+            ),
+            "a class-bound protocol value": (
+                rf'ListItem "[+ -] probeNamed = ProbeTag {address} '
+                rf'\{{label = \\?"{label}\\?", n = 8\}}'
+            ),
+            "a multi-payload enum": (
+                rf'ListItem "[+ -] probeFigure = rect \{{\{{0 = {width}, '
+                rf"1 = {height}\}}\}}"
+            ),
+            "an indirect enum": (
+                rf'ListItem "[+ -] probeList = node \{{\{{0 = {head}, '
+                rf"1 = node \{{\{{0 = {after}, 1 = end\}}\}}\}}\}}"
+            ),
+            "a weak and an unowned reference": (
+                rf'ListItem "[+ -] probeLink = ProbeLink {address} '
+                rf"\{{count = {links}, next = ProbeLink {address}, "
+                rf"up = some \{{ProbeLink {address}\}}\}}"
+            ),
+            "a nil weak reference": (
+                rf'ListItem "[+ -] probeLeaf = ProbeLink {address} '
+                r"\{count = 4, next = nil, up = nil\}"
             ),
             "the closure result": rf"fn {called} words",
             "the script end": rf"^uitest: \[{len(SCRIPT)}\] exit 0",

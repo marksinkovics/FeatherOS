@@ -110,6 +110,9 @@ struct TypeInfo
     // their offsets from the object start), and why the type cannot be shown ("" when it can).
     std::vector<SwiftCase> cases;
     bool swift_enum = false;
+    // A multi-payload enum: the tag is `swift_tag_bytes` bytes at `swift_tag_offset`.
+    uint32_t swift_tag_offset = 0;
+    uint8_t swift_tag_bytes = 0;
     uint64_t object = 0;
     std::string issue;
     // An object layout whose members are read from the reflection data on first use.
@@ -176,6 +179,8 @@ public:
     // The object layout of the Swift class whose context descriptor sits at a link-time address.
     uint64_t SwiftDynamicClass(uint64_t descriptor, std::string* name) const;
     uint64_t SwiftContext(const std::string& core) const;
+    // The type for a nominal type's context descriptor (link-time address); 0 with `issue` set.
+    uint64_t SwiftTypeOfDescriptor(uint64_t descriptor, std::string* issue) const;
     // The bytes of the image at a link-time address of an allocated section; null when the range
     // does not lie inside one section.
     const uint8_t* ImageAt(uint64_t address, uint64_t size) const;
