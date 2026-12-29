@@ -64,4 +64,10 @@ bool OwnerAtFlags(int flags, bool* no_follow)
     return true;
 }
 
+long PreferredBlockSize(uint32_t mode)
+{
+    const uint32_t type = mode & User::ModeTypeMask;
+    return type == User::ModeRegular || type == User::ModeBlockDevice ? 65536 : 4096;
+}
+
 } // namespace FeatherOS::LibC

@@ -7,7 +7,7 @@
 namespace
 {
 
-constexpr blksize_t BlockSize = 512;
+constexpr blkcnt_t BlockSize = 512;
 
 static_assert(S_IFMT == FeatherOS::User::ModeTypeMask && S_IFREG == FeatherOS::User::ModeRegular &&
               S_IFDIR == FeatherOS::User::ModeDirectory &&
@@ -35,7 +35,8 @@ int Convert(uint64_t result, const FeatherOS::User::FileStatus& file_status, str
     status->st_uid = static_cast<uid_t>(file_status.owner);
     status->st_gid = static_cast<gid_t>(file_status.group);
     status->st_size = static_cast<off_t>(file_status.size);
-    status->st_blksize = BlockSize;
+    status->st_blksize =
+        static_cast<blksize_t>(FeatherOS::LibC::PreferredBlockSize(file_status.mode));
     status->st_blocks = static_cast<blkcnt_t>((file_status.size + BlockSize - 1) / BlockSize);
     status->st_atim = ToTimespec(file_status.access_time);
     status->st_mtim = ToTimespec(file_status.modify_time);

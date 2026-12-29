@@ -83,3 +83,11 @@ Cost model, harsh stick (150 IOPS, 1.5 MB/s writes): all writes about 3471 / 150
 
 Not done: a per-open-file write-back window (merge appends into 64 KiB, flush on close, `fsync`, exit, and before any `read`/`stat`/`rename`/`unlink`/mmap of the file by any process). A window must stay coherent with every other path to the same file, a change across `files.cpp`, the VFS and process exit for at most 6 % of the build, so it is not shipped; the trade-off (a pulled stick loses the open files' last chunk) stays the owner's to accept. The cheaper route is the writer: find which output `swift-frontend` writes in 512-byte calls (about 1 MB in total) and give it a larger buffer in the swift patch.
 
+
+### As built: st_blksize (2026-12-28)
+
+`raw_fd_ostream::preferred_buffer_size()` (LLVM, used by `swift-frontend`) returns `st_blksize`, and `stat` reported 512 for every file; it now reports 64 KiB for regular files and block devices and 4096 for the rest (`LibC::PreferredBlockSize`),. `st_blocks` is unchanged.
+
+First `ui-swift` build on the dev stick (x86-64, 35 MB/s throttle), before then after: `swift-frontend` `write` calls of at most 512 B 2076 then 20; device writes 3477 then 793 (single-block 2818 then 119), 52.9 then 44.2 MB, 1.0 s then 0.3 s in disk; case 903 (`DEVPERF_STEPS=0`) 334 s then 314 s.
+
+`BUFSIZ` stays 512: 4096 added 16 pages of static `FILE` buffers to every program image and failed the shell page-limit check (16297 pages of 16300). Gap: stdio output still uses 512-byte buffers (`setvbuf` ignores the size).

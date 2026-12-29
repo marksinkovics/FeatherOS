@@ -80,3 +80,14 @@ TEST_CASE("fchownat takes only AT_SYMLINK_NOFOLLOW", "[libc][file_mode]")
     CHECK(no_follow);
     CHECK_FALSE(LibC::OwnerAtFlags(AT_SYMLINK_NOFOLLOW | 0x1000000, &no_follow));
 }
+
+TEST_CASE("st_blksize is 64 KiB for regular files and block devices, 4096 otherwise",
+          "[libc][file_mode]")
+{
+    CHECK(LibC::PreferredBlockSize(User::ModeRegular | 0644) == 65536);
+    CHECK(LibC::PreferredBlockSize(User::ModeBlockDevice | 0660) == 65536);
+    CHECK(LibC::PreferredBlockSize(User::ModeDirectory | 0755) == 4096);
+    CHECK(LibC::PreferredBlockSize(User::ModeFifo) == 4096);
+    CHECK(LibC::PreferredBlockSize(User::ModeCharacterDevice) == 4096);
+    CHECK(LibC::PreferredBlockSize(User::ModeSymbolicLink) == 4096);
+}

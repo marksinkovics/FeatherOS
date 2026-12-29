@@ -32,6 +32,10 @@ bool DuplicateThreeFlags(int source, int target, int flags, uint64_t* kernel_fla
 // The flags of fchownat: only AT_SYMLINK_NOFOLLOW is allowed; sets *no_follow. False for others.
 bool OwnerAtFlags(int flags, bool* no_follow);
 
+// stat's st_blksize: 64 KiB for regular files and block devices (LLVM and other tools size their
+// output buffers from it; 512 B made every write a 4 KiB read-modify-write), 4096 otherwise.
+long PreferredBlockSize(uint32_t mode);
+
 } // namespace FeatherOS::LibC
 
 #endif
