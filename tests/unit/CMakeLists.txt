@@ -850,6 +850,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/debug/debugger_values.cpp"
     "${FEATHEROS_ROOT}/src/user/debug/value_formatters.cpp"
     "${FEATHEROS_ROOT}/src/user/debug/dwarf.cpp"
+    "${FEATHEROS_ROOT}/src/user/debug/swift_reflection.cpp"
     "${FEATHEROS_ROOT}/src/user/debug/elf_symbols.cpp"
     "${FEATHEROS_ROOT}/src/user/debug/expression.cpp"
     "${FEATHEROS_ROOT}/src/user/auth/account_files.cpp"

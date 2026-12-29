@@ -26,3 +26,31 @@ public var gShape: Shape? = nil
 public var gPair = Pair(item: 1)
 
 @inline(never) public func touch() -> Int { gInt + gArray.count }
+
+public struct Inner { var a: Int8; var b: Bool }
+public struct Rec
+{
+    var count: Int
+    var ratio: Double
+    var flag: Bool
+    var name: String
+    var items: [Int]
+    var maybe: Int?
+    var inner: Inner
+    var pair: (Int, String)
+}
+public class Base { var id = 1 }
+public class Derived: Base
+{
+    var label = "x"
+    var next: Derived? = nil
+}
+public enum Color { case red, green, blue }
+public enum Reply { case none; case value(Int); case other }
+
+public var gRec = Rec(count: 0, ratio: 0, flag: false, name: "", items: [], maybe: nil,
+                      inner: Inner(a: 0, b: false), pair: (0, ""))
+public var gDerived = Derived()
+public var gColor = Color.red
+public var gReply = Reply.none
+public var gColors: [Color] = []

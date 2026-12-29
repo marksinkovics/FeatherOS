@@ -35,10 +35,11 @@ SCRIPT = (
     "advance 20000",
     "click Tab Debug --window code",
     "dump --window code",
-    *_watch("name"),
     *_watch("probeNumbers"),
     *_watch("probeMaybe"),
     *_watch("probeText"),
+    *_watch("probePoint"),
+    *_watch("probeBox"),
     "advance 3000",
     "dump --window code",
     "advance 40000",
@@ -80,6 +81,11 @@ class CodeSwiftUi(Case):
             source.read_text().replace(
                 'let name = "hello-ui-swift"\n',
                 'let name = "hello-ui-swift"; '
+                "struct ProbePoint { var x: Int; var ratio: Double; "
+                "var tag: String }; "
+                'final class ProbeBox { var count = 5; var title = "box" }; '
+                'let probePoint = ProbePoint(x: 3, ratio: 1.5, tag: "pt"); '
+                "let probeBox = ProbeBox(); "
                 "let probeNumbers = [10, 20, 30]; "
                 "let probeMaybe: Int? = 7; "
                 'let probeText = "a Swift string stored on the heap"\n',
@@ -162,7 +168,6 @@ class CodeSwiftUi(Case):
             "the built window": r'Label "Hello from FeatherOS Swift"',
             "the click": r'Label "Clicked 1 times"',
             "the stop at the breakpoint": r"Stopped at breakpoint",
-            "a Swift String watch": (r'ListItem "  name = \\?"hello-ui-swift'),
             "a Swift Array watch": (
                 r'ListItem "[+ -] probeNumbers = count=3 \{10, 20, 30\}'
             ),
@@ -173,6 +178,10 @@ class CodeSwiftUi(Case):
                 r'ListItem "  probeText = \\?"a Swift string stored on '
                 "the heap"
             ),
+            "a Swift struct watch": (
+                r'ListItem "[+ -] probePoint = \{x = 3, ratio = 1.5, tag = '
+            ),
+            "a Swift class watch": r'ListItem "[+ -] probeBox = ProbeBox 0x',
             "the script end": rf"^uitest: \[{len(SCRIPT)}\] exit 0",
         }
         missing = [

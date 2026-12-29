@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include "user/debug/swift_reflection.h"
+
 namespace FeatherOS::Debug
 {
 
@@ -104,6 +106,14 @@ struct TypeInfo
     std::vector<Member> members;
     std::vector<uint64_t> dimensions;
     std::vector<Enumerator> enumerators;
+    // Swift reflection: the cases of an enum, the object layout struct of a class (members at
+    // their offsets from the object start), and why the type cannot be shown ("" when it can).
+    std::vector<SwiftCase> cases;
+    bool swift_enum = false;
+    uint64_t object = 0;
+    std::string issue;
+    // An object layout whose members are read from the reflection data on first use.
+    bool lazy = false;
 };
 
 // The size of a Swift standard library scalar by linkage name, for the types whose DIE has none;
@@ -161,6 +171,11 @@ public:
     uint64_t PointerTo(uint64_t target) const;
     // An array of `dimensions` elements of `element`, for a row of a multi-dimensional array.
     uint64_t ArrayOf(uint64_t element, std::vector<uint64_t> dimensions) const;
+    // Registers a type that has no DIE (Swift reflection builds these) and returns its id.
+    uint64_t AddType(TypeInfo type) const;
+    // The bytes of the image at a link-time address of an allocated section; null when the range
+    // does not lie inside one section.
+    const uint8_t* ImageAt(uint64_t address, uint64_t size) const;
     // The type with typedefs and qualifiers removed.
     const TypeInfo* Strip(uint64_t id) const;
     uint64_t SizeOf(uint64_t id) const;
@@ -169,6 +184,7 @@ public:
     bool FrameRule(uint64_t pc, uint32_t* reg, int64_t* offset) const;
 
 private:
+    friend class SwiftReflection;
     struct Section
     {
         const uint8_t* data = nullptr;
@@ -296,6 +312,9 @@ private:
     mutable std::map<uint64_t, TypeInfo> types_;
     mutable uint64_t next_synthetic_ = 1ULL << 62;
     mutable std::map<uint64_t, uint64_t> pointers_;
+    std::vector<Section> allocated_;
+    Section swift_fields_;
+    mutable SwiftReflection swift_;
     mutable bool frames_loaded_ = false;
     mutable std::vector<CieRecord> cies_;
     mutable std::vector<FdeRecord> fdes_;

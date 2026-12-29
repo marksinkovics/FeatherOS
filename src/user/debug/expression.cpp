@@ -793,6 +793,17 @@ private:
             }
             type = Stripped(scope_, value.type);
         }
+        if (type != nullptr && type->kind == Kind::Struct && type->object != 0 &&
+            name.rfind(LibraryChildPrefix, 0) != 0)
+        {
+            uint64_t object = 0;
+            memcpy(&object, value.bytes.data(), std::min<size_t>(8, value.bytes.size()));
+            if (!Fetch(scope_, type->object, object, &value, error_))
+            {
+                return false;
+            }
+            type = Stripped(scope_, value.type);
+        }
         if (type == nullptr || type->kind != Kind::Struct)
         {
             return Fail("Attempt to extract a component of a value that is not a structure.");

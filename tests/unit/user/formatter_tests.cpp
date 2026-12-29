@@ -429,17 +429,122 @@ TEST_CASE("formatters: swift containers", "[formatters][swift]")
 
     CHECK(rig.Print("gBox") == "nil");
     rig.memory.Poke(rig.Address("gBox"), Heap);
-    CHECK(rig.Print("gBox") == "some {unsupported: Swift class Box}");
+    CHECK(rig.Print("gBox") == "some {Box 0x500000}");
 }
 
-TEST_CASE("formatters: swift types without field information", "[formatters][swift]")
+TEST_CASE("formatters: swift struct, enum and tuple fields", "[formatters][swift]")
 {
     Rig rig("swift_formatters_x86_64.fixture");
-    CHECK(rig.Print("gPoint") == "unsupported: Swift struct Point");
-    CHECK(rig.Print("gMode") == "unsupported: Swift enum Mode");
-    CHECK(rig.Print("gTuple") == "unsupported: tuple");
+    const uint64_t point = rig.Address("gPoint");
+    rig.memory.Poke(point, 7);
+    const double ratio = 1.5;
+    uint64_t bits;
+    std::memcpy(&bits, &ratio, 8);
+    rig.memory.Poke(point + 8, bits);
+    CHECK(rig.Print("gPoint") == "{x = 7, y = 1.5}");
+    CHECK(rig.Print("gPoint.x") == "7");
+    CHECK(rig.Expandable("gPoint"));
+
+    CHECK(rig.Print("gMode") == "on");
+    rig.memory.Poke(rig.Address("gMode"), 1, 1);
+    CHECK(rig.Print("gMode") == "off");
+    rig.memory.Poke(rig.Address("gMode"), 2, 1);
+    CHECK(rig.Print("gMode") == "<invalid>");
+
+    rig.memory.Poke(rig.Address("gTuple"), 4);
+    PokeSmall(rig.memory, rig.Address("gTuple") + 8, "ab");
+    CHECK(rig.Print("gTuple") == "{0 = 4, 1 = \"ab\"}");
+
     CHECK(rig.Print("gClosure").find("unsupported") != std::string::npos);
     CHECK(rig.Print("gShape").find("unsupported") != std::string::npos);
     CHECK(rig.Print("gPair").find("unsupported") != std::string::npos);
-    CHECK_FALSE(rig.Expandable("gPoint"));
+}
+
+TEST_CASE("formatters: swift nested fields, classes and payload enums", "[formatters][swift]")
+{
+    Rig rig("swift_formatters_x86_64.fixture");
+    const uint64_t rec = rig.Address("gRec");
+    rig.memory.Poke(rec, 3);
+    PokeSmall(rig.memory, rec + 24, "nm");
+    rig.memory.Poke(rec + 48, 9);
+    rig.memory.Poke(rec + 58, 1, 1);
+    const std::string text = rig.Print("gRec");
+    INFO(text);
+    CHECK(text.find("count = 3") != std::string::npos);
+    CHECK(text.find("name = \"nm\"") != std::string::npos);
+    CHECK(text.find("inner = {a = ") != std::string::npos);
+    CHECK(text.find("maybe = some {9}") != std::string::npos);
+    CHECK(rig.Print("gRec.name") == "\"nm\"");
+    CHECK(rig.Print("gRec.inner.b").find("true") != std::string::npos);
+    CHECK(rig.Print("gRec.pair") == "{0 = 0, 1 = \"\"}");
+
+    const uint64_t object = rig.Address("gDerived");
+    CHECK(rig.Print("gDerived") == "Derived 0x0");
+    rig.memory.Poke(object, Heap);
+    rig.memory.Poke(Heap + 16, 11);
+    PokeSmall(rig.memory, Heap + 24, "lbl");
+    CHECK(rig.Print("gDerived") == "Derived 0x500000");
+    CHECK(rig.Expandable("gDerived"));
+    CHECK(rig.Print("gDerived.id") == "11");
+    CHECK(rig.Print("gDerived.label") == "\"lbl\"");
+    CHECK(rig.Print("gDerived.__child_0") == "11");
+    CHECK(rig.Print("gDerived.next") == "nil");
+    rig.memory.Poke(Heap + 40, Heap);
+    CHECK(rig.Print("gDerived.next") == "some {Derived 0x500000}");
+    CHECK(rig.Print("gDerived.next.__child_0") == "Derived 0x500000");
+
+    CHECK(rig.Print("gColor") == "red");
+    rig.memory.Poke(rig.Address("gColor"), 2, 1);
+    CHECK(rig.Print("gColor") == "blue");
+    rig.memory.Poke(rig.Address("gColor"), 3, 1);
+    CHECK(rig.Print("gColor") == "<invalid>");
+
+    const uint64_t reply = rig.Address("gReply");
+    rig.memory.Poke(reply + 8, 1, 1);
+    CHECK(rig.Print("gReply") == "none");
+    rig.memory.Poke(reply, 1);
+    CHECK(rig.Print("gReply") == "other");
+    rig.memory.Poke(reply + 8, 0, 1);
+    rig.memory.Poke(reply, 12);
+    CHECK(rig.Print("gReply") == "value {12}");
+    rig.memory.Poke(reply + 8, 2, 1);
+    CHECK(rig.Print("gReply") == "<invalid>");
+}
+
+TEST_CASE("formatters: swift reflection survives corrupt metadata", "[formatters][swift]")
+{
+    std::ifstream file(std::string(FEATHEROS_DWARF_FIXTURES) + "/swift_formatters_x86_64.fixture",
+                       std::ios::binary);
+    const std::vector<uint8_t> original((std::istreambuf_iterator<char>(file)), {});
+    REQUIRE_FALSE(original.empty());
+    DwarfInfo clean;
+    REQUIRE(clean.Load(original));
+    uint64_t seed = 12345;
+    auto next = [&seed]
+    {
+        seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
+        return static_cast<uint32_t>(seed >> 33);
+    };
+    // The allocated swift5_* sections sit between the first page and the debug sections.
+    for (int round = 0; round < 60; ++round)
+    {
+        std::vector<uint8_t> image = original;
+        for (int flips = 0; flips < 40; ++flips)
+        {
+            const size_t at = 0x1000 + next() % 0x2000;
+            image[at] = round % 3 == 0 ? 0xff : static_cast<uint8_t>(next());
+        }
+        DwarfInfo dwarf;
+        if (!dwarf.Load(image))
+        {
+            continue;
+        }
+        Rig rig("swift_formatters_x86_64.fixture");
+        rig.dwarf = dwarf;
+        for (const char* name : {"gPoint", "gRec", "gDerived", "gMode", "gColor", "gReply", "gTuple"})
+        {
+            const std::string text = rig.Print(name);
+            CHECK(text.size() < 4096);
+        }
+    }
 }

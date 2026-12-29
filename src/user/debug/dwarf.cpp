@@ -42,6 +42,7 @@ struct ElfSection
 };
 
 constexpr uint64_t SectionCompressed = 1ULL << 11;
+constexpr uint64_t SectionAllocated = 1ULL << 1;
 constexpr uint32_t SectionNoBits = 8;
 
 constexpr uint32_t TagArray = 0x01;
@@ -307,6 +308,9 @@ bool DwarfInfo::Load(std::vector<uint8_t> image)
     globals_.clear();
     types_.clear();
     pointers_.clear();
+    allocated_.clear();
+    swift_fields_ = Section();
+    swift_.Reset();
     cies_.clear();
     fdes_.clear();
     frames_loaded_ = false;
@@ -350,6 +354,18 @@ bool DwarfInfo::Load(std::vector<uint8_t> image)
             continue;
         }
         const std::string name = TextAt(image_.data() + names.offset, names.size, section.name);
+        if ((section.flags & SectionAllocated) != 0)
+        {
+            Section range;
+            range.data = image_.data() + section.offset;
+            range.size = section.size;
+            range.address = section.address;
+            allocated_.push_back(range);
+            if (name == "swift5_fieldmd")
+            {
+                swift_fields_ = range;
+            }
+        }
         Section* target = name == ".debug_info"          ? &info_
                           : name == ".debug_abbrev"      ? &abbrev_
                           : name == ".debug_str"         ? &str_
@@ -1696,6 +1712,26 @@ uint64_t DwarfInfo::ArrayOf(uint64_t element, std::vector<uint64_t> dimensions) 
     return id;
 }
 
+uint64_t DwarfInfo::AddType(TypeInfo type) const
+{
+    const uint64_t id = next_synthetic_++;
+    types_[id] = std::move(type);
+    return id;
+}
+
+const uint8_t* DwarfInfo::ImageAt(uint64_t address, uint64_t size) const
+{
+    for (const Section& section : allocated_)
+    {
+        if (address >= section.address && size <= section.size &&
+            address - section.address <= section.size - size)
+        {
+            return section.data + (address - section.address);
+        }
+    }
+    return nullptr;
+}
+
 const TypeInfo* DwarfInfo::Type(uint64_t id) const
 {
     if (id == 0)
@@ -1704,6 +1740,10 @@ const TypeInfo* DwarfInfo::Type(uint64_t id) const
     }
     if (auto found = types_.find(id); found != types_.end())
     {
+        if (found->second.lazy)
+        {
+            swift_.FillObject(*this, id, &found->second);
+        }
         return &found->second;
     }
     TypeInfo type;
@@ -1722,6 +1762,10 @@ const TypeInfo* DwarfInfo::Type(uint64_t id) const
     else if (!ParseType(id, &type))
     {
         return nullptr;
+    }
+    else
+    {
+        swift_.Complete(*this, &type);
     }
     return &(types_[id] = std::move(type));
 }

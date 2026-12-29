@@ -106,6 +106,7 @@ add_library(featheros_user_support STATIC
     debug/debugger_values.cpp
     debug/value_formatters.cpp
     debug/dwarf.cpp
+    debug/swift_reflection.cpp
     debug/elf_symbols.cpp
     debug/expression.cpp
     debug/system_tracee.cpp

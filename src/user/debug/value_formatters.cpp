@@ -23,6 +23,7 @@ enum class Plan
     Single,
     Tree,
     Hash,
+    Object,
 };
 
 struct Described
@@ -582,6 +583,118 @@ Described DescribeSwiftBuffer(const Scope& scope, const SwiftType& swift, const 
     return described;
 }
 
+Described DescribeSwiftEnum(const Scope& scope, const TypeInfo& info, const uint8_t* data,
+                            size_t size)
+{
+    Described described;
+    const std::vector<SwiftCase>& cases = info.cases;
+    size_t payload_case = cases.size();
+    for (size_t index = 0; index < cases.size(); ++index)
+    {
+        if (cases[index].payload != 0)
+        {
+            payload_case = index;
+        }
+    }
+    if (payload_case == cases.size())
+    {
+        const uint64_t tag = size == 0 ? 0 : Load(data, size, 0, std::min<size_t>(size, 2));
+        if (tag >= cases.size())
+        {
+            return Invalid();
+        }
+        described.value.summary = cases[tag].name;
+        return described;
+    }
+    const uint64_t payload_type = cases[payload_case].payload;
+    const uint64_t payload = SwiftSizeOf(scope, payload_type);
+    const TypeInfo* stripped = StructOf(scope, payload_type);
+    const SwiftType inner = stripped != nullptr ? ClassifySwift(scope, *stripped) : SwiftType{};
+    const uint64_t empties = cases.size() - 1;
+    bool has_payload = true;
+    uint64_t empty = 0;
+    if (cases.size() == 1)
+    {
+        has_payload = true;
+    }
+    else if (size == payload + 1)
+    {
+        const uint64_t tag = Load(data, size, payload, 1);
+        if (tag > 1)
+        {
+            return Invalid();
+        }
+        has_payload = tag == 0;
+        empty = Load(data, size, 0, std::min<size_t>(payload, 8));
+    }
+    else if (size == payload && payload == 8 &&
+             (inner.kind == SwiftKind::Array || inner.kind == SwiftKind::Dictionary ||
+              inner.kind == SwiftKind::Set || inner.nominal == 'C'))
+    {
+        empty = Load(data, size, 0);
+        has_payload = empty >= empties;
+    }
+    else if (size == payload && payload == 1 && inner.kind == SwiftKind::Bool)
+    {
+        const uint64_t raw = Load(data, size, 0, 1);
+        has_payload = raw < 2;
+        empty = raw >= 2 ? raw - 2 : 0;
+    }
+    else
+    {
+        described.value.summary = "unsupported: enum payload";
+        return described;
+    }
+    if (!has_payload)
+    {
+        if (empty >= empties)
+        {
+            return Invalid();
+        }
+        size_t seen = 0;
+        for (size_t index = 0; index < cases.size(); ++index)
+        {
+            if (index != payload_case && seen++ == empty)
+            {
+                described.value.summary = cases[index].name;
+                return described;
+            }
+        }
+        return Invalid();
+    }
+    described.plan = Plan::Single;
+    described.name = "value";
+    described.value.summary = cases[payload_case].name;
+    described.value.count = 1;
+    described.node_type = payload_type;
+    described.relative = true;
+    described.value.element_type = payload_type;
+    described.value.payload_inside = true;
+    return described;
+}
+
+Described DescribeSwiftClass(const Scope& scope, const TypeInfo& info, const uint8_t* data,
+                             size_t size)
+{
+    Described described;
+    const TypeInfo* object = scope.dwarf->Type(info.object);
+    if (object == nullptr || !object->issue.empty())
+    {
+        described.value.summary = object == nullptr ? "<invalid>" : object->issue;
+        return described;
+    }
+    const uint64_t pointer = Load(data, size, 0);
+    described.value.summary = info.name + " " + Hex(pointer);
+    if (pointer != 0 && !object->members.empty())
+    {
+        described.plan = Plan::Object;
+        described.node_type = info.object;
+        described.head = pointer;
+        described.value.count = object->members.size();
+    }
+    return described;
+}
+
 Described DescribeSwift(const Scope& scope, const TypeInfo& type, const uint8_t* data, size_t size)
 {
     const SwiftType swift = ClassifySwift(scope, type);
@@ -644,7 +757,12 @@ Described DescribeSwift(const Scope& scope, const TypeInfo& type, const uint8_t*
     case SwiftKind::Set:
         return DescribeSwiftBuffer(scope, swift, data, size);
     case SwiftKind::Tuple:
-        described.value.summary = "unsupported: tuple";
+        if (!swift.info->members.empty())
+        {
+            return {};
+        }
+        described.value.summary =
+            swift.info->issue.empty() ? "unsupported: tuple" : swift.info->issue;
         return described;
     case SwiftKind::Closure:
         described.value.summary = "unsupported: closure";
@@ -658,6 +776,19 @@ Described DescribeSwift(const Scope& scope, const TypeInfo& type, const uint8_t*
     if (Mangled(*swift.info).rfind("$s", 0) != 0 || !swift.info->members.empty())
     {
         return {};
+    }
+    if (swift.info->object != 0)
+    {
+        return DescribeSwiftClass(scope, *swift.info, data, size);
+    }
+    if (swift.info->swift_enum)
+    {
+        return DescribeSwiftEnum(scope, *swift.info, data, size);
+    }
+    if (!swift.info->issue.empty())
+    {
+        described.value.summary = swift.info->issue;
+        return described;
     }
     const char* what = swift.nominal == 'C'   ? "class"
                        : swift.nominal == 'O' ? "enum"
@@ -841,6 +972,19 @@ bool LibraryChildAt(const Scope& scope, uint64_t, const TypeInfo& type, const ui
         child->type = described.node_type;
         child->address = node + HashPayload;
         return node != 0;
+    }
+    case Plan::Object:
+    {
+        const TypeInfo* object = scope.dwarf->Type(described.node_type);
+        if (object == nullptr || index >= object->members.size())
+        {
+            return false;
+        }
+        const Member& member = object->members[index];
+        child->name = member.name;
+        child->type = member.type;
+        child->address = described.head + member.offset;
+        return true;
     }
     case Plan::None:
         return false;
