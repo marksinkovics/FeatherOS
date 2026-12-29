@@ -388,19 +388,31 @@ WATCH_SCRIPT = (
     "advance 5000",
     "click Tab Debug --window code",
     "wait Label 'Stopped at breakpoint' --window code --timeout 400000",
-    _frame("main", 18),
+    _frame("main", 20),
     *_watch("sum"),
     *_watch("i * 2"),
     *_watch("words"),
     *_watch("line"),
+    *_watch("d"),
+    *_watch("nums"),
+    *_watch("owner"),
+    *_watch("maybe"),
     "advance 3000",
     "dump --window code",
     "focus List Watch --window code",
     "key Down Down Down Enter",
     "advance 3000",
     "dump --window code",
+    "key Down Down Down Down Down Down Down Enter",
+    "advance 3000",
+    "dump --window code",
+    "key Down Down Down Down Down",
+    "advance 3000",
+    "dump --window code",
     "click Button 'Step Over' --window code",
-    _frame("main", 17),
+    _frame("main", 19),
+    "focus List Watch --window code",
+    "key " + "Up " * 16,
     "advance 3000",
     "dump --window code",
     "click Button Continue --window code",
@@ -432,11 +444,44 @@ class CodeDebugWatch(CodeDebugCpp):
         "the string watch shows its text": (
             r'ListItem "  line = \\?"hello from FeatherOS C\+\+'
         ),
-        "a member of the expanded watch": r'ListItem "    m_begin = ',
         "the watch after the step": r'ListItem "  sum = 1   \(int\)"',
+        "a custom struct with a base class": (
+            r'ListItem "[+-] d = \{<Base> = \{id = 7\}, level = 3\}'
+        ),
+        "a vector of ints": r'ListItem "[+-] nums = size=3 \{10, 20, 30\}',
+        "a unique_ptr": r'ListItem "[ +-] owner = 0x[0-9a-f]+',
+        "an optional": r'ListItem "[+-] maybe = engaged \{42\}',
+        "an element of the expanded vector": (
+            r'ListItem "    \[0\] = \\?"hello'
+        ),
+        "an element of the expanded int vector": (
+            r'ListItem "    \[0\] = 10   \(int\)"'
+        ),
     }
 
     def Extra(self, project):
         (project / ".code").mkdir()
-        # 0-based: line 18 of main.cpp, `sum += Square(i);`
-        (project / ".code" / "breakpoints").write_text("17\tmain.cpp\n")
+        # Added types and locals share lines: only the two includes shift it.
+        # 0-based line 19 of main.cpp is `sum += Square(i);`
+        source = (project / "main.cpp").read_text()
+        source = (
+            source.replace(
+                "#include <vector>\n",
+                "#include <memory>\n#include <optional>\n#include <vector>\n",
+            )
+            .replace(
+                "static int Square(int v) { return v * v; }\n",
+                "static int Square(int v) { return v * v; } "
+                "struct Base { int id = 7; }; "
+                "struct Derived : Base { int level = 3; };\n",
+            )
+            .replace(
+                "    std::string line;\n",
+                "    std::string line; Derived d; "
+                "std::vector<int> nums = {10, 20, 30}; "
+                "auto owner = std::make_unique<int>(5); "
+                "std::optional<int> maybe = 42;\n",
+            )
+        )
+        (project / "main.cpp").write_text(source)
+        (project / ".code" / "breakpoints").write_text("19\tmain.cpp\n")

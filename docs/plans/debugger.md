@@ -93,6 +93,26 @@ Order: D0, D1, D2, then D3 and D4 in either order. `fdb` and the editor share th
 - Lazy ELF pages: a read faults the page in as the owner would; a text write in D1 must not reach a page cache or file frame shared with another process (verify before D1 ships).
 - Security: tracing is arbitrary code execution inside the tracee. The rule limits it to children with the caller's own uid and a rights subset, so it adds no authority; `Restrict`ed callers still cannot grow rights through a child.
 
+## Types
+
+Probe of custom and library types (host cross toolchain, g++ and Swift 6.4.2 DWARF; not run on the device).
+
+Before: inheritance ignored (base members missing); multi-dimensional arrays not indexable or expandable; pointers to members "<unknown type>"; signed bit-fields unsigned; rvalue references printed as `&`; vector, unique_ptr, shared_ptr, optional, map showed raw members; every Swift struct printed `{}` and Double/Bool printed empty (no `DW_AT_byte_size`).
+
+After (`src/user/debug/value_formatters.cpp`, table keyed on the type's base name, caps: 1<<20 elements, 256 walked tree or hash nodes, 128 tree climb steps, 12 preview elements; a garbage image gives `<invalid>`):
+
+- C++ custom: base classes (`<Base> = {...}`), unions, anonymous members, bit-fields (sign-extended), enum class, rvalue references, multi-dimensional arrays, void* and function pointers; pointer to member "unsupported: pointer to member".
+- libcxx: vector (`size=N {..}`), unique_ptr, shared_ptr and weak_ptr (`use_count`), optional, map/set, unordered_*; std::string from the `feat/editor-ux4` formatter.
+- Swift: Int/UInt/Float/Double/Bool, String (small and large; foreign "unsupported"), Array (count and element rows), Optional (tag byte, or zero word for Array/class; String? nil as object word 0 is unverified), Dictionary/Set as `count=N` only.
+
+Swift DWARF has no member DIEs for structs, classes or enums (only mangled names and sizes), so custom Swift types, payload enums (no variant part), tuples, closures and existentials show "unsupported: <kind>". Real fields need `swift5_fieldmd` reflection plus a demangler.
+
+Probe on the device (cases 918 and 917): `d` (struct with base class), `nums` (vector<int>), `owner` (unique_ptr), `maybe` (optional) and the `words` rows show as in the table above; Swift `name` (small String), `probeText` (large String), `probeNumbers` (Array) and `probeMaybe` (Optional) show their values.
+
+Swift fields, design (not built). The binary carries `swift5_fieldmd`: per nominal type a FieldDescriptor `{rel32 mangled type name, rel32 superclass, u16 kind (0 struct, 1 class, 2 enum, ...), u16 record size (12), u32 count}` followed by records `{u32 flags, rel32 mangled field type, rel32 field name}` (relative pointers into `swift5_typeref` and `swift5_reflstr`). Steps: (1) find the section ranges in `DwarfInfo::Load` from the ELF section headers; (2) map a descriptor to a DWARF type by the mangled name (the type's `DW_AT_linkage_name` without the trailing `D`, or the symbolic reference in the descriptor's type name, which points at the nominal type context descriptor holding the name); (3) demangle field types: stdlib builtins (`Si`, `Sd`, `Sb`, `SS`, `Sa...G`, `Sg`) first, nested nominal types by recursion; (4) lay fields out sequentially with natural alignment (struct size is in the DWARF), classes after the 16-byte object header, enums need the payload and case tables (`swift5_types` and the multi-payload spare-bit rules) and stay unsupported. Unknown field types print "unsupported: <mangled>". Not started: it needs a demangler and Swift layout rules, larger than this lane.
+
+Gaps: std::tuple, list, deque, string_view, span, variant, vector<bool>; Swift Dictionary entries; aarch64 and device runs.
+
 ## As built
 
 D0, 2026-12-25: syscall 98 `Trace` (attach, detach, continue, get and set registers, read and write memory) and `SpawnTraced` (flag 1<<8 of `Spawn` and `SpawnWith`) on both architectures. A trace stop is the job-control stop, reported through `Wait(WaitStopped)` with `SignalTrap` (5) at a traced spawn and `SignalStop` after an attach; a traced child's SIGCONT does not resume it. No new right bit: `Security::MayTrace` (`src/kernel/security/trace_rule.cpp`) allows a direct child only, never init, with all three uids equal to the caller's effective uid and rights a subset of the caller's. Registers are valid only while the thread holds in `HoldWhileStopped` on its way back to user mode (`UserExecutionContext::trace_frame`); a request in between polls up to one second (`SyscallErrorTimedOut`), and a traced child before its first instruction is `SyscallErrorBusy`. A tracer that moves the pc cancels the restart of an interrupted syscall. Memory goes through `CopyToUser`/`CopyFromUser`, so writes respect page protections (text writes need `TraceForce`, below). Tests: `[trace]` unit tests, `tracetest` (matrix 892/893, `TRACE_TEST=ON`).

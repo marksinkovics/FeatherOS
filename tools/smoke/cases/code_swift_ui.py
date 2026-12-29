@@ -6,6 +6,7 @@ from pathlib import Path
 from smoke.boot import PANIC_MARKER
 from smoke.cases import toolchain_disk
 from smoke.cases.base import Case
+from smoke.cases.code_debug import _watch
 from smoke.cases.code_editor import Echoed
 from smoke.cases.swiftemb import TRIPLE, SwiftToolchain
 from smoke.script import Lines
@@ -33,6 +34,12 @@ SCRIPT = (
     "click Button Debug --window code",
     "advance 20000",
     "click Tab Debug --window code",
+    "dump --window code",
+    *_watch("name"),
+    *_watch("probeNumbers"),
+    *_watch("probeMaybe"),
+    *_watch("probeText"),
+    "advance 3000",
     "dump --window code",
     "advance 40000",
     "dump --window code",
@@ -68,6 +75,17 @@ class CodeSwiftUi(Case):
         self.staging = Path(tempfile.mkdtemp(prefix="code-swift-ui-staging-"))
         project = self.staging / "work" / "hello-ui-swift"
         shutil.copytree(SOURCE, project)
+        source = project / "main.swift"
+        source.write_text(
+            source.read_text().replace(
+                'let name = "hello-ui-swift"\n',
+                'let name = "hello-ui-swift"; '
+                "let probeNumbers = [10, 20, 30]; "
+                "let probeMaybe: Int? = 7; "
+                'let probeText = "a Swift string stored on the heap"\n',
+                1,
+            )
+        )
         (project / ".code").mkdir(exist_ok=True)
         (project / ".code" / "run").write_text("build/hello\n")
         (project / ".code" / "breakpoints").write_text(BREAKPOINTS)
@@ -144,6 +162,17 @@ class CodeSwiftUi(Case):
             "the built window": r'Label "Hello from FeatherOS Swift"',
             "the click": r'Label "Clicked 1 times"',
             "the stop at the breakpoint": r"Stopped at breakpoint",
+            "a Swift String watch": (r'ListItem "  name = \\?"hello-ui-swift'),
+            "a Swift Array watch": (
+                r'ListItem "[+ -] probeNumbers = count=3 \{10, 20, 30\}'
+            ),
+            "a Swift Optional watch": (
+                r'ListItem "[+ -] probeMaybe = some \{7\}'
+            ),
+            "a heap Swift String watch": (
+                r'ListItem "  probeText = \\?"a Swift string stored on '
+                "the heap"
+            ),
             "the script end": rf"^uitest: \[{len(SCRIPT)}\] exit 0",
         }
         missing = [

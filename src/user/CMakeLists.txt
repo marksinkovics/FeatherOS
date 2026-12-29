@@ -104,6 +104,7 @@ add_library(featheros_user_support STATIC
     debug/debugger_source.cpp
     debug/debugger_threads.cpp
     debug/debugger_values.cpp
+    debug/value_formatters.cpp
     debug/dwarf.cpp
     debug/elf_symbols.cpp
     debug/expression.cpp

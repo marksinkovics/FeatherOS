@@ -1,5 +1,7 @@
 #include "user/debug/debugger.h"
 
+#include "user/debug/value_formatters.h"
+
 #include <algorithm>
 #include <ctype.h>
 
@@ -51,6 +53,7 @@ enum class Shape
     Members,
     Elements,
     Pointee,
+    Library,
 };
 
 struct Layout
@@ -70,7 +73,15 @@ Layout LayoutOf(const Scope& scope, const Value& value)
     {
         return layout;
     }
-    if (type->kind == Kind::Struct)
+    LibraryValue library;
+    if (type->kind == Kind::Struct &&
+        FormatLibraryValue(scope, value.type, *type, value.bytes.data(), value.bytes.size(),
+                           &library))
+    {
+        layout.shape = library.count != 0 ? Shape::Library : Shape::None;
+        layout.count = library.count;
+    }
+    else if (type->kind == Kind::Struct)
     {
         CollectMembers(dwarf, *type, 0, &layout.names);
         layout.shape = layout.names.empty() ? Shape::None : Shape::Members;
@@ -78,8 +89,8 @@ Layout LayoutOf(const Scope& scope, const Value& value)
     }
     else if (type->kind == Kind::Array)
     {
-        if (type->dimensions.size() == 1 && type->dimensions[0] != 0 &&
-            !IsText(dwarf, type->target))
+        if (!type->dimensions.empty() && type->dimensions[0] != 0 &&
+            (type->dimensions.size() > 1 || !IsText(dwarf, type->target)))
         {
             layout.shape = Shape::Elements;
             layout.count = type->dimensions[0];
@@ -99,7 +110,7 @@ Layout LayoutOf(const Scope& scope, const Value& value)
             return layout;
         }
         layout.through_pointer = true;
-        if (target->kind == Kind::Struct)
+        if (target->kind == Kind::Struct && !IsLibraryType(*target))
         {
             CollectMembers(dwarf, *target, 0, &layout.names);
             layout.shape = layout.names.empty() ? Shape::None : Shape::Members;
@@ -257,6 +268,20 @@ std::vector<ValueInfo> Debugger::Children(size_t frame, const std::string& expre
             name = "*";
             child = "*" + base;
             break;
+        case Shape::Library:
+        {
+            LibraryChild library;
+            const TypeInfo* type = dwarf_->Strip(value.type);
+            if (type == nullptr ||
+                !LibraryChildAt(scope, value.type, *type, value.bytes.data(), value.bytes.size(),
+                                value.in_memory ? value.address : 0, index, &library))
+            {
+                return rows;
+            }
+            name = library.name;
+            child = base + "." + LibraryChildPrefix + std::to_string(index);
+            break;
+        }
         case Shape::None:
             return rows;
         }

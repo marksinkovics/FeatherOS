@@ -1,5 +1,7 @@
 #include "user/debug/expression.h"
 
+#include "user/debug/value_formatters.h"
+
 #include <algorithm>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,6 +20,8 @@ constexpr size_t MaximumElements = 200;
 constexpr size_t RepeatThreshold = 10;
 constexpr size_t MaximumStringBytes = 200;
 constexpr int MaximumDepth = 16;
+constexpr size_t MaximumPreviewElements = 12;
+constexpr uint64_t MaximumPreviewBytes = 4096;
 
 std::string HexText(uint64_t value)
 {
@@ -793,6 +797,18 @@ private:
         {
             return Fail("Attempt to extract a component of a value that is not a structure.");
         }
+        if (name.rfind(LibraryChildPrefix, 0) == 0)
+        {
+            LibraryChild child;
+            if (!LibraryChildAt(scope_, value.type, *type, value.bytes.data(), value.bytes.size(),
+                                value.in_memory ? value.address : 0,
+                                strtoull(name.c_str() + strlen(LibraryChildPrefix), nullptr, 10),
+                                &child))
+            {
+                return Fail("The value has no such element.");
+            }
+            return Fetch(scope_, child.type, child.address, result, error_);
+        }
         if (FindMember(value, *type, name, 0, result, 0))
         {
             return true;
@@ -811,7 +827,7 @@ private:
         {
             const uint64_t size = scope_.dwarf->SizeOf(member.type);
             const uint64_t at = offset + member.offset;
-            if (member.name.empty())
+            if (member.name.empty() || (member.base && member.name != name))
             {
                 const TypeInfo* inner = Stripped(scope_, member.type);
                 if (inner != nullptr && inner->kind == Kind::Struct &&
@@ -871,11 +887,14 @@ private:
             return Fail("Cannot subscript something of type `" +
                         TypeName(*scope_.dwarf, base.type) + "'");
         }
+        uint64_t element_type = type->target;
         if (type->kind == Kind::Array && type->dimensions.size() > 1)
         {
-            return Fail("Multi-dimensional arrays are not supported.");
+            element_type = scope_.dwarf->ArrayOf(
+                type->target,
+                std::vector<uint64_t>(type->dimensions.begin() + 1, type->dimensions.end()));
         }
-        const uint64_t size = std::max<uint64_t>(1, scope_.dwarf->SizeOf(type->target));
+        const uint64_t size = std::max<uint64_t>(1, scope_.dwarf->SizeOf(element_type));
         uint64_t address;
         if (type->kind == Kind::Array)
         {
@@ -891,7 +910,7 @@ private:
             Integer(scope_, base, &pointer);
             address = static_cast<uint64_t>(pointer);
         }
-        return Fetch(scope_, type->target, address + static_cast<uint64_t>(index) * size, result,
+        return Fetch(scope_, element_type, address + static_cast<uint64_t>(index) * size, result,
                      error_);
     }
 
@@ -1150,7 +1169,13 @@ std::string FormatString(const uint8_t* data, size_t size, bool truncated)
 std::string FormatArray(const Scope& scope, const TypeInfo& type, const uint8_t* data, size_t size,
                         char format, int depth)
 {
-    const uint64_t element_size = scope.dwarf->SizeOf(type.target);
+    uint64_t element_type = type.target;
+    if (type.dimensions.size() > 1)
+    {
+        element_type = scope.dwarf->ArrayOf(
+            type.target, std::vector<uint64_t>(type.dimensions.begin() + 1, type.dimensions.end()));
+    }
+    const uint64_t element_size = scope.dwarf->SizeOf(element_type);
     const uint64_t count = type.dimensions.empty() ? 0 : type.dimensions[0];
     if (element_size == 0 || count == 0 || element_size * count > size)
     {
@@ -1189,7 +1214,7 @@ std::string FormatArray(const Scope& scope, const TypeInfo& type, const uint8_t*
         {
             text += ", ";
         }
-        text += FormatAt(scope, type.target, data + index * element_size, element_size, format,
+        text += FormatAt(scope, element_type, data + index * element_size, element_size, format,
                          false, depth + 1);
         if (run >= RepeatThreshold)
         {
@@ -1302,6 +1327,48 @@ bool ReadLibraryString(const Scope& scope, const TypeInfo& type, const uint8_t* 
            (shown == 0 || scope.context->ReadMemory(address, content->data(), shown));
 }
 
+std::string FormatLibraryText(const Scope& scope, uint64_t type_id, const TypeInfo& type,
+                              const uint8_t* data, size_t size, char format, int depth,
+                              bool* handled)
+{
+    LibraryValue library;
+    *handled = FormatLibraryValue(scope, type_id, type, data, size, &library);
+    if (!*handled)
+    {
+        return "";
+    }
+    const uint64_t stride =
+        library.element_type != 0 ? scope.dwarf->SizeOf(library.element_type) : 0;
+    if (stride == 0 || stride > MaximumPreviewBytes || library.count == 0)
+    {
+        return library.summary;
+    }
+    std::string text = library.summary + " {";
+    const size_t shown = std::min(library.count, MaximumPreviewElements);
+    std::vector<uint8_t> bytes(stride);
+    for (size_t index = 0; index < shown; ++index)
+    {
+        const uint64_t at = library.element_address + index * library.element_stride;
+        bool ok = true;
+        if (library.payload_inside)
+        {
+            ok = library.payload_offset + stride <= size;
+            if (ok)
+            {
+                memcpy(bytes.data(), data + library.payload_offset, stride);
+            }
+        }
+        else
+        {
+            ok = scope.context->ReadMemory(at, bytes.data(), stride);
+        }
+        text += (index != 0 ? ", " : "") + (ok ? FormatAt(scope, library.element_type, bytes.data(),
+                                                          stride, format, false, depth + 1)
+                                               : std::string("<invalid>"));
+    }
+    return text + (library.count > shown ? ", ...}" : "}");
+}
+
 std::string FormatAt(const Scope& scope, uint64_t type_id, const uint8_t* data, size_t size,
                      char format, bool top_level, int depth)
 {
@@ -1408,6 +1475,13 @@ std::string FormatAt(const Scope& scope, uint64_t type_id, const uint8_t* data, 
         {
             std::string content;
             bool truncated = false;
+            bool handled = false;
+            std::string library =
+                FormatLibraryText(scope, type_id, *type, data, size, format, depth, &handled);
+            if (handled)
+            {
+                return library;
+            }
             if (ReadLibraryString(scope, *type, data, size, &content, &truncated))
             {
                 return FormatString(reinterpret_cast<const uint8_t*>(content.data()),
@@ -1434,7 +1508,17 @@ std::string FormatAt(const Scope& scope, uint64_t type_id, const uint8_t* data, 
                 }
                 raw = (raw >> (member.bit_offset % 8)) &
                       (member.bit_size >= 64 ? ~0ULL : (1ULL << member.bit_size) - 1);
-                content = std::to_string(raw);
+                const TypeInfo* field = scope.dwarf->Strip(member.type);
+                if (IsSignedType(field) && member.bit_size < 64 &&
+                    (raw >> (member.bit_size - 1)) != 0)
+                {
+                    content =
+                        std::to_string(static_cast<int64_t>(raw | (~0ULL << member.bit_size)));
+                }
+                else
+                {
+                    content = std::to_string(raw);
+                }
             }
             else if (member.offset + member_size > size)
             {
@@ -1450,7 +1534,10 @@ std::string FormatAt(const Scope& scope, uint64_t type_id, const uint8_t* data, 
                 text += ", ";
             }
             first = false;
-            text += (member.name.empty() ? "" : member.name + " = ") + content;
+            text += (member.base           ? "<" + member.name + "> = "
+                     : member.name.empty() ? ""
+                                           : member.name + " = ") +
+                    content;
         }
         return text + "}";
     }
@@ -1458,8 +1545,10 @@ std::string FormatAt(const Scope& scope, uint64_t type_id, const uint8_t* data, 
         return FormatArray(scope, *type, data, size, format, depth);
     case Kind::Function:
         return "{" + TypeName(*scope.dwarf, type_id) + "}";
+    case Kind::PointerToMember:
+        return "unsupported: pointer to member";
     default:
-        return "<unknown type>";
+        return "unsupported: " + (type->name.empty() ? std::string("unknown type") : type->name);
     }
 }
 
@@ -1495,7 +1584,7 @@ std::string TypeName(const DwarfInfo& dwarf, uint64_t id)
     case Kind::Reference:
     {
         const TypeInfo* inner = dwarf.Type(type->target);
-        const char* mark = type->kind == Kind::Pointer ? "*" : "&";
+        const char* mark = type->kind == Kind::Pointer ? "*" : type->rvalue ? "&&" : "&";
         if (inner != nullptr && inner->kind == Kind::Function)
         {
             return TypeName(dwarf, inner->target) + " (" + mark + ")(...)";

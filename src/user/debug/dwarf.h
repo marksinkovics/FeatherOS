@@ -60,6 +60,8 @@ struct Member
     uint64_t offset;
     uint32_t bit_size;
     uint32_t bit_offset;
+    // An inherited base class; name is the class name.
+    bool base = false;
 };
 
 struct Enumerator
@@ -82,6 +84,7 @@ struct TypeInfo
         Qualifier,
         Enum,
         Function,
+        PointerToMember,
         Unknown,
     };
     Kind kind = Kind::Unknown;
@@ -91,12 +94,21 @@ struct TypeInfo
     // Pointee, element, aliased or underlying type; 0 is void.
     uint64_t target = 0;
     bool is_union = false;
+    bool rvalue = false;
+    // DW_AT_linkage_name: the mangled name that identifies a Swift type.
+    std::string linkage;
+    // Template type arguments in order (DW_TAG_template_type_parameter).
+    std::vector<uint64_t> template_args;
     // For a qualifier: "const" or "volatile".
     std::string qualifier;
     std::vector<Member> members;
     std::vector<uint64_t> dimensions;
     std::vector<Enumerator> enumerators;
 };
+
+// The size of a Swift standard library scalar by linkage name, for the types whose DIE has none;
+// 0 when the name is not one of them.
+uint64_t SwiftScalarSize(const std::string& linkage);
 
 constexpr uint8_t EncodingBoolean = 2;
 constexpr uint8_t EncodingFloat = 4;
@@ -147,6 +159,8 @@ public:
 
     const TypeInfo* Type(uint64_t id) const;
     uint64_t PointerTo(uint64_t target) const;
+    // An array of `dimensions` elements of `element`, for a row of a multi-dimensional array.
+    uint64_t ArrayOf(uint64_t element, std::vector<uint64_t> dimensions) const;
     // The type with typedefs and qualifiers removed.
     const TypeInfo* Strip(uint64_t id) const;
     uint64_t SizeOf(uint64_t id) const;

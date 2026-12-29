@@ -50,6 +50,9 @@ constexpr uint32_t TagEnumeration = 0x04;
 constexpr uint32_t TagParameter = 0x05;
 constexpr uint32_t TagLexicalBlock = 0x0b;
 constexpr uint32_t TagMember = 0x0d;
+constexpr uint32_t TagInheritance = 0x1c;
+constexpr uint32_t TagPtrToMember = 0x1f;
+constexpr uint32_t TagTemplateType = 0x2f;
 constexpr uint32_t TagPointer = 0x0f;
 constexpr uint32_t TagReference = 0x10;
 constexpr uint32_t TagCompileUnit = 0x11;
@@ -82,6 +85,7 @@ constexpr uint16_t AtAbstractOrigin = 0x31;
 constexpr uint16_t AtCount = 0x37;
 constexpr uint16_t AtMemberLocation = 0x38;
 constexpr uint16_t AtDeclaration = 0x3c;
+constexpr uint16_t AtLinkageName = 0x6e;
 constexpr uint16_t AtDeclFile = 0x3a;
 constexpr uint16_t AtDeclLine = 0x3b;
 constexpr uint16_t AtEncoding = 0x3e;
@@ -1502,6 +1506,26 @@ uint64_t DwarfInfo::PointerTo(uint64_t target) const
     return id;
 }
 
+uint64_t SwiftScalarSize(const std::string& linkage)
+{
+    static const struct
+    {
+        const char* name;
+        uint64_t size;
+    } scalars[] = {{"$sSiD", 8},       {"$sSuD", 8},       {"$sSdD", 8},        {"$sSfD", 4},
+                   {"$sSbD", 1},       {"$ss4Int8VD", 1},  {"$ss5Int16VD", 2},  {"$ss5Int32VD", 4},
+                   {"$ss5Int64VD", 8}, {"$ss5UInt8VD", 1}, {"$ss6UInt16VD", 2}, {"$ss6UInt32VD", 4},
+                   {"$ss6UInt64VD", 8}};
+    for (const auto& scalar : scalars)
+    {
+        if (linkage == scalar.name)
+        {
+            return scalar.size;
+        }
+    }
+    return 0;
+}
+
 bool DwarfInfo::ParseType(uint64_t id, TypeInfo* type) const
 {
     Die die;
@@ -1514,9 +1538,18 @@ bool DwarfInfo::ParseType(uint64_t id, TypeInfo* type) const
     const Value* target = die.Get(AtType);
     type->target = target != nullptr ? target->number : 0;
     type->name = NameOf(die);
+    if (const Value* linkage = die.Get(AtLinkageName);
+        linkage != nullptr && linkage->text != nullptr)
+    {
+        type->linkage = linkage->text;
+    }
     if (const Value* size = die.Get(AtByteSize); size != nullptr)
     {
         type->size = size->number;
+    }
+    else if (!type->linkage.empty())
+    {
+        type->size = SwiftScalarSize(type->linkage);
     }
     switch (die.tag)
     {
@@ -1532,6 +1565,11 @@ bool DwarfInfo::ParseType(uint64_t id, TypeInfo* type) const
     case TagRvalueReference:
         type->kind = die.tag == TagPointer ? Kind::Pointer : Kind::Reference;
         type->size = unit->address_size;
+        type->rvalue = die.tag == TagRvalueReference;
+        break;
+    case TagPtrToMember:
+        type->kind = Kind::PointerToMember;
+        type->size = 8;
         break;
     case TagTypedef:
         type->kind = Kind::Typedef;
@@ -1580,12 +1618,27 @@ bool DwarfInfo::ParseType(uint64_t id, TypeInfo* type) const
             {
                 SkipChildren(*unit, &reader);
             }
-            if (child.tag == TagMember && die.tag != TagEnumeration)
+            if (child.tag == TagTemplateType && die.tag != TagEnumeration)
+            {
+                const Value* argument = child.Get(AtType);
+                type->template_args.push_back(argument != nullptr ? argument->number : 0);
+            }
+            else if ((child.tag == TagMember || child.tag == TagInheritance) &&
+                     die.tag != TagEnumeration)
             {
                 Member member;
                 member.name = NameOf(child);
                 const Value* member_type = child.Get(AtType);
                 member.type = member_type != nullptr ? member_type->number : 0;
+                if (child.tag == TagInheritance)
+                {
+                    member.base = true;
+                    Die base;
+                    if (member.type != 0 && ReadDieAt(member.type, &base))
+                    {
+                        member.name = NameOf(base);
+                    }
+                }
                 const Value* location = child.Get(AtMemberLocation);
                 member.offset =
                     location != nullptr && location->block == nullptr ? location->number : 0;
@@ -1630,6 +1683,17 @@ bool DwarfInfo::ParseType(uint64_t id, TypeInfo* type) const
         break;
     }
     return true;
+}
+
+uint64_t DwarfInfo::ArrayOf(uint64_t element, std::vector<uint64_t> dimensions) const
+{
+    const uint64_t id = next_synthetic_++;
+    TypeInfo type;
+    type.kind = TypeInfo::Kind::Array;
+    type.target = element;
+    type.dimensions = std::move(dimensions);
+    types_[id] = std::move(type);
+    return id;
 }
 
 const TypeInfo* DwarfInfo::Type(uint64_t id) const

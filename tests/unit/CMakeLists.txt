@@ -141,6 +141,7 @@ add_executable(featheros_unit_tests
     support/legacy_term.cpp
     user/debugger_tests.cpp
     user/dwarf_tests.cpp
+    user/formatter_tests.cpp
     user/power_button_tests.cpp
     user/probe_protocol_tests.cpp
     user/vt/vt_bounds_tests.cpp
@@ -847,6 +848,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/debug/debugger_source.cpp"
     "${FEATHEROS_ROOT}/src/user/debug/debugger_threads.cpp"
     "${FEATHEROS_ROOT}/src/user/debug/debugger_values.cpp"
+    "${FEATHEROS_ROOT}/src/user/debug/value_formatters.cpp"
     "${FEATHEROS_ROOT}/src/user/debug/dwarf.cpp"
     "${FEATHEROS_ROOT}/src/user/debug/elf_symbols.cpp"
     "${FEATHEROS_ROOT}/src/user/debug/expression.cpp"
