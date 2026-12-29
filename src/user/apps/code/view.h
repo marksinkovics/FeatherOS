@@ -211,6 +211,7 @@ private:
     void OutputCaretMoved();
     void SaveForBuild();
     void ShowOutput(bool follow);
+    void ShowElapsed(uint64_t now);
     // An opened file takes the place of an empty untitled tab.
     void Place(std::unique_ptr<Tab> tab, bool reuse_untitled = false);
     void Activate(size_t index);
@@ -285,6 +286,7 @@ private:
     UI::Label* m_error_chip = nullptr;
     UI::Label* m_warning_chip = nullptr;
     UI::Label* m_elapsed_chip = nullptr;
+    UI::Label* m_built_chip = nullptr;
     UI::Label* m_problem_count = nullptr;
     UI::ScrollView* m_output_scroll = nullptr;
     UI::ScrollView* m_problems_scroll = nullptr;
@@ -350,6 +352,7 @@ private:
     std::unique_ptr<DebugPanel> m_debug;
     UI::Box* m_debug_body = nullptr;
     bool m_debug_pending = false;
+    bool m_debug_running = false;
     std::string m_debug_hint;
     std::string m_execution_path;
     size_t m_execution_line = 0;

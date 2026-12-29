@@ -353,3 +353,37 @@ TEST_CASE("build session: clean runs the tool's own clean for make and ninja", "
     rmdir(bin.c_str());
     rmdir(folder.c_str());
 }
+
+TEST_CASE("build session: a build reports its steps and the run restarts the timer",
+          "[editor][build]")
+{
+    if (!HasMake())
+    {
+        SKIP("no make on this host");
+    }
+    const std::string folder = TempFolder();
+    Write(folder + "/Makefile", "all:\n\t@echo 'cc -c a.c -o a.o'\n\t@echo 'cc a.o -o app'\n"
+                                "run:\n\t@echo ran\n");
+    BuildSession session(Exists, Read);
+    session.SetFolder(folder);
+    int reports = 0;
+    std::string kernel_line;
+    session.SetSampler([] { return SystemSample{}; });
+    session.SetReporter(
+        [&](const BuildReport& report)
+        {
+            ++reports;
+            kernel_line = report.kernel_lines[0];
+        });
+    REQUIRE(session.Start(true, 0));
+    const uint64_t end = Pump(session);
+    CHECK(session.GetState() == BuildSession::State::Succeeded);
+    CHECK(reports == 1);
+    CHECK(kernel_line.find("build: ") == 0);
+    CHECK(kernel_line.find(" steps=2 ") != std::string::npos);
+    CHECK(session.Output().find("Build times for ") != std::string::npos);
+    CHECK(session.ElapsedText(end).find("ran ") == 0);
+    CHECK(session.BuiltText().find("built in ") == 0);
+    unlink((folder + "/Makefile").c_str());
+    rmdir(folder.c_str());
+}

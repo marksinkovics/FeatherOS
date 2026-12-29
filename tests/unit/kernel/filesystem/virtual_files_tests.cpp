@@ -663,7 +663,7 @@ TEST_CASE("/dev devices read, take writes, and cannot be created or removed")
     FeatherOS::Files::Table table{};
     FeatherOS::Files::OpenConsole(&table, nullptr);
     REQUIRE(List("/dev") == std::vector<std::string>{"null", "zero", "random", "urandom", "tty",
-                                                     "ptmx", "mouse", "audio", "pts/"});
+                                                     "ptmx", "mouse", "audio", "kmsg", "pts/"});
     const uint64_t null_device =
         FeatherOS::Files::Open(&table, "/dev/null", OpenRead | OpenWrite | OpenTruncate, Root());
     REQUIRE_FALSE(FeatherOS::User::IsSyscallError(null_device));
@@ -754,7 +754,7 @@ TEST_CASE("/dev/ttyN opens a virtual console's terminal")
     FeatherOS::Terminals::Terminal* const consoles[] = {&first, &second};
     FeatherOS::Devices::SetConsoles(consoles, 2);
     REQUIRE(List("/dev") == std::vector<std::string>{"null", "zero", "random", "urandom", "tty",
-                                                     "ptmx", "mouse", "audio", "tty1", "tty2",
+                                                     "ptmx", "mouse", "audio", "kmsg", "tty1", "tty2",
                                                      "pts/"});
     FeatherOS::Files::Table table{};
     const uint64_t opened =
@@ -774,7 +774,7 @@ TEST_CASE("/dev/ttyN opens a virtual console's terminal")
     FeatherOS::Files::CloseAll(&table);
     FeatherOS::Devices::SetConsoles(nullptr, 0);
     REQUIRE(List("/dev") == std::vector<std::string>{"null", "zero", "random", "urandom", "tty",
-                                                     "ptmx", "mouse", "audio", "pts/"});
+                                                     "ptmx", "mouse", "audio", "kmsg", "pts/"});
 }
 
 TEST_CASE("/dev/mouse reads whole pointer events from its own cursor and discards writes")
@@ -877,7 +877,7 @@ TEST_CASE("/dev/fb0 exists only with a framebuffer, and is listed before the con
         FeatherOS::Devices::SetConsoles(consoles, 2);
         const FramebufferDevice framebuffer;
         REQUIRE(List("/dev") == std::vector<std::string>{"null", "zero", "random", "urandom", "tty",
-                                                         "ptmx", "mouse", "audio", "fb0", "tty1",
+                                                         "ptmx", "mouse", "audio", "kmsg", "fb0", "tty1",
                                                          "tty2", "pts/"});
         const uint64_t opened = FeatherOS::Files::Open(&table, "/dev/fb0", OpenRead, Root());
         REQUIRE_FALSE(FeatherOS::User::IsSyscallError(opened));
@@ -891,7 +891,7 @@ TEST_CASE("/dev/fb0 exists only with a framebuffer, and is listed before the con
         FeatherOS::Devices::SetConsoles(nullptr, 0);
     }
     REQUIRE(List("/dev") == std::vector<std::string>{"null", "zero", "random", "urandom", "tty",
-                                                     "ptmx", "mouse", "audio", "pts/"});
+                                                     "ptmx", "mouse", "audio", "kmsg", "pts/"});
     REQUIRE(FeatherOS::Files::Open(&table, "/dev/fb0", OpenRead, Root()) ==
             FeatherOS::User::SyscallErrorNotFound);
 }
@@ -2730,4 +2730,22 @@ TEST_CASE("the cursor call holds the volume from its check on and nests no mount
     REQUIRE(TestScheduler::volume_violations == violations);
     REQUIRE(Files::Unmount("/dev/scratch", NoWorkingDirectory, root) == 0);
     REQUIRE(Files::Mount("tmp", "/tmp", "tmpfs", root) == 0);
+}
+
+TEST_CASE("/dev/kmsg logs written lines and keeps a writer from forging one")
+{
+    FeatherOS::Files::Table table{};
+    FeatherOS::Files::OpenConsole(&table, nullptr);
+    const uint64_t kmsg = FeatherOS::Files::Open(&table, "/dev/kmsg", OpenWrite, Root());
+    REQUIRE_FALSE(FeatherOS::User::IsSyscallError(kmsg));
+    const char text[] = "build: demo Debug total=1.000\n\nsecond\x01line\n";
+    REQUIRE(FeatherOS::Files::Write(&table, kmsg, text, sizeof(text) - 1) == sizeof(text) - 1);
+    static char log[FeatherOS::KernelLog::Capacity];
+    FeatherOS::KernelLog::Snapshot(log, sizeof(log));
+    const std::string_view logged(log);
+    REQUIRE(logged.find("KERN/I: build: demo Debug total=1.000\n") != std::string_view::npos);
+    REQUIRE(logged.find("KERN/I: second?line\n") != std::string_view::npos);
+    FeatherOS::User::FileStatus status{};
+    REQUIRE(FeatherOS::Files::Stat("/dev/kmsg", &status, Root()) == 0);
+    REQUIRE((status.mode & 0777) == 0622);
 }

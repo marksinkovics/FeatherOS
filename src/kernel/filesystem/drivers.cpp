@@ -228,9 +228,11 @@ public:
         return true;
     }
 
-    bool Write(Node* /*node*/, uint64_t* /*size*/, uint64_t /*offset*/, const void* /*buffer*/,
+    bool Write(Node* node, uint64_t* /*size*/, uint64_t /*offset*/, const void* buffer,
                uint64_t length, uint64_t* bytes_written, bool /*reserve*/) override
     {
+        FeatherOS::Devices::Write(FeatherOS::Devices::DeviceOf(static_cast<uint32_t>(node->id)),
+                                  buffer, length);
         *bytes_written = length;
         return true;
     }

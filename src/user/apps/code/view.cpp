@@ -1,6 +1,7 @@
 #include "view.h"
 
 #include "user/desktop/session/session_client.h"
+#include "user/editor/build_timing.h"
 #include "user/editor/project_root.h"
 #include "user/ui/controls/divider.h"
 #include "user/ui/directory_lister.h"
@@ -107,6 +108,52 @@ bool ReadAll(const std::string& path, std::string* text)
     return got >= 0;
 }
 
+Editor::SystemSample SampleSystem()
+{
+    Editor::SystemSample sample;
+    std::string text;
+    if (ReadAll("/proc/stat", &text))
+    {
+        Editor::ParseStat(text, &sample);
+    }
+    if (ReadAll("/proc/diskstats", &text))
+    {
+        Editor::ParseDiskStats(text, &sample);
+    }
+    if (ReadAll("/proc/battery", &text))
+    {
+        Editor::ParseBatteryText(text, &sample);
+    }
+    return sample;
+}
+
+constexpr off_t BuildLogLimit = 128 * 1024;
+
+void LogBuild(const std::string& folder, const Editor::BuildReport& report)
+{
+    if (const int kmsg = open("/dev/kmsg", O_WRONLY); kmsg >= 0)
+    {
+        for (const std::string& line : report.kernel_lines)
+        {
+            const std::string text = line + "\n";
+            if (write(kmsg, text.data(), text.size()) < 0)
+            {
+                break;
+            }
+        }
+        close(kmsg);
+    }
+    mkdir((folder + "/.code").c_str(), 0755);
+    const std::string path = folder + "/.code/build-times.log";
+    struct stat status;
+    const bool rotate = stat(path.c_str(), &status) == 0 && status.st_size > BuildLogLimit;
+    if (FILE* file = fopen(path.c_str(), rotate ? "w" : "a"))
+    {
+        fprintf(file, "%s\n%s\n", report.kernel_lines[0].c_str(), report.summary.c_str());
+        fclose(file);
+    }
+}
+
 std::string Plural(size_t count, const char* noun)
 {
     return std::to_string(count) + " " + noun + (count == 1 ? "" : "s");
@@ -183,6 +230,8 @@ View::View(UI::Window& window, std::function<void()> finish,
       m_tree(ListFolder), m_builds(PathExists, ReadAll, IsNewer), m_lsp(ReadAll, PathExists),
       m_search(ListEntries, ReadAll), m_git_command(Editor::GitStatusCommand())
 {
+    m_builds.SetSampler(SampleSystem);
+    m_builds.SetReporter([this](const Editor::BuildReport& report) { LogBuild(m_folder, report); });
     m_lsp.SetDiagnosticsHandler(
         [this](const std::string& path, std::vector<Editor::Diagnostic> found)
         { OnLspDiagnostics(path, std::move(found)); });
@@ -520,6 +569,8 @@ void View::Build()
     auto error_chip = chip(m_error_chip, UI::Tone::Bad);
     auto warning_chip = chip(m_warning_chip, UI::Tone::Warn);
     auto elapsed_chip = chip(m_elapsed_chip, UI::Tone::Muted);
+    auto built_chip = chip(m_built_chip, UI::Tone::Muted);
+    m_built_chip->SetVisible(false);
     auto check_box = std::make_unique<UI::CheckBox>("Check on save");
     check_box->SetChecked(m_check_on_save);
     check_box->SetOnToggled(
@@ -639,6 +690,7 @@ void View::Build()
     status->Add(std::move(state_chip));
     status->Add(std::move(busy));
     status->Add(std::move(elapsed_chip));
+    status->Add(std::move(built_chip));
     cell(m_saved, UI::Tone::Muted);
     auto problems = std::make_unique<UI::Label>("0 errors", UI::TypeRole::Body);
     problems->SetTone(UI::Tone::Muted);
@@ -1649,7 +1701,7 @@ void View::PollBuild()
     }
     else
     {
-        m_elapsed_chip->SetText(std::to_string(m_builds.ElapsedMs(NowMs()) / 1000) + " s");
+        ShowElapsed(NowMs());
     }
     if (!active && m_marked_generation == m_builds.Generation() &&
         m_builds.GetState() != Editor::BuildSession::State::Idle)
@@ -1662,6 +1714,14 @@ void View::PollBuild()
         m_output_scroll->ScrollTo(0, 1 << 28);
         --m_follow;
     }
+}
+
+void View::ShowElapsed(uint64_t now)
+{
+    m_elapsed_chip->SetText(m_builds.ElapsedText(now));
+    const std::string built = m_builds.BuiltText();
+    m_built_chip->SetText(built);
+    m_built_chip->SetVisible(!built.empty());
 }
 
 void View::ShowOutput(bool follow)
@@ -1689,7 +1749,7 @@ void View::UpdateBuildPanel()
     m_error_chip->SetVisible(m_builds.Errors() != 0);
     m_warning_chip->SetText(Plural(m_builds.Warnings(), "warning"));
     m_warning_chip->SetVisible(m_builds.Warnings() != 0);
-    m_elapsed_chip->SetText(std::to_string(m_builds.ElapsedMs(now) / 1000) + " s");
+    ShowElapsed(now);
     const bool active = m_builds.Active();
     m_stop_button->SetVisible(active);
     m_build_button->SetEnabled(!active);
@@ -2121,13 +2181,22 @@ void View::PollBackground()
         FinishGit();
     }
     LspTick(now);
+    if (m_debug_running)
+    {
+        if (!m_debug->Active())
+        {
+            m_debug_running = false;
+            m_builds.RunEnded(now);
+        }
+        ShowElapsed(now);
+    }
     if (m_search.Active())
     {
         m_search.Step(SearchSliceBytes);
         ShowSearchStatus();
     }
     if (m_background_timer != 0 && !m_check.Running() && !m_git.Running() && !m_search.Active() &&
-        !m_lsp.Busy())
+        !m_lsp.Busy() && !m_debug_running)
     {
         m_window.CancelTimer(m_background_timer);
         m_background_timer = 0;
@@ -2684,6 +2753,10 @@ void View::LaunchDebug()
         else if (m_debug->Begin(target.argv, m_folder, &error))
         {
             m_debug->SetLaunchNote(note);
+            m_builds.RunStarted(NowMs());
+            m_debug_running = true;
+            ShowElapsed(NowMs());
+            StartBackgroundTimer();
             m_debug->Session().Note("Debug: " + note + "\n" +
                                     (m_debug_hint.empty() ? "" : m_debug_hint + "\n"));
             return;

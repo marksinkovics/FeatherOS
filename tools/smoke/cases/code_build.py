@@ -138,8 +138,16 @@ class CodeBuild(Case):
             "the error count": r'Label "1 error"',
             "the problems row": r'ListItem "main\.c:3:\d+  error: ',
             "the marked code view": r'TextArea "Code".*\{[^}]*Invalid',
-            "the program output": r'TextArea "Build output" =".*ZQ',
             "the finished run": r'Label "Done"',
+            "the build times in the output": (
+                r'TextArea "Build output" =".*Build times for proj \(Debug\): '
+            ),
+            "the build line in the kernel log": (
+                r"KERN/I: build: proj Debug total=\d+\.\d{3} steps=\d+ "
+                r"slowest=\S+:\d+\.\d battery=[01?]"
+            ),
+            "the run timer": r'Label "ran \d+\.\d s"',
+            "the build time beside it": r'Label "built in \d+ s"',
             "the script end": rf"^uitest: \[{len(SCRIPT)}\] exit 0",
         }
         missing = [

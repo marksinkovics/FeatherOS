@@ -1,6 +1,7 @@
 #ifndef FEATHEROS_USER_EDITOR_BUILD_SESSION_H
 #define FEATHEROS_USER_EDITOR_BUILD_SESSION_H
 
+#include "build_timing.h"
 #include "builder.h"
 #include "diagnostics.h"
 #include "process_run.h"
@@ -8,6 +9,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -56,6 +58,17 @@ public:
     // Reads the child's output; true when anything shown changed.
     bool Tick(uint64_t now_ms);
 
+    // Reads the machine's counters before and after a build, for the report.
+    void SetSampler(std::function<SystemSample()> sampler);
+    // Gets the report of every finished build (not a clean or a stopped one).
+    void SetReporter(std::function<void(const BuildReport&)> reporter);
+    const BuildReport& LastReport() const;
+    // The caller started the program itself (the debugger) and tells when it ends.
+    void RunStarted(uint64_t now_ms);
+    void RunEnded(uint64_t now_ms);
+    std::string ElapsedText(uint64_t now_ms) const;
+    std::string BuiltText() const;
+
     State GetState() const;
     bool Active() const;
     const std::string& Output() const;
@@ -83,6 +96,7 @@ private:
     bool BeginRun(uint64_t now_ms);
     bool BeginBuild(uint64_t now_ms);
     void Reset(uint64_t now_ms);
+    void Report(bool ok, uint64_t now_ms);
 
     ExistsFn m_exists;
     ReadFn m_read;
@@ -110,6 +124,13 @@ private:
     uint64_t m_ended = 0;
     uint64_t m_generation = 0;
     bool m_truncated = false;
+    uint64_t m_now = 0;
+    PhaseClock m_clock;
+    StepTimer m_timer;
+    SystemSample m_before;
+    std::function<SystemSample()> m_sampler;
+    std::function<void(const BuildReport&)> m_reporter;
+    BuildReport m_report;
 };
 
 } // namespace FeatherOS::Editor

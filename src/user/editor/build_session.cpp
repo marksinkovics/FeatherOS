@@ -82,6 +82,11 @@ void BuildSession::Reset(uint64_t now_ms)
     m_errors = m_warnings = m_done = m_total = 0;
     m_truncated = false;
     m_started = m_ended = now_ms;
+    m_now = now_ms;
+    m_clock.StartBuild(now_ms);
+    m_timer.Reset(now_ms);
+    m_report = BuildReport();
+    m_before = m_sampler ? m_sampler() : SystemSample();
 }
 
 bool BuildSession::Start(bool then_run, uint64_t now_ms, std::vector<std::string> run_prefix)
@@ -234,6 +239,7 @@ bool BuildSession::BeginRun(uint64_t now_ms)
         return false;
     }
     m_run_label = target.label;
+    m_clock.StartRun(now_ms);
     m_state = State::Running;
     return true;
 }
@@ -249,6 +255,7 @@ void BuildSession::Stop(uint64_t now_ms)
     {
         return;
     }
+    m_now = now_ms;
     m_process.Kill();
     std::string rest;
     for (int attempt = 0; attempt < 50 && m_process.Poll(&rest); ++attempt)
@@ -288,6 +295,10 @@ void BuildSession::Append(const std::string& text)
 
 void BuildSession::Line(const std::string& line)
 {
+    if (m_state == State::Building && !m_cleaning)
+    {
+        m_timer.AddLine(line, m_now);
+    }
     if (m_output.size() >= OutputLimit)
     {
         if (!m_truncated)
@@ -333,6 +344,7 @@ void BuildSession::Line(const std::string& line)
 void BuildSession::Finish(State state, const std::string& line, uint64_t now_ms)
 {
     m_ended = now_ms;
+    m_clock.Finish(now_ms);
     m_state = state;
     Say(line, state == State::Succeeded ? LineKind::Plain : LineKind::Failed);
 }
@@ -343,6 +355,7 @@ bool BuildSession::Tick(uint64_t now_ms)
     {
         return false;
     }
+    m_now = now_ms;
     std::string text;
     const bool running = m_process.Poll(&text);
     const size_t before = m_output.size() + m_partial.size();
@@ -374,6 +387,7 @@ bool BuildSession::Tick(uint64_t now_ms)
     if (m_state == State::Building && m_preparing && status == 0)
     {
         m_preparing = false;
+        m_timer.AddPhase("configure", now_ms);
         BeginBuild(now_ms);
         return true;
     }
@@ -386,14 +400,17 @@ bool BuildSession::Tick(uint64_t now_ms)
                        (status > 0 ? " (exit " + std::to_string(status) + ")" : "") + " in " +
                        Seconds(now_ms - m_started),
                    now_ms);
+            Report(false, now_ms);
         }
         else if (m_then_run)
         {
+            Report(true, now_ms);
             BeginRun(now_ms);
         }
         else
         {
             Finish(State::Succeeded, "Build succeeded in " + Seconds(now_ms - m_started), now_ms);
+            Report(true, now_ms);
         }
     }
     else
@@ -413,6 +430,69 @@ bool BuildSession::Tick(uint64_t now_ms)
         }
     }
     return true;
+}
+
+void BuildSession::Report(bool ok, uint64_t now_ms)
+{
+    std::string project = m_folder;
+    while (project.size() > 1 && project.back() == '/')
+    {
+        project.pop_back();
+    }
+    const size_t slash = project.rfind('/');
+    if (slash != std::string::npos && project.size() > 1)
+    {
+        project.erase(0, slash + 1);
+    }
+    m_report =
+        MakeReport(project, ConfigName(m_plan.config), ok, now_ms - m_started,
+                   m_timer.Finish(now_ms), m_before, m_sampler ? m_sampler() : SystemSample());
+    size_t start = 0;
+    while (start < m_report.summary.size())
+    {
+        const size_t end = m_report.summary.find('\n', start);
+        Say(m_report.summary.substr(start, end - start), LineKind::Plain);
+        start = end + 1;
+    }
+    if (m_reporter)
+    {
+        m_reporter(m_report);
+    }
+}
+
+void BuildSession::SetSampler(std::function<SystemSample()> sampler)
+{
+    m_sampler = std::move(sampler);
+}
+
+void BuildSession::SetReporter(std::function<void(const BuildReport&)> reporter)
+{
+    m_reporter = std::move(reporter);
+}
+
+const BuildReport& BuildSession::LastReport() const
+{
+    return m_report;
+}
+
+void BuildSession::RunStarted(uint64_t now_ms)
+{
+    m_clock.StartRun(now_ms);
+}
+
+void BuildSession::RunEnded(uint64_t now_ms)
+{
+    m_clock.Finish(now_ms);
+}
+
+std::string BuildSession::ElapsedText(uint64_t now_ms) const
+{
+    return m_clock.ElapsedText(now_ms);
+}
+
+std::string BuildSession::BuiltText() const
+{
+    return m_clock.BuiltText();
 }
 
 BuildSession::State BuildSession::GetState() const

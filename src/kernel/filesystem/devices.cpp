@@ -1,5 +1,6 @@
 #include "devices.h"
 
+#include "kernel/klogger.h"
 #include "kernel/random.h"
 #include "kernel/terminal/pseudo_terminal.h"
 #include "user/syscall_abi.h"
@@ -24,6 +25,7 @@ constexpr Entry Entries[] = {
     {"ptmx", Device::PseudoTerminalMaster},
     {"mouse", Device::Mouse},
     {"audio", Device::Audio},
+    {"kmsg", Device::KernelLog},
 };
 constexpr uint32_t EntryCount = sizeof(Entries) / sizeof(Entries[0]);
 constexpr char SlaveDirectory[] = "pts";
@@ -195,6 +197,8 @@ Attributes AttributesOf(uint32_t node)
     case Device::Framebuffer:
     case Device::Mouse:
         return {0600, 0, 0};
+    case Device::KernelLog:
+        return {0622, 0, 0};
     case Device::PseudoTerminalSlave:
     {
         const uint32_t number = PairOf(node);
@@ -256,6 +260,39 @@ void Read(Device device, void* buffer, uint64_t length, uint64_t* bytes_read)
         }
     }
     *bytes_read = length;
+}
+
+void Write(Device device, const void* buffer, uint64_t length)
+{
+    if (device != Device::KernelLog)
+    {
+        return;
+    }
+    constexpr uint32_t MaximumLines = 8;
+    constexpr uint32_t MaximumLength = 200;
+    const auto* bytes = static_cast<const uint8_t*>(buffer);
+    char line[MaximumLength + 1];
+    uint32_t used = 0;
+    uint32_t lines = 0;
+    KLogger logger;
+    for (uint64_t index = 0; index <= length && lines < MaximumLines; ++index)
+    {
+        if (index == length || bytes[index] == '\n')
+        {
+            if (used != 0)
+            {
+                line[used] = '\0';
+                logger.Info(line);
+                ++lines;
+                used = 0;
+            }
+        }
+        else if (used < MaximumLength)
+        {
+            line[used++] =
+                bytes[index] >= 0x20 && bytes[index] < 0x7F ? static_cast<char>(bytes[index]) : '?';
+        }
+    }
 }
 
 namespace

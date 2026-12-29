@@ -38,6 +38,8 @@ enum class Device : uint8_t
     Mouse,
     // "audio": Files opens a playback stream of its own kind (Audio::Streams).
     Audio,
+    // "kmsg": a write adds its lines to the kernel log as `KERN/I:` lines.
+    KernelLog,
 };
 
 // What /dev reports (docs/design/security.md 4.7): the permission bits and the owner. Nothing
@@ -71,6 +73,9 @@ uint32_t SlaveOwner(uint32_t number);
 // True for the terminal of a virtual console SetConsoles named.
 bool IsConsole(const Terminals::Terminal* terminal);
 void Read(Device device, void* buffer, uint64_t length, uint64_t* bytes_read);
+// Every device discards what it is given except kmsg, which logs at most 8 lines of 200
+// characters, with anything unprintable turned into '?' so a writer cannot forge a line.
+void Write(Device device, const void* buffer, uint64_t length);
 bool ReadDirectory(const char* path, uint32_t index, Filesystem::DirectoryEntry* entry);
 // Whether path is the directory whose entries come and go, listed by ReadSlavesFrom.
 bool IsSlaveDirectory(const char* path);
