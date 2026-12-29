@@ -12,7 +12,7 @@ SCRIPT = (
     "click Button C++ --window docs",
     "advance 300",
     "dump",
-    "click ListItem 'A window with a button' --window docs",
+    "click ListItem 'Open a window' --window docs",
     "advance 300",
     "dump",
     "do TextField Search SetText console",
@@ -57,12 +57,12 @@ class DocsViewer(Case):
         _, _, filtered = text.rpartition(
             f"uitest: [{len(SCRIPT) - 1}] advance"
         )
-        if 'ListItem "A window with a button' in filtered:
+        if 'ListItem "Open a window' in filtered:
             return f"the search did not filter the topics{result.limit_note}"
         checks = {
             "the window": r'== docs "Documentation"',
             "the first topic": r'ListItem "Your first console app',
-            "the second topic": r'ListItem "A window with a button',
+            "the second topic": r'ListItem "Open a window',
             "the swift button": r'Button "Swift"',
             "the C++ button": r'Button "C\+\+"',
             "the search field": r'TextField "Search"',
