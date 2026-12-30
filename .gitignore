@@ -39,3 +39,5 @@ deps/cacert.pem
 deps/cmake-src
 deps/cmake-src.patch.applied
 deps/cmake-3.31.12.tar.gz
+
+.claude/worktrees/
