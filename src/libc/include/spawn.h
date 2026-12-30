@@ -107,8 +107,8 @@ int posix_spawnattr_setdirectory_np(posix_spawnattr_t* attributes, const char* p
 // that of those which are not close-on-exec. EINVAL for a count below 0 or above 1024.
 int posix_spawnattr_setdescriptors_np(posix_spawnattr_t* attributes, int count);
 // The child may have at most pages pages of memory (4 KiB each) instead of 16384; 0 is the default.
-// More than the default needs the caller's Identity right, else EPERM from posix_spawn. EINVAL
-// above 262144 (1 GiB). Not inherited by the child's own children.
+// More than the default needs the caller's Identity or Pages right, else EPERM from posix_spawn.
+// EINVAL above 262144 (1 GiB). Not inherited by the child's own children.
 int posix_spawnattr_setpagelimit_np(posix_spawnattr_t* attributes, size_t pages);
 
 // The child can name only these paths (docs/design/security-S4.md). The array and its strings are

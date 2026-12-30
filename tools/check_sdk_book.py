@@ -13,6 +13,7 @@ SAMPLES = ROOT / "tools" / "usb_projects"
 LANGUAGES = {"swift", "cpp", "shell", "text"}
 TAGS = {"", "new", "soon"}
 FRONT_KEYS = ("title", "lede", "chips")
+REFERENCE_TOPICS = {"posix", "syscalls", "ui-ref"}
 NO_EQUIVALENT = re.compile(
     r"no (swift|c\+\+)\b|no equivalent|has no (swift|c\+\+)", re.IGNORECASE
 )
@@ -120,6 +121,15 @@ def check_topic(path, ids, errors):
     items = split_blocks(path, body, errors)
     check_pairs(path, items, errors)
     prose = re.sub(r"```.*?```", "", body, flags=re.DOTALL)
+    headings = re.findall(r"^## (.+?)\s*$", prose, flags=re.MULTILINE)
+    if not headings:
+        errors.append(f"{path}: no '## ' heading")
+    elif Path(path).stem not in REFERENCE_TOPICS and (
+        "Typical errors" not in headings
+    ):
+        errors.append(f"{path}: no '## Typical errors' heading")
+    if len(headings) != len(set(headings)):
+        errors.append(f"{path}: duplicate '## ' heading")
     for target in re.findall(r"\]\(topic:([^)]*)\)", prose):
         if target not in ids:
             errors.append(f"{path}: link to unknown topic {target!r}")
@@ -147,6 +157,16 @@ def main():
         if path.stem not in ids:
             errors.append(f"{path}: not listed in index.txt")
         check_topic(path.relative_to(ROOT), ids, errors)
+    for line in (BOOK / "index.txt").read_text().splitlines():
+        parts = [part.strip() for part in line.split("|")]
+        if len(parts) < 2 or line.startswith("#"):
+            continue
+        has_file = (BOOK / f"{parts[0]}.md").is_file()
+        soon = len(parts) == 3 and parts[2] == "soon"
+        if soon and has_file:
+            errors.append(f"index.txt: {parts[0]} has a file but is 'soon'")
+        if not soon and not has_file:
+            errors.append(f"index.txt: {parts[0]} has no {parts[0]}.md")
     for error in errors:
         print(f"check_sdk_book: {error}", file=sys.stderr)
     return 1 if errors else 0

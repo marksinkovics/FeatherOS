@@ -157,7 +157,7 @@ Floating-point output is exact: it is computed with big integers, and matches gl
 - `%c`, `%s`, scansets (`%[...]`), `%n`, `%%`, assignment suppression (`%*d`) and field widths
 
 Not provided:
-- `tmpfile`, `tmpnam` and `popen`
+- `tmpfile` and `tmpnam` (`popen` exists; see "Added by the userland audit")
 - the wide-character functions
 
 Use `remove` and `fopen` in place of the file functions.

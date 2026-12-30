@@ -24,7 +24,7 @@ Goal: type `cc hello.c -o hello`, not `withpages 65536 /opt/bin/clang @rsp`. Smo
   `/opt/dev/toolrun.conf` (`name pages program`, written by `tools/create_toolchain_disk.py --dev-ux`)
   gives the real program and its page limit. It spawns it with `posix_spawnattr_setpagelimit_np`
   and forwards the exit status. `toolrun -l` prints the table. Limits: clang 65536, ld.lld and
-  swift-frontend 131072, llvm-ar/llvm-mc/ninja 65536.
+  swift-frontend 98304, llvm-ar/llvm-mc/ninja 65536.
 - Chosen over a kernel facility (ELF note or metadata honoured by posix_spawn): no syscall-ABI
   change and the limits are a text file on the disk.
 - clang with several jobs (compile + link) runs each job in a child with the default 16384 pages,
@@ -34,7 +34,7 @@ Goal: type `cc hello.c -o hello`, not `withpages 65536 /opt/bin/clang @rsp`. Smo
 - `clang.cfg` / `clang++.cfg` beside the binary (written for both names) hold target, sysroot
   includes, `-nostdlib`, crt0 and the libraries as linker inputs, and the lld flags. The link job
   is the driver's "gcc" job; `-ccc-gcc-name ldshim` makes it `/bin/ldshim`, which turns the
-  gcc-style arguments into `ld.lld` arguments (`src/user/link_shim.cpp`) and runs it at 131072
+  gcc-style arguments into `ld.lld` arguments (`src/user/link_shim.cpp`) and runs it at 98304
   pages. No change to `llvm.patch` or to the clang binary.
 
 ## Mounting
@@ -56,5 +56,5 @@ SDK headers 2.4 MB (+ swift-frontend 144 MB, Swift SDK 23 + 75 MB). The default 
 
 ## Limits
 
-See `docs/limits.md`: one link job at most 131072 pages; `/tmp` 4 MiB; the console shell has no
+See `docs/limits.md`: one link job at most 98304 pages; `/tmp` 4 MiB; the console shell has no
 job control, so a build blocks the prompt.

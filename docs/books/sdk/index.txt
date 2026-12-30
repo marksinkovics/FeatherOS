@@ -9,20 +9,20 @@ run | Run, debug and test in Code | new
 # Console apps
 args | Arguments, environment, exit codes | new
 files | Files and directories | new
-proc | Processes and pipes | soon
-net | Sockets and HTTP | soon
-term | Terminal input and raw mode | soon
+proc | Processes and pipes | new
+net | Sockets and HTTP | new
+term | Terminal input and raw mode | new
 
 # Window apps
 window | Open a window | new
 layout | Layout: Box, spacing, padding | new
 controls | Controls: Label, Button, List, Table | new
 events | Events, keys and menus | new
-dialogs | File dialogs and alerts | soon
-dnd | Clipboard and drag and drop | soon
+dialogs | File dialogs and alerts | new
+dnd | Clipboard and drag and drop | new
 
 # System
-rights | Rights and sandboxing | soon
+rights | Rights and sandboxing | new
 limits | Memory, page limits, files | new
 swift | Swift on FeatherOS: what works | new
 
