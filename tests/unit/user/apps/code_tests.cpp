@@ -665,3 +665,95 @@ TEST_CASE("code: dragging the divider resizes the bottom panel and the session k
     }
     Cleanup(folder);
 }
+
+TEST_CASE("code: several folders show as roots and the focused file picks the active one", "[code]")
+{
+    const std::string first = Folder();
+    const std::string second = Folder();
+    const std::string loose = Folder();
+    Write(first + "/a.c", "one\n");
+    Write(second + "/b.c", "two\n");
+    Write(loose + "/l.c", "loose\n");
+    Rig rig;
+    rig.Start({first, second, first + "/a.c", loose + "/l.c"});
+    const Editor::Workspace& workspace = rig.view->Workspace();
+    REQUIRE(workspace.Roots().size() == 2);
+    CHECK(rig.view->Tree().Multi());
+    CHECK(rig.view->Tree().Rows()[0].path == first);
+    CHECK(rig.view->Tree().IndexOf(second) != FileTree::None);
+    CHECK(rig.view->Tree().IndexOf(std::string(FileTree::OthersPath)) != FileTree::None);
+    CHECK(rig.view->FolderPath() == first);
+    rig.view->OpenPath(second + "/b.c");
+    CHECK(rig.view->FolderPath() == second);
+    rig.view->OpenPath(loose + "/l.c");
+    CHECK(rig.view->FolderPath() == second);
+    CHECK(rig.view->Builds().Folder() == second);
+    Cleanup(first);
+    Cleanup(second);
+    Cleanup(loose);
+}
+
+TEST_CASE("code: closing a folder drops its tabs, breakpoints and bookmarks", "[code]")
+{
+    const std::string first = Folder();
+    const std::string second = Folder();
+    Write(first + "/a.c", "one\ntwo\n");
+    Write(second + "/b.c", "x\ny\n");
+    Rig rig;
+    rig.Start({first, second, first + "/a.c", second + "/b.c"});
+    rig.view->OpenPath(second + "/b.c");
+    rig.view->ToggleBreakpoint(1);
+    rig.view->OpenPath(first + "/a.c");
+    rig.view->ToggleBreakpoint(0);
+    REQUIRE(rig.view->Breakpoints().All().size() == 2);
+    CHECK(rig.view->Workspace().BreakpointsOf(first).size() == 1);
+    CHECK(Read(first + "/.code/breakpoints") == "0\ta.c\n");
+    CHECK(Read(second + "/.code/breakpoints") == "1\tb.c\n");
+    rig.view->CloseFolder(first);
+    rig.driver.Settle();
+    CHECK(rig.view->Workspace().Roots() == std::vector<std::string>{second});
+    CHECK_FALSE(rig.view->Tree().Multi());
+    CHECK(rig.view->FolderPath() == second);
+    CHECK(rig.view->TabCount() == 1);
+    CHECK(rig.view->Active()->path == second + "/b.c");
+    CHECK(rig.view->Breakpoints().All() == std::vector<Editor::Bookmark>{{second + "/b.c", 1}});
+    Cleanup(first);
+    Cleanup(second);
+}
+
+TEST_CASE("code: the workspace survives a restart and skips a missing folder", "[code]")
+{
+    const std::string first = Folder();
+    const std::string second = Folder();
+    const std::string third = Folder();
+    const std::string session = Folder() + "/session";
+    Write(first + "/a.c", "one\n");
+    Write(second + "/b.c", "two\n");
+    {
+        Rig rig;
+        rig.Start({first, second, third, second + "/b.c"}, session);
+        REQUIRE(rig.view->Workspace().Roots().size() == 3);
+        rig.view->StoreSession();
+    }
+    Cleanup(third);
+    {
+        Rig rig;
+        rig.Start({}, session);
+        CHECK(rig.view->Workspace().Roots() == std::vector<std::string>{first, second});
+        CHECK(rig.view->FolderPath() == second);
+        CHECK(rig.view->Active()->path == second + "/b.c");
+    }
+    Cleanup(first);
+    Cleanup(second);
+    Cleanup(third);
+}
+
+TEST_CASE("code: the workspace text round trips through the session", "[code]")
+{
+    Session session;
+    session.workspace = "root\t/a\nroot\t/b\nselected\t/b\n";
+    session.folder = "/b";
+    const Session back = ParseSession(SerializeSession(session));
+    CHECK(back.workspace == session.workspace);
+    CHECK(ParseSession(SerializeSession(Session())).workspace.empty());
+}

@@ -13,6 +13,7 @@
 #include "user/editor/lsp/lsp_session.h"
 #include "user/editor/project_search.h"
 #include "user/editor/search.h"
+#include "user/editor/workspace.h"
 #include "user/ui/controls/activity_button.h"
 #include "user/ui/controls/button.h"
 #include "user/ui/controls/code_view.h"
@@ -105,6 +106,15 @@ public:
     // Opens another project: closes every tab (asking about unsaved ones), clears its
     // breakpoints and bookmarks, then shows the folder.
     void OpenProject(const std::string& path);
+    // Multi-folder workspace. The active root is FolderPath(): the root of the focused tab's file,
+    // else the selected root of the tree.
+    void AddFolder(const std::string& path);
+    void AddFolderDialog();
+    // Closes the root's tabs (asking about unsaved ones) and forgets its breakpoints, bookmarks and
+    // watches. The last root closes the project.
+    void CloseFolder(const std::string& path);
+    const Editor::Workspace& Workspace() const;
+    void UpdateActiveRoot();
     void StoreSession();
 
     void ShowPane(Pane pane);
@@ -227,6 +237,11 @@ private:
     void ClearProject();
     void SyncReopenItem();
     void FollowFile(const std::string& path);
+    void ActivateRoot(const std::string& root);
+    void SyncRoots();
+    void ShowRootChip();
+    void LoadBreakpointsFrom(const std::string& root);
+    std::vector<Editor::Bookmark> ActiveBreakpoints() const;
     void Remove(size_t index);
     void CloseAll();
     bool AnyDirty() const;
@@ -249,6 +264,7 @@ private:
     size_t m_active = 0;
     std::string m_session_file;
     std::string m_folder;
+    Editor::Workspace m_workspace;
     FileTree m_tree;
     UI::Panel* m_tab_strip = nullptr;
     UI::Panel* m_find_card = nullptr;

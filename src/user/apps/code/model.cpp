@@ -277,6 +277,7 @@ std::string SerializeSession(const Session& session)
     {
         text += "folder\t" + session.folder + "\n";
     }
+    text += session.workspace;
     for (const SessionTab& tab : session.tabs)
     {
         text += "tab\t" + std::to_string(tab.caret) + "\t" + std::to_string(tab.scroll_y) + "\t" +
@@ -315,6 +316,10 @@ Session ParseSession(std::string_view text)
         {
             session.panel_height =
                 static_cast<int32_t>(std::min<size_t>(Number(line.substr(7)), 100000));
+        }
+        else if (line.starts_with("root\t") || line.starts_with("selected\t"))
+        {
+            session.workspace += std::string(line) + "\n";
         }
         else if (line.starts_with("reopen\t"))
         {

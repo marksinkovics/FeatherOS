@@ -66,9 +66,43 @@ FileTree::FileTree(Lister lister) : m_lister(std::move(lister)) {}
 void FileTree::SetRoot(const std::string& path)
 {
     m_root = path;
+    m_multi = false;
+    m_roots.clear();
+    m_others.clear();
     m_open.clear();
     m_listed.clear();
     Rebuild();
+}
+
+void FileTree::SetRoots(const std::vector<std::string>& roots,
+                        const std::vector<std::string>& others)
+{
+    if (!m_multi)
+    {
+        m_open.clear();
+    }
+    for (const std::string& root : roots)
+    {
+        if (std::find(m_roots.begin(), m_roots.end(), root) == m_roots.end())
+        {
+            m_open.insert(root);
+        }
+    }
+    if (m_others.empty() && !others.empty())
+    {
+        m_open.insert(std::string(OthersPath));
+    }
+    m_multi = true;
+    m_roots = roots;
+    m_others = others;
+    m_root = roots.empty() ? std::string() : roots.front();
+    m_listed.clear();
+    Rebuild();
+}
+
+bool FileTree::Multi() const
+{
+    return m_multi;
 }
 
 const std::string& FileTree::Root() const
@@ -132,6 +166,46 @@ void FileTree::Walk(const std::string& path, size_t depth)
 void FileTree::Rebuild()
 {
     m_rows.clear();
+    if (m_multi)
+    {
+        const auto node = [this](const std::string& name, const std::string& path)
+        {
+            TreeRow row;
+            row.name = name;
+            row.path = path;
+            row.folder = true;
+            row.expanded = m_open.count(path) != 0;
+            row.kind = FileKind::Folder;
+            m_rows.push_back(std::move(row));
+            return m_rows.size() - 1;
+        };
+        for (const std::string& root : m_roots)
+        {
+            const size_t at = node(root == "/" ? "/" : root.substr(root.rfind('/') + 1), root);
+            if (m_rows[at].expanded)
+            {
+                Walk(root, 1);
+                m_rows[at].expanded = m_open.count(root) != 0;
+            }
+        }
+        if (!m_others.empty())
+        {
+            const size_t at = node("Other files", std::string(OthersPath));
+            if (m_rows[at].expanded)
+            {
+                for (const std::string& file : m_others)
+                {
+                    TreeRow row;
+                    row.name = file.substr(file.rfind('/') + 1);
+                    row.path = file;
+                    row.depth = 1;
+                    row.kind = KindOf(row.name, false);
+                    m_rows.push_back(std::move(row));
+                }
+            }
+        }
+        return;
+    }
     if (!m_root.empty())
     {
         Walk(m_root, 0);
@@ -168,6 +242,31 @@ bool FileTree::Toggle(size_t row)
 
 bool FileTree::Reveal(const std::string& path)
 {
+    if (m_multi)
+    {
+        if (std::find(m_others.begin(), m_others.end(), path) != m_others.end())
+        {
+            m_open.insert(std::string(OthersPath));
+            Rebuild();
+            return true;
+        }
+        for (const std::string& root : m_roots)
+        {
+            const std::string prefix = root == "/" ? "/" : root + "/";
+            if (path.size() > prefix.size() && path.compare(0, prefix.size(), prefix) == 0)
+            {
+                m_open.insert(root);
+                for (size_t slash = path.find('/', prefix.size()); slash != std::string::npos;
+                     slash = path.find('/', slash + 1))
+                {
+                    m_open.insert(path.substr(0, slash));
+                }
+                Rebuild();
+                return true;
+            }
+        }
+        return false;
+    }
     const std::string prefix = m_root == "/" ? "/" : m_root + "/";
     if (m_root.empty() || path.size() <= prefix.size() ||
         path.compare(0, prefix.size(), prefix) != 0)

@@ -59,6 +59,11 @@ public:
     explicit FileTree(Lister lister);
 
     void SetRoot(const std::string& path);
+    // Several roots: each is a top-level row (open when first seen), then "Other files" with the
+    // given files when there are any. A path under no root is revealed in that node.
+    void SetRoots(const std::vector<std::string>& roots, const std::vector<std::string>& others);
+    bool Multi() const;
+    static constexpr std::string_view OthersPath = "other:files";
     const std::string& Root() const;
     const std::vector<TreeRow>& Rows() const;
 
@@ -81,6 +86,9 @@ private:
 
     Lister m_lister;
     std::string m_root;
+    bool m_multi = false;
+    std::vector<std::string> m_roots;
+    std::vector<std::string> m_others;
     std::set<std::string> m_open;
     std::map<std::string, std::vector<TreeEntry>> m_listed;
     std::vector<TreeRow> m_rows;

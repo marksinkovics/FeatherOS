@@ -70,6 +70,8 @@ public:
     size_t Cursor() const;
     void SetCursor(size_t row);
     void SetOnOpenFile(std::function<void(const std::string&)> callback);
+    // The user moved the cursor to a row (not the tree following the active tab).
+    void SetOnSelect(std::function<void(const std::string&)> callback);
 
     void RowPressed(size_t row, uint8_t clicks, bool on_chevron);
     void ActivateRow(size_t row);
@@ -88,6 +90,8 @@ private:
     std::string m_cursor_path;
     size_t m_cursor = FileTree::None;
     std::function<void(const std::string&)> m_on_open;
+    std::function<void(const std::string&)> m_on_select;
+    bool m_following = false;
 };
 
 } // namespace FeatherOS::CodeApp

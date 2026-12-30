@@ -41,6 +41,9 @@ public:
     // Detects the backend again; the output of an earlier build stays.
     void SetFolder(const std::string& folder);
     const std::string& Folder() const;
+    // A name for the project, said as the first line of each build; empty says nothing. Set when
+    // several folders are open.
+    void SetLabel(const std::string& label);
     // Debug unless set; takes effect on the next detection (Start, Clean, Target).
     void SetConfig(BuildConfig config);
     BuildConfig Config() const;
@@ -102,6 +105,7 @@ private:
     ReadFn m_read;
     NewerFn m_newer;
     std::string m_folder;
+    std::string m_label;
     BuildPlan m_plan;
     BuildConfig m_config = BuildConfig::Debug;
     ProcessRun m_process;

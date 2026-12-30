@@ -130,6 +130,7 @@ add_library(featheros_user_support STATIC
     editor/project_search.cpp
     editor/git_status.cpp
     editor/bookmarks.cpp
+    editor/workspace.cpp
     editor/commands.cpp
     editor/highlight.cpp
     editor/lsp/json.cpp

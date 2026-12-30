@@ -187,6 +187,11 @@ void TreeView::SetOnOpenFile(std::function<void(const std::string&)> callback)
     m_on_open = std::move(callback);
 }
 
+void TreeView::SetOnSelect(std::function<void(const std::string&)> callback)
+{
+    m_on_select = std::move(callback);
+}
+
 void TreeView::Rebuild()
 {
     while (ChildCount() > 0)
@@ -221,7 +226,9 @@ void TreeView::SetOpenPath(const std::string& path)
     const size_t row = path.empty() ? FileTree::None : m_tree.IndexOf(path);
     if (row != FileTree::None)
     {
+        m_following = true;
         SetCursor(row);
+        m_following = false;
     }
 }
 
@@ -251,6 +258,11 @@ void TreeView::SetCursor(size_t row)
     {
         const U::Rectangle bounds = ChildAt(row)->Bounds();
         ChildAt(row)->Reveal({0, 0, bounds.width, bounds.height});
+    }
+    if (m_on_select && !m_following)
+    {
+        const std::function<void(const std::string&)> callback = m_on_select;
+        callback(m_cursor_path);
     }
 }
 

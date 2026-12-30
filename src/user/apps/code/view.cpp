@@ -379,6 +379,15 @@ void View::Build()
     tree_scroll->SetLayout(grows);
     auto tree = std::make_unique<TreeView>(m_window, m_tree);
     tree->SetOnOpenFile([this](const std::string& path) { OpenPath(path); });
+    tree->SetOnSelect(
+        [this](const std::string& path)
+        {
+            if (m_workspace.Multi())
+            {
+                m_workspace.Select(path);
+                UpdateActiveRoot();
+            }
+        });
     m_tree_view = tree.get();
     tree_scroll->SetContent(std::move(tree));
     code_pane->Add(std::move(tree_scroll));
@@ -749,6 +758,8 @@ void View::BuildMenus()
     file->AddItem("New Tab", [this] { NewTab(); }).shortcut = "Super+T";
     file->AddItem("Open...", [this] { OpenDialog(); }).shortcut = "Super+O";
     file->AddItem("Open Folder...", [this] { OpenFolderDialog(); }).shortcut = "Super+Shift+O";
+    file->AddItem("Add Folder to Workspace...", [this] { AddFolderDialog(); });
+    file->AddItem("Close Folder", [this] { CloseFolder(m_workspace.Selected()); });
     file->AddItem("Save", [this] { SaveActive(); }).shortcut = "Super+S";
     file->AddItem("Save As...", [this] { ChooseName({}); }).shortcut = "Super+Shift+S";
     file->AddSeparator();
@@ -855,6 +866,8 @@ void View::Start(const std::vector<std::string>& paths, const std::string& sessi
     std::string folder;
     size_t restore_active = 0;
     std::vector<SessionTab> restore;
+    Editor::Workspace restored;
+    std::vector<std::string> cli_roots;
     if (!session_file.empty())
     {
         const int file = open(session_file.c_str(), O_RDONLY);
@@ -877,6 +890,7 @@ void View::Start(const std::vector<std::string>& paths, const std::string& sessi
             if (paths.empty() && session.reopen)
             {
                 folder = session.folder;
+                restored = Editor::Workspace::Parse(session.workspace, PathExists);
                 restore = std::move(session.tabs);
                 restore_active = session.active;
                 m_build_panel->SetVisible(session.panel_open);
@@ -891,6 +905,7 @@ void View::Start(const std::vector<std::string>& paths, const std::string& sessi
         if (stat(path.c_str(), &status) == 0 && S_ISDIR(status.st_mode))
         {
             folder = path;
+            cli_roots.push_back(Editor::NormalizeRoot(path));
         }
         else if (OpenPath(path) && folder.empty())
         {
@@ -916,8 +931,33 @@ void View::Start(const std::vector<std::string>& paths, const std::string& sessi
         const char* home = getenv("HOME");
         folder = home != nullptr && home[0] == '/' ? home : "/";
     }
+    if (cli_roots.size() > 1)
+    {
+        for (const std::string& root : cli_roots)
+        {
+            restored.AddRoot(root);
+        }
+    }
+    if (restored.Multi())
+    {
+        folder = restored.Roots().front();
+    }
     SetFolder(folder);
+    if (restored.Multi())
+    {
+        for (const std::string& root : restored.Roots())
+        {
+            if (m_workspace.AddRoot(root))
+            {
+                LoadBreakpointsFrom(root);
+            }
+        }
+        m_workspace.Select(restored.Selected());
+        SyncBreakpoints();
+        SyncRoots();
+    }
     Activate(std::min(restore_active, m_tabs.size() - 1));
+    UpdateActiveRoot();
 }
 
 std::string View::FolderPath() const
@@ -925,7 +965,15 @@ std::string View::FolderPath() const
     return m_folder;
 }
 
-void View::SetFolder(const std::string& path)
+void View::SetFolder(const std::string& given)
+{
+    const std::string path = Editor::NormalizeRoot(given);
+    m_workspace.Replace(path);
+    ActivateRoot(path);
+    SyncRoots();
+}
+
+void View::ActivateRoot(const std::string& path)
 {
     m_folder = path;
     m_lsp.SetFolder(path, NowMs());
@@ -937,16 +985,194 @@ void View::SetFolder(const std::string& path)
                                                                 : Editor::BuildConfig::Debug);
     }
     LoadBreakpoints();
+    SyncBreakpoints();
     LoadWatches();
-    m_backend_chip->SetText(m_builds.Plan().Chip());
-    m_tree.SetRoot(path);
-    m_folder_label->SetText(path == "/" ? "/" : BaseName(path));
+    ShowRootChip();
+}
+
+void View::SyncRoots()
+{
+    if (m_workspace.Multi())
+    {
+        std::vector<std::string> open;
+        open.reserve(m_tabs.size());
+        for (const std::unique_ptr<Tab>& tab : m_tabs)
+        {
+            open.push_back(tab->path);
+        }
+        m_tree.SetRoots(m_workspace.Roots(), m_workspace.OtherFiles(open));
+        m_folder_label->SetText(std::to_string(m_workspace.Roots().size()) + " folders");
+    }
+    else
+    {
+        m_tree.SetRoot(m_folder);
+        m_folder_label->SetText(m_folder == "/" ? "/" : BaseName(m_folder));
+    }
     m_tree_view->Rebuild();
     SyncTree();
 }
 
+void View::ShowRootChip()
+{
+    const bool multi = m_workspace.Multi();
+    m_builds.SetLabel(multi ? BaseName(m_folder) : std::string());
+    m_backend_chip->SetText(multi ? BaseName(m_folder) + ": " + m_builds.Plan().Chip()
+                                  : m_builds.Plan().Chip());
+}
+
+const Editor::Workspace& View::Workspace() const
+{
+    return m_workspace;
+}
+
+void View::UpdateActiveRoot()
+{
+    if (!m_workspace.Multi() || m_builds.Active() || m_debug->Active())
+    {
+        return;
+    }
+    const Tab* tab = Active();
+    const std::string root = m_workspace.Active(tab != nullptr ? tab->path : std::string());
+    if (!root.empty() && root != m_folder)
+    {
+        ActivateRoot(root);
+    }
+}
+
+void View::AddFolder(const std::string& given)
+{
+    const std::string path = Editor::NormalizeRoot(given);
+    if (path.empty())
+    {
+        return;
+    }
+    if (!m_project_chosen)
+    {
+        OpenProject(path);
+        return;
+    }
+    if (m_workspace.AddRoot(path))
+    {
+        LoadBreakpointsFrom(path);
+        SyncBreakpoints();
+    }
+    m_workspace.Select(path);
+    SyncRoots();
+    UpdateActiveRoot();
+    Refresh();
+    StoreSession();
+}
+
+void View::AddFolderDialog()
+{
+    UI::FileDialogOptions options;
+    options.title = "Add Folder to Workspace";
+    options.folder = m_folder;
+    m_window.ShowFolderDialog(options,
+                              [this](const std::string& path)
+                              {
+                                  if (!path.empty())
+                                  {
+                                      AddFolder(path);
+                                  }
+                              });
+}
+
+void View::CloseFolder(const std::string& given)
+{
+    const std::string root = Editor::NormalizeRoot(given);
+    if (!m_workspace.HasRoot(root))
+    {
+        return;
+    }
+    for (size_t index = 0; index < m_tabs.size(); ++index)
+    {
+        const Tab& tab = *m_tabs[index];
+        if ((!m_workspace.Multi() || Editor::IsUnder(root, tab.path)) && tab.text.Dirty() &&
+            !tab.discard)
+        {
+            Guard(index, [this, root] { CloseFolder(root); });
+            return;
+        }
+    }
+    if (!m_workspace.Multi())
+    {
+        ClearProject();
+        m_project_chosen = false;
+        const char* home = getenv("HOME");
+        SetFolder(home != nullptr && home[0] == '/' ? home : "/");
+        Refresh();
+        StoreSession();
+        return;
+    }
+    if (m_folder == root)
+    {
+        if (m_builds.Active())
+        {
+            StopBuild();
+        }
+        m_debug->Stop();
+        m_debug->ClearProject();
+        SyncDebugButtons();
+    }
+    const Tab* focused = Active();
+    m_code->SetDocument(nullptr);
+    std::vector<std::unique_ptr<Tab>> kept;
+    size_t active = 0;
+    for (std::unique_ptr<Tab>& tab : m_tabs)
+    {
+        if (Editor::IsUnder(root, tab->path))
+        {
+            m_lsp.Close(tab->path);
+            continue;
+        }
+        if (tab.get() == focused)
+        {
+            active = kept.size();
+        }
+        kept.push_back(std::move(tab));
+    }
+    m_tabs = std::move(kept);
+    const auto outside = [&root](const std::vector<Editor::Bookmark>& all)
+    {
+        std::vector<Editor::Bookmark> left;
+        for (const Editor::Bookmark& mark : all)
+        {
+            if (!Editor::IsUnder(root, mark.path))
+            {
+                left.push_back(mark);
+            }
+        }
+        return left;
+    };
+    m_breakpoints.Set(outside(m_breakpoints.All()));
+    m_bookmarks.Set(outside(m_bookmarks.All()));
+    m_workspace.RemoveRoot(root);
+    if (m_folder == root)
+    {
+        ActivateRoot(m_workspace.Active(std::string()));
+    }
+    SyncBreakpoints();
+    FillBookmarks();
+    SyncRoots();
+    if (m_tabs.empty())
+    {
+        Place(::FeatherOS::CodeApp::NewTab());
+    }
+    else
+    {
+        Activate(active);
+    }
+    Refresh();
+    StoreSession();
+}
+
 void View::GoUp()
 {
+    if (m_workspace.Multi())
+    {
+        return;
+    }
     if (m_folder != "/")
     {
         SetFolder(ParentOf(m_folder));
@@ -1034,7 +1260,7 @@ bool View::OpenPath(const std::string& given)
 
 void View::FollowFile(const std::string& path)
 {
-    if (m_folder.empty() || path.empty())
+    if (m_folder.empty() || path.empty() || m_workspace.Multi())
     {
         return;
     }
@@ -1114,6 +1340,12 @@ void View::Activate(size_t index)
     SaveState();
     m_active = index;
     Tab& tab = *m_tabs[index];
+    if (m_workspace.Multi())
+    {
+        m_workspace.Select(tab.path);
+        UpdateActiveRoot();
+        SyncRoots();
+    }
     LspOpen(tab);
     m_code->SetDocument(&tab.text);
     m_code->SetLanguage(tab.language);
@@ -1444,6 +1676,10 @@ void View::StoreSession()
     SaveState();
     Session session;
     session.folder = m_folder;
+    if (m_workspace.Multi())
+    {
+        session.workspace = m_workspace.Serialize();
+    }
     session.panel_open = m_build_panel->Visible();
     session.panel_height = m_panel_height;
     session.check_on_save = m_check_on_save;
@@ -1608,6 +1844,7 @@ bool View::StartBuild(bool run, std::vector<std::string> run_prefix)
     {
         return false;
     }
+    UpdateActiveRoot();
     SaveForBuild();
     m_check.Cancel();
     m_problem_source = ProblemSource::Build;
@@ -1743,7 +1980,7 @@ void View::UpdateBuildPanel()
 {
     ShowOutput(true);
     const uint64_t now = NowMs();
-    m_backend_chip->SetText(m_builds.Plan().Chip());
+    ShowRootChip();
     m_state_chip->SetText(m_builds.StatusText());
     m_error_chip->SetText(Plural(m_builds.Errors(), "error"));
     m_error_chip->SetVisible(m_builds.Errors() != 0);
@@ -2484,27 +2721,38 @@ void View::ToggleCaretBreakpoint()
 
 void View::SyncBreakpoints()
 {
+    m_workspace.SetBreakpoints(m_breakpoints.All());
     std::vector<Editor::DebugLocation> locations;
-    for (const Editor::Bookmark& mark : m_breakpoints.All())
+    for (const Editor::Bookmark& mark : ActiveBreakpoints())
     {
         locations.push_back({mark.path, mark.line});
     }
     m_debug->SetBreakpoints(std::move(locations));
 }
 
+std::vector<Editor::Bookmark> View::ActiveBreakpoints() const
+{
+    return m_workspace.Multi() ? m_workspace.BreakpointsOf(m_folder) : m_breakpoints.All();
+}
+
 void View::LoadBreakpoints()
 {
-    if (m_folder.empty())
+    LoadBreakpointsFrom(m_folder);
+}
+
+void View::LoadBreakpointsFrom(const std::string& root)
+{
+    if (root.empty())
     {
         return;
     }
     std::string text;
-    if (!ReadAll(m_folder + "/.code/breakpoints", &text))
+    if (!ReadAll(root + "/.code/breakpoints", &text))
     {
         return;
     }
     std::vector<Editor::Bookmark> all = m_breakpoints.All();
-    for (const Editor::Bookmark& mark : ParseBreakpoints(text, m_folder))
+    for (const Editor::Bookmark& mark : ParseBreakpoints(text, root))
     {
         if (std::find(all.begin(), all.end(), mark) == all.end())
         {
@@ -2578,13 +2826,29 @@ void View::SaveBreakpoints() const
     {
         return;
     }
-    const std::string directory = m_folder + "/.code";
-    mkdir(directory.c_str(), 0755);
-    if (FILE* file = fopen((directory + "/breakpoints").c_str(), "w"))
+    const auto write = [](const std::string& root, const std::vector<Editor::Bookmark>& marks)
     {
-        const std::string text = SerializeBreakpoints(m_breakpoints.All(), m_folder);
-        fwrite(text.data(), 1, text.size(), file);
-        fclose(file);
+        const std::string directory = root + "/.code";
+        mkdir(directory.c_str(), 0755);
+        if (FILE* file = fopen((directory + "/breakpoints").c_str(), "w"))
+        {
+            const std::string text = SerializeBreakpoints(marks, root);
+            fwrite(text.data(), 1, text.size(), file);
+            fclose(file);
+        }
+    };
+    if (!m_workspace.Multi())
+    {
+        write(m_folder, m_breakpoints.All());
+        return;
+    }
+    for (const std::string& root : m_workspace.Roots())
+    {
+        const std::vector<Editor::Bookmark> marks = m_workspace.BreakpointsOf(root);
+        if (!marks.empty() || PathExists(root + "/.code/breakpoints"))
+        {
+            write(root, marks);
+        }
     }
 }
 
@@ -2599,7 +2863,7 @@ void View::SetConfigQuietly(Editor::BuildConfig config)
     m_config_hint.clear();
     m_config_box->SetSelected(config == Editor::BuildConfig::Release ? 1 : 0);
     m_config_label->SetText(m_builds.Plan().ConfigLabel());
-    m_backend_chip->SetText(m_builds.Plan().Chip());
+    ShowRootChip();
 }
 
 void View::SetConfig(Editor::BuildConfig config)
@@ -2828,7 +3092,7 @@ bool View::StartDebugInTerminal()
     StoreSession();
     if (FILE* file = fopen(script.c_str(), "w"))
     {
-        const std::string text = DebugScript(m_breakpoints.All());
+        const std::string text = DebugScript(ActiveBreakpoints());
         fwrite(text.data(), 1, text.size(), file);
         fclose(file);
     }

@@ -27,6 +27,7 @@ from smoke.cases.code_debug import (
 from smoke.cases.code_editor import CodeEditor
 from smoke.cases.code_lsp import CodeLsp
 from smoke.cases.code_swift_ui import CodeSwiftUi
+from smoke.cases.code_workspace import CodeWorkspace
 from smoke.cases.compositor import Compositor
 from smoke.cases.compositor_hostile import CompositorHostile
 from smoke.cases.compositor_stats import CompositorStats
@@ -478,6 +479,11 @@ SWITCHES = {
         CodeBuild,
         "Build a C project from the code editor on the device, read the "
         "error in Problems, fix it, build again and run the program",
+    ),
+    "code-workspace": (
+        CodeWorkspace,
+        "Open two folders and a loose file in the code editor, build the "
+        "folder of the focused file, switch roots with the tab, close one",
     ),
     "code-debug": (
         CodeDebug,

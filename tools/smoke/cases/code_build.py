@@ -71,6 +71,7 @@ class CodeBuild(Case):
         self.staging = Path(tempfile.mkdtemp(prefix="code-build-staging-"))
         project = self.staging / "work" / "proj"
         (project / ".code").mkdir(parents=True)
+        self.ExtraProjects(self.staging)
         source, ninja, breakpoints = self.Source()
         (project / "main.c").write_text(source)
         (project / "build.ninja").write_text(ninja)
@@ -87,6 +88,9 @@ class CodeBuild(Case):
             clang_headers=TOOLS.parent / "deps/llvm/clang/lib/Headers",
             dev_ux=self.args.arch,
         )
+
+    def ExtraProjects(self, staging):
+        pass
 
     def Source(self):
         return BROKEN, BUILD_NINJA, ""

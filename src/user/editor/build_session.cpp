@@ -30,6 +30,11 @@ void BuildSession::SetFolder(const std::string& folder)
     m_plan = DetectBackend(folder, m_exists, m_newer, m_read, m_config);
 }
 
+void BuildSession::SetLabel(const std::string& label)
+{
+    m_label = label;
+}
+
 void BuildSession::SetConfig(BuildConfig config)
 {
     m_config = config;
@@ -97,6 +102,10 @@ bool BuildSession::Start(bool then_run, uint64_t now_ms, std::vector<std::string
     }
     m_plan = DetectBackend(m_folder, m_exists, m_newer, m_read, m_config);
     Reset(now_ms);
+    if (!m_label.empty())
+    {
+        Say("Root: " + m_label, LineKind::Plain);
+    }
     m_then_run = then_run;
     m_run_prefix = std::move(run_prefix);
     m_cleaning = false;

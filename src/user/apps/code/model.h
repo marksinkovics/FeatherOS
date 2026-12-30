@@ -82,6 +82,8 @@ struct Session
     std::vector<SessionTab> tabs;
     size_t active = 0;
     std::string folder;
+    // Workspace::Serialize() text: the roots of a multi-folder workspace.
+    std::string workspace;
     bool panel_open = true;
     // The bottom panel's height in design pixels; 0 keeps the default for each tab.
     int32_t panel_height = 0;
