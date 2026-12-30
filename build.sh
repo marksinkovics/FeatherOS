@@ -93,6 +93,7 @@ _usage() {
     printf 'SWIFT_LIMITS_TEST=ON compiles the hello-swift sample and a five-file module at -Onone and -O on the device under the page limits of docs/limits.md (SWIFT_LIMITS_PAGES=<n> and SWIFT_LIMITS_ONLY=<name> measure peaks).\n'
     printf 'SWIFT_FULL_PROBE_TEST=ON compiles three full-Swift probe programs (actors and task groups, regex literals, property wrappers and result builders) with -O.\n'
     printf 'SWIFT_EMBEDDED_BIG_TEST=ON the same with a 130-line file (protocols, generics, arrays).\n'
+    printf 'SWIFT_PROFILE_TEST=ON compiles the toolkit window program with swift-frontend cold, then warm under fprof record, and prints /proc/perf around both (docs/plans/ondevice-perf.md).\n'
     printf 'SWIFT_FRONTEND_TEST=ON runs swift-frontend -version (built by the swift-frontend action) from a FEATHERTOOLS disk under a 512 MiB page limit.\n'
     printf 'SWIFT_MACRO_DEVICE_TEST=ON compiles a Swift file on the device with swift-frontend, which expands #stringify and a member macro by spawning the swift-syntax plugin.\n'
     printf 'SWIFT_PLUGIN_TEST=ON runs the swift-syntax macro plugin (built by the swift-syntax action, SWIFT_SYNTAX_OPT=Onone|O) from a FEATHERTOOLS disk: canned handshake and #stringify messages go in on stdin, the expanded source comes back.\n'
@@ -1665,6 +1666,9 @@ smoke_test() {
     if _is_on "${CODE_SWIFT_UI_TEST:-OFF}"; then
         smoke_args+=(--expect-code-swift-ui)
     fi
+    if _is_on "${SWIFT_PROFILE_TEST:-OFF}"; then
+        smoke_args+=(--expect-swiftprofile)
+    fi
     if _is_on "${SWIFT_GAPS_TEST:-OFF}"; then
         smoke_args+=(--expect-swiftgaps)
     fi
@@ -2134,6 +2138,7 @@ for action in "${ACTIONS[@]}"; do
             build
             if _is_on "${SDK_TEST:-OFF}" || _is_on "${SDK_GUI_TEST:-OFF}" \
                 || _is_on "${SWIFT_INTEROP_TEST:-OFF}" \
+                || _is_on "${SWIFT_PROFILE_TEST:-OFF}" \
                 || _is_on "${SWIFT_GUI_DEVICE_TEST:-OFF}" \
                 || _is_on "${CODE_SWIFT_UI_TEST:-OFF}" \
                 || _is_on "${SWIFT_TOOLKIT_DIRECT_TEST:-OFF}" \
@@ -2164,6 +2169,7 @@ for action in "${ACTIONS[@]}"; do
                 || _is_on "${SWIFT_FULL_PROBE_TEST:-OFF}" \
                 || _is_on "${SWIFT_MACRO_DEVICE_TEST:-OFF}" \
                 || _is_on "${SWIFT_INTEROP_TEST:-OFF}" \
+                || _is_on "${SWIFT_PROFILE_TEST:-OFF}" \
                 || _is_on "${SWIFT_GUI_DEVICE_TEST:-OFF}" \
                 || _is_on "${CODE_SWIFT_UI_TEST:-OFF}" \
                 || _is_on "${SWIFT_GAPS_TEST:-OFF}" \
@@ -2183,6 +2189,7 @@ for action in "${ACTIONS[@]}"; do
                 || _is_on "${SWIFT_FULL_PROBE_TEST:-OFF}" \
                 || _is_on "${SWIFT_MACRO_DEVICE_TEST:-OFF}" \
                 || _is_on "${SWIFT_INTEROP_TEST:-OFF}" \
+                || _is_on "${SWIFT_PROFILE_TEST:-OFF}" \
                 || _is_on "${SWIFT_GUI_DEVICE_TEST:-OFF}" \
                 || _is_on "${CODE_SWIFT_UI_TEST:-OFF}" \
                 || _is_on "${SWIFT_GAPS_TEST:-OFF}" \

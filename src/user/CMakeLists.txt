@@ -10,7 +10,7 @@ set(FEATHEROS_PROGRAMS
     filetest:filetest ls:ls cat:cat write:write rm:rm mkdir:mkdir rmdir:rmdir env:env
     fptest:fptest libctest:libctest kill:kill ps:ps top:top keys:keys clear:clear vi:vi threads:threads cp:cp mv:mv touch:touch head:head tail:tail wc:wc
     grep:grep sort:sort ping:ping dhcp:dhcp net:net host:host nc:nc fetch:fetch git-remote-https:git_remote_https speedtest:speedtest httpd:httpd
-    entropytest:entropytest tracetest:tracetest fdb:fdb fdbtarget:fdbtarget socktest:socktest ntp:ntp echod:echod script:script stty:stty cppbench:cppbench cxxtest:cxxtest mount:mount
+    entropytest:entropytest tracetest:tracetest fdb:fdb fdbtarget:fdbtarget fprof:fprof socktest:socktest ntp:ntp echod:echod script:script stty:stty cppbench:cppbench cxxtest:cxxtest mount:mount
     umount:umount ln:ln readlink:readlink df:df sync:sync fbtest:fbtest fbdemo:fbdemo fbbench:fbbench fontview:fontview
     uicard:uicard hwreport:hwreport lsusb:lsusb mousetest:mousetest dmesg:dmesg eject:eject shutdownrace:shutdownrace
     compositor:desktop/compositor/compositor wintest:wintest sleeptest:sleeptest elements:elements dragtest:dragtest
@@ -108,6 +108,7 @@ add_library(featheros_user_support STATIC
     debug/dwarf.cpp
     debug/swift_reflection.cpp
     debug/elf_symbols.cpp
+    profile_report.cpp
     debug/expression.cpp
     debug/system_tracee.cpp
     power_button.cpp

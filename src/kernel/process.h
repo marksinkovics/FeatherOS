@@ -178,8 +178,9 @@ bool LoadUserProgram(const ELF::Image& image, const ELF::Source& source,
                      const User::ProgramArguments& arguments, UserProgram* program);
 // Maps a stack page for a not-present user fault in the growable stack region.
 bool HandleUserPageFault(UserExecutionContext* context, uint64_t fault_address);
-// Records the user program counter an interrupt found in /proc/perf's profile.
-void SampleUser(UserExecutionContext* context, uint64_t pc);
+// Records the user program counter an interrupt found in /proc/perf's profile and, for the process
+// ProfileStart named, a frame-pointer backtrace into the profile ring.
+void SampleUser(UserExecutionContext* context, uint64_t pc, uint64_t frame_pointer);
 // Where the program's image is loaded (0 without a program), for crash reports.
 uint64_t UserImageBase(const UserExecutionContext* context);
 // The process id and command name of the program the context runs; false without a process.

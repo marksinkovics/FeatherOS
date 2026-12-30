@@ -522,7 +522,7 @@ static void SampleInterrupted(const ExceptionContext* context)
     {
         FeatherOS::Process::SampleUser(static_cast<FeatherOS::UserExecutionContext*>(
                                            FeatherOS::Scheduler::CurrentUserContext()),
-                                       context->instruction_pointer);
+                                       context->instruction_pointer, context->rbp);
     }
     else
     {
@@ -532,7 +532,8 @@ static void SampleInterrupted(const ExceptionContext* context)
 
 extern "C" void FeatherOS_x86_64_ExceptionDispatch(ExceptionContext* context)
 {
-    if (context->vector >= 32)
+    // int $0x80 is a system call, not a time sample: counting it skews profiles to the callers.
+    if (context->vector >= 32 && context->vector != 0x80)
     {
         SampleInterrupted(context);
     }

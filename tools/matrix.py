@@ -53,6 +53,7 @@ TOGGLES = (
     "SWIFT_FULL_PROBE_TEST",
     "SWIFT_MACRO_DEVICE_TEST",
     "SWIFT_INTEROP_TEST",
+    "SWIFT_PROFILE_TEST",
     "SWIFT_GUI_DEVICE_TEST",
     "CODE_SWIFT_UI_TEST",
     "SWIFT_GAPS_TEST",
@@ -1098,6 +1099,7 @@ CASES = [
     *Both(752, "swift_full_probe", SWIFT_FULL_PROBE_TEST=ON),
     # A Swift program calling C++ headers, compiled on the device (L4 stage 4).
     *Both(754, "swift_interop", SWIFT_INTEROP_TEST=ON),
+    Case("919_x86_64_swift_profile", "x86_64", SWIFT_PROFILE_TEST=ON),
     # A Swift window program on the C++ toolkit, built on the device.
     *Both(756, "swift_gui_device", SWIFT_GUI_DEVICE_TEST=ON),
     # Regex literals and implicit _Concurrency, direct toolkit use, a library
@@ -1410,6 +1412,9 @@ LLVM_TOOL_ACTIONS = (
     ("SWIFT_INTEROP_TEST", "lld"),
     ("SWIFT_INTEROP_TEST", "swift-frontend"),
     ("SWIFT_INTEROP_TEST", "sdk"),
+    ("SWIFT_PROFILE_TEST", "lld"),
+    ("SWIFT_PROFILE_TEST", "swift-frontend"),
+    ("SWIFT_PROFILE_TEST", "sdk"),
     ("SWIFT_GUI_DEVICE_TEST", "lld"),
     ("SWIFT_GUI_DEVICE_TEST", "swift-frontend"),
     ("SWIFT_GUI_DEVICE_TEST", "sdk"),

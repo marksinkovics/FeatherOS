@@ -116,6 +116,7 @@ from smoke.cases.swiftgaps import SwiftGaps, SwiftPackage, SwiftToolkitDirect
 from smoke.cases.swiftinterop import SwiftGuiDevice, SwiftInteropRun
 from smoke.cases.swiftlimits import SwiftLimits
 from smoke.cases.swiftplugin import SwiftPlugin
+from smoke.cases.swiftprofile import SwiftProfile
 from smoke.cases.timer import Timer
 from smoke.cases.timezone import Timezone
 from smoke.cases.tls import Tls
@@ -362,6 +363,11 @@ SWITCHES = {
         "swift-frontend compiles a Swift program that calls C++ headers "
         "(C++ interoperability) on the toolchain disk, ld.lld links it, "
         "it runs",
+    ),
+    "swiftprofile": (
+        SwiftProfile,
+        "swift-frontend compiles the toolkit window program cold and warm; "
+        "fprof samples the warm compile and /proc/perf is printed around both",
     ),
     "swiftgaps": (
         SwiftGaps,

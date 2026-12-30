@@ -148,7 +148,18 @@ enum class TraceRequest : uint64_t
     // Whether the process is running, stopped or gone, for a tracer that is not its parent (it
     // gets no Wait report): returns a TraceState; value receives the stop signal or exit status.
     Status = 11,
+    // Timer-tick sampling of a process the caller may trace (it need not be stopped or traced;
+    // MayTrace decides): ProfileStart clears the ring and samples that process, ProfileStop ends
+    // it; ProfileStart returns the program's load bias. ProfileRead: address is the first sequence
+    // wanted, buffer receives up to length bytes of whole ProfileRecords (at most
+    // MaximumProfileTransfer); returns the record count, and value receives the sequence the next
+    // record will have. The kernel holds one profile.
+    ProfileStart = 12,
+    ProfileStop = 13,
+    ProfileRead = 14,
 };
+
+constexpr uint64_t MaximumProfileTransfer = 65536;
 
 enum TraceState : uint64_t
 {

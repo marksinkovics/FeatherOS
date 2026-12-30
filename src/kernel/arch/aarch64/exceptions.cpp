@@ -350,7 +350,7 @@ extern "C" void FeatherOS_AArch64_InterruptReturn(InterruptContext* context)
     {
         FeatherOS::Process::SampleUser(static_cast<FeatherOS::UserExecutionContext*>(
                                            FeatherOS::Scheduler::CurrentUserContext()),
-                                       context->elr);
+                                       context->elr, context->registers[29]);
     }
     else
     {

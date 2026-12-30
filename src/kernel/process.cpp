@@ -2,6 +2,7 @@
 
 #include "kernel/arch/cpu_features.h"
 #include "kernel/perf.h"
+#include "user/profile_abi.h"
 #include "kernel/arch/power.h"
 #include "kernel/arch/thread_pointer.h"
 #include "kernel/arch/trace_registers.h"
@@ -2770,6 +2771,127 @@ UserExecutionContext* TraceContextLocked(ProcessRecord* process, uint32_t thread
     return nullptr;
 }
 
+// The one profile the kernel holds (TraceRequest::ProfileStart): a ring the timer-tick sampler
+// fills. A record is valid while its sequence matches its slot; the writer clears the sequence
+// before it fills the record and sets it last, and a reader compares it before and after the copy.
+constexpr uint64_t ProfileRingSize = 4096;
+std::atomic<ProcessId> profile_target{0};
+std::atomic<ProcessId> profile_owner{0};
+std::atomic<uint64_t> profile_head{0};
+User::ProfileRecord profile_ring[ProfileRingSize];
+
+// Called with the memory lock held, which the analysis cannot follow from SampleUser's TryLock.
+bool ReadUserWordsLocked(UserProgram* program, uint64_t address,
+                         uint64_t* words) NO_THREAD_SAFETY_ANALYSIS
+{
+    if ((address & 7) != 0 || (address & (Memory::PageSize - 1)) > Memory::PageSize - 16 ||
+        address >= 0x0000800000000000ull)
+    {
+        return false;
+    }
+    uint64_t physical_address;
+    bool writable;
+    if (!Memory::TranslateUserPage(program->address_space, address & ~(Memory::PageSize - 1),
+                                   &physical_address, &writable))
+    {
+        return false;
+    }
+    volatile uint8_t* bytes = PhysicalBytes(physical_address) + (address & (Memory::PageSize - 1));
+    words[0] = *reinterpret_cast<volatile uint64_t*>(bytes);
+    words[1] = *reinterpret_cast<volatile uint64_t*>(bytes + 8);
+    return true;
+}
+
+uint64_t ProfileRequest(ProcessRecord* caller, User::TraceRequest request, uint64_t process_id,
+                        uint64_t block_address, User::TraceBlock block)
+{
+    if (request == User::TraceRequest::ProfileStart)
+    {
+        ProcessPin pin;
+        ProcessRecord* child = pin.Acquire(process_id);
+        if (child == nullptr || child == caller)
+        {
+            return User::SyscallErrorNotChild;
+        }
+        const Security::Snapshot mine = TakeCredentials(caller);
+        if (!mine)
+        {
+            return User::SyscallErrorNotPermitted;
+        }
+        Sync::SpinLockGuard guard(process_lock);
+        const Security::Credentials* theirs = child->credentials.Peek();
+        if (theirs == nullptr)
+        {
+            return User::SyscallErrorNotPermitted;
+        }
+        const uint64_t allowed = Security::MayTrace(
+            {caller->id, mine->user, mine->rights},
+            {child->id, child->parent, child->parent == 0, theirs->real_user, theirs->user,
+             theirs->saved_user, theirs->rights, DescendsFromLocked(caller, child->id)});
+        if (allowed != 0)
+        {
+            return allowed;
+        }
+        ProcessId expected = 0;
+        if (!profile_owner.compare_exchange_strong(expected, caller->id))
+        {
+            return User::SyscallErrorBusy;
+        }
+        for (User::ProfileRecord& record : profile_ring)
+        {
+            __atomic_store_n(&record.sequence, 0, __ATOMIC_RELAXED);
+        }
+        profile_head.store(0, std::memory_order_relaxed);
+        profile_target.store(child->id, std::memory_order_release);
+        return UserImageBase(&child->program.execution_context);
+    }
+    if (profile_owner.load(std::memory_order_acquire) != caller->id)
+    {
+        return User::SyscallErrorNotPermitted;
+    }
+    if (request == User::TraceRequest::ProfileStop)
+    {
+        profile_target.store(0, std::memory_order_release);
+        profile_owner.store(0, std::memory_order_release);
+        return 0;
+    }
+    if (block.length < sizeof(User::ProfileRecord) || block.length > User::MaximumProfileTransfer)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    const uint64_t head = profile_head.load(std::memory_order_acquire);
+    uint64_t sequence = block.address < 1 ? 1 : block.address;
+    if (head > ProfileRingSize && sequence <= head - ProfileRingSize)
+    {
+        sequence = head - ProfileRingSize + 1;
+    }
+    const uint64_t room = block.length / sizeof(User::ProfileRecord);
+    uint64_t count = 0;
+    for (; sequence <= head && count < room; ++sequence)
+    {
+        User::ProfileRecord copy;
+        const User::ProfileRecord& slot = profile_ring[(sequence - 1) % ProfileRingSize];
+        if (__atomic_load_n(&slot.sequence, __ATOMIC_ACQUIRE) != sequence)
+        {
+            break;
+        }
+        memcpy(&copy, const_cast<const User::ProfileRecord*>(&slot), sizeof(copy));
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (__atomic_load_n(&slot.sequence, __ATOMIC_RELAXED) != sequence)
+        {
+            break;
+        }
+        if (!CopyToUser(*caller, block.buffer + count * sizeof(copy), &copy, sizeof(copy)))
+        {
+            return User::SyscallErrorBadAddress;
+        }
+        ++count;
+    }
+    block.value = sequence;
+    return CopyToUser(*caller, block_address, &block, sizeof(block)) ? count
+                                                                     : User::SyscallErrorBadAddress;
+}
+
 uint64_t TraceAttach(ProcessRecord* caller, ProcessRecord* child)
 {
     // Declared before the lock: the last release may free, which no spinlock may hold (I19).
@@ -3058,13 +3180,19 @@ uint64_t TraceSyscall(void* context, uint64_t request, uint64_t process_id, uint
     {
         return User::SyscallErrorInvalidArgument;
     }
+    const auto kind = static_cast<User::TraceRequest>(request);
+    if (kind == User::TraceRequest::ProfileStart || kind == User::TraceRequest::ProfileStop ||
+        kind == User::TraceRequest::ProfileRead)
+    {
+        return ProfileRequest(caller, kind, process_id, block_address, block);
+    }
     ProcessPin pin;
     ProcessRecord* child = pin.Acquire(process_id);
     if (child == nullptr || child == caller)
     {
         return User::SyscallErrorNotChild;
     }
-    switch (static_cast<User::TraceRequest>(request))
+    switch (kind)
     {
     case User::TraceRequest::Attach:
         return TraceAttach(caller, child);
@@ -3090,6 +3218,10 @@ uint64_t TraceSyscall(void* context, uint64_t request, uint64_t process_id, uint
         return TraceMemoryRequest(caller, child, false, block);
     case User::TraceRequest::WriteMemory:
         return TraceMemoryRequest(caller, child, true, block);
+    case User::TraceRequest::ProfileStart:
+    case User::TraceRequest::ProfileStop:
+    case User::TraceRequest::ProfileRead:
+        break;
     }
     return User::SyscallErrorInvalidArgument;
 }
@@ -5884,20 +6016,62 @@ bool HandleUserPageFault(UserExecutionContext* context, uint64_t fault_address)
     return grown;
 }
 
-void SampleUser(UserExecutionContext* context, uint64_t pc)
+void SampleUser(UserExecutionContext* context, uint64_t pc, uint64_t frame_pointer)
 {
     Perf::user_samples.fetch_add(1, std::memory_order_relaxed);
     if (context == nullptr || context->program == nullptr)
     {
         return;
     }
-    const auto* program = static_cast<const UserProgram*>(context->program);
+    auto* program = static_cast<UserProgram*>(context->program);
     const uint64_t pages = (program->image_end - program->image_start) / Memory::PageSize;
     const uint64_t bias = program->layout.image_base;
     if (pc >= bias && pc < program->image_end)
     {
         Perf::Sample(pages != 0 ? pages : 1, pc - bias);
     }
+    const ProcessId target = profile_target.load(std::memory_order_acquire);
+    const auto* process = static_cast<const ProcessRecord*>(context->syscall_context);
+    if (target == 0 || process == nullptr || process->id != target)
+    {
+        return;
+    }
+    uint64_t frames[User::ProfileMaximumFrames];
+    uint32_t depth = 0;
+    frames[depth++] = pc;
+    // An interrupt cannot wait for the memory lock: its holder may be the code it interrupted.
+    if (program->memory_lock.TryLock())
+    {
+        while (depth < User::ProfileMaximumFrames && frame_pointer != 0)
+        {
+            uint64_t pair[2];
+            if (!ReadUserWordsLocked(program, frame_pointer, pair) || pair[1] == 0)
+            {
+                break;
+            }
+            frames[depth++] = pair[1];
+            if (pair[0] <= frame_pointer)
+            {
+                break;
+            }
+            frame_pointer = pair[0];
+        }
+        program->memory_lock.Unlock();
+    }
+    const uint64_t sequence = profile_head.fetch_add(1, std::memory_order_relaxed) + 1;
+    User::ProfileRecord& slot = profile_ring[(sequence - 1) % ProfileRingSize];
+    __atomic_store_n(&slot.sequence, 0, __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    slot.ticks = Perf::Now();
+    slot.process = static_cast<uint32_t>(target);
+    slot.thread = static_cast<uint32_t>(Scheduler::CurrentTaskId());
+    slot.depth = depth;
+    slot.reserved = 0;
+    for (uint32_t index = 0; index < depth; ++index)
+    {
+        slot.frames[index] = frames[index];
+    }
+    __atomic_store_n(&slot.sequence, sequence, __ATOMIC_RELEASE);
 }
 
 uint64_t UserImageBase(const UserExecutionContext* context)

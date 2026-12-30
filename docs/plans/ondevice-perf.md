@@ -91,3 +91,43 @@ Not done: a per-open-file write-back window (merge appends into 64 KiB, flush on
 First `ui-swift` build on the dev stick (x86-64, 35 MB/s throttle), before then after: `swift-frontend` `write` calls of at most 512 B 2076 then 20; device writes 3477 then 793 (single-block 2818 then 119), 52.9 then 44.2 MB, 1.0 s then 0.3 s in disk; case 903 (`DEVPERF_STEPS=0`) 334 s then 314 s.
 
 `BUFSIZ` stays 512: 4096 added 16 pages of static `FILE` buffers to every program image and failed the shell page-limit check (16297 pages of 16300). Gap: stdio output still uses 512-byte buffers (`setvbuf` ignores the size).
+
+## swift-frontend profile
+
+Measured 2026-12-30 with `SWIFT_PROFILE_TEST=ON ./build.sh --arch x86_64 test` (QEMU TCG, 4 CPUs, `tools/smoke/cases/swiftprofile.py`): `hello-ui-swift`-style window program, cold module cache, then warm with `fprof record --stacks`. QEMU numbers rank costs; they are not laptop times (QEMU warm 17 s against 92 s on the owner's laptop; cold 168 s against 194 s). The laptop gap is therefore not CPU or allocator work that QEMU also does; run `fprof` and `/proc/perf` there next.
+
+### What the samples mean
+
+The sampler records only interrupts that land in user mode (timer ticks). A tick that fires while the process is inside a system call is delivered on the return to user mode, so its RIP is the syscall stub: the `Syscall` leaf is a proxy for time in the kernel, and the caller frame says which call. Kernel-mode time itself is not sampled. The first run of this session also counted `int $0x80` entries as samples (they hit the same `vector >= 32` path); that is fixed (`exceptions.cpp`, vector 0x80 is skipped), which also changes the always-on `/proc/perf` sample bins: they no longer count system calls.
+
+### Results (warm run, 965 samples, 0 dropped)
+
+Leaf (self) share: syscall stub 30.2%; memcpy family 12.8% (`CopyBytes` 5.2%, `CopyWords` 2.7%, `memcpy` 2.3%, `strlen` 1.9%); heap allocator leaf 3.9% (`TailFreeBlock` 2.7%); everything else is under 1% per function (swift/clang/LLVM spread over thousands of functions, no hot spot). Leaf by subsystem: other (libc, stubs, unnamed) 61.5%, Swift Sema/SIL/IRGen 16.0%, clang Sema/AST 5.9%, LLVM 5.7%, memcpy family 4.7% by name, malloc/free 3.3%, clang Serialization/PCM 1.8%.
+
+Syscall stub samples by caller (share of all samples): `stat` 20.1% (194), `ExtendHeap` 3.8%, `open` 2.8%, `realpath` 1.5%, `read` 0.9%, directory reads 0.8%. Inclusive: `stat` from `llvm::sys::fs::status` / `clang::FileManager::getStatValue` 20%; `ASTContext::canImportModuleImpl` (module probing) 13%; `ClangImporter::loadModuleClang` 10.8%; `CompilerInstance::setup` 20.7%.
+
+`/proc/perf` over the warm run (1 s = 1.0013e9 ticks): 7476 system calls; `stat` 587 calls, 1973 ms (3.4 ms per call); `page_fault` 1113 faults, 3242 ms, all of it `lazy_fill` (1080 fills, 3231 ms, 3.0 ms per fill) which is 19% of the 17 s run; `heap_grow` 618 calls, 860 ms; `program_load` 572 ms (spawn); `disk_read` 478 reads, 250 ms. `ReadClock` 1216 calls, 1 ms in total. Cold run: 1490 faults 1916 ms, 1924 disk reads 989 ms, 423 disk writes 177 ms; the cold-warm gap (168 s against 17 s) is clang building the PCMs in process (CPU), after which the cache holds one hash directory and `modules.timestamp`.
+
+### Hypotheses
+
+- (a) Allocator: mostly dead. Heap leaf 3.9%, malloc/free anywhere in the stack 8.1% (inclusive, mostly the `ExtendHeap` syscalls underneath). Libc `memcpy`/`CopyBytes` at 12.8% self is larger and is built -O0 (stack spills in the disassembly), so it is the cheaper win.
+- (b) Stat walk: confirmed as the largest named cost. 587 `stat` calls in the warm run at 3.4 ms each; `canImportModule` probes module paths. Not yet a laptop-USB number.
+- (c) Page faults: confirmed, second largest: 19% of wall time in `lazy_fill` at 3 ms per fault (no fault-around, one 4 KiB page per fault, `program_read` 236 reads of the binary). The binary is 144 MB.
+- (d) Clock syscalls: killed. 1216 `ReadClock` calls cost 1 ms in total (the tick samples that sit under `clock_gettime` in the first run were the `int $0x80` artefact above).
+- (e) Module cache miss: killed for the warm run; the second compile adds only `modules.timestamp` and no new hash directory. A `.pcm` count was not taken.
+
+### Ranked fixes (gain, effort)
+
+1. Fault-around / bulk fill for file-backed program pages in the lazy fill path: 3 ms per fault, 19% of wall; medium effort in the kernel, measurable with `event lazy_fill`.
+2. Cheaper `stat` (directory-entry or negative-lookup cache in the VFS for repeated probes of missing paths): 12-20%; medium effort. Check on the laptop first, where each stat may touch USB.
+3. Build libc `memcpy`, `memset`, `strlen`, `memcmp` and the allocator at -O2 regardless of `BUILD_TYPE` for programs shipped in the toolchain disk: about 10%; small effort (compile options on `src/libc/`).
+4. `ExtendHeap` in larger steps (618 calls, 860 ms, 5%): small effort.
+5. Run `fprof record` and the `/proc/perf` dumps on the T480 or the laptop to find out why that machine is 5 times slower than QEMU: likely disk (`disk_read` ticks) or page-fault cost on real hardware.
+
+### The profiler as a permanent tool
+
+Kernel side: `Process::SampleUser` (called from the user-mode interrupt path) writes a `ProfileRecord` (`src/user/profile_abi.h`: sequence, ticks, process, thread, depth, up to 24 frame-pointer frames, 224 bytes) into a 4096-entry seqlock ring for one target process. It reads user stack words with `TryLock` on the process memory lock and no page faults; if the lock is busy only the PC is recorded. Cost when off: one atomic load per tick. Trace requests 12-14 (`ProfileStart` returns the image load bias, `ProfileStop`, `ProfileRead` from a sequence number) are gated by the existing `MayTrace` right (a new right bit was not added), and a single owner at a time. A sample taken on a function's first instruction misses its caller (frame pointer not pushed yet).
+
+File format: 64-byte `ProfileFileHeader` (magic `FPROF001`, image base, ticks per second, record count, dropped) followed by the records. `src/user/profile_report.{h,cpp}` (unit tests `[profile]`) serializes, parses, aggregates (self, inclusive once per sample) and prints top and tree text.
+
+CLI: `fprof record [-o file] [-p pages] [-s elf] [-n top] [--stacks] <prog> args` and `fprof report [-s elf] [-n top] [-t percent] [--stacks] <file>`. On-device symbolization reads the ELF `.symtab` only (`Debug::SymbolTable`, capped at 100000 symbols, so it cannot cover the 411k-symbol swift-frontend; no DWARF lookup yet). For large binaries use `--stacks` and the host script: `tools/profile_symbolize.py session.txt build/x86_64/swift-frontend.unstripped` (needs `llvm-nm`, `llvm-cxxfilt`).
