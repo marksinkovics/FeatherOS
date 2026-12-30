@@ -70,6 +70,28 @@ public:
     bool OpenPath(const std::string& path);
     const UI::MenuBarModel& Menus() const;
 
+    // Several windows of one process (design d3-editor, multi-window). Each View is one project:
+    // its state is kept in `dir`, one file per project, so that windows never share a file.
+    void SetSessionDir(const std::string& dir);
+    // Restores the project's tabs from its file whatever the "reopen" preference says.
+    void SetRestoreAlways(bool restore);
+    // The "Reopen Last Project on Launch" preference is the process's: the owner sets it before
+    // Start and hears every change.
+    void SetReopenLast(bool reopen);
+    bool ReopenLast() const;
+    void SetReopenChanged(std::function<void(bool)> handler);
+    // Opens a window of the same process on `folder` (empty: no project); false when none can be
+    // opened. Without it the two New Window items do nothing.
+    void SetWindowOpener(std::function<bool(const std::string&)> opener);
+    // True when another window holds the project; the project is then not opened here.
+    void SetProjectGate(std::function<bool(const std::string&)> gate);
+    // The project (first root) of this window changed; empty before one is chosen.
+    void SetProjectChanged(std::function<void(const std::string&)> handler);
+    std::string ProjectKey() const;
+    // The window title names the project only where there are several windows to tell apart.
+    void SetShowProject(bool show);
+    bool HasUnsaved() const;
+
     size_t TabCount() const;
     size_t ActiveTab() const;
     Tab* Active() const;
@@ -234,6 +256,11 @@ private:
     void ChooseName(const std::function<void()>& proceed);
     void OpenDialog();
     void OpenFolderDialog();
+    void OpenFolderInNewWindowDialog();
+    void NewWindow(const std::string& folder);
+    std::string SessionPath() const;
+    void NotifyProject();
+    bool HeldElsewhere(const std::string& path);
     void ClearProject();
     void SyncReopenItem();
     void FollowFile(const std::string& path);
@@ -263,6 +290,14 @@ private:
     std::vector<std::unique_ptr<Tab>> m_tabs;
     size_t m_active = 0;
     std::string m_session_file;
+    std::string m_session_dir;
+    bool m_restore_always = false;
+    std::function<void(bool)> m_reopen_changed;
+    std::function<bool(const std::string&)> m_window_opener;
+    std::function<bool(const std::string&)> m_project_gate;
+    std::function<void(const std::string&)> m_project_changed;
+    std::string m_notified_project;
+    bool m_show_project = false;
     std::string m_folder;
     Editor::Workspace m_workspace;
     FileTree m_tree;

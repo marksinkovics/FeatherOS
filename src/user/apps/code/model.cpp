@@ -109,9 +109,10 @@ std::string TabTitle(const Tab& tab)
     return tab.text.Dirty() ? tab.name + " \xE2\x80\xA2" : tab.name;
 }
 
-std::string WindowTitle(const Tab* tab)
+std::string WindowTitle(const Tab* tab, const std::string& project)
 {
-    return tab == nullptr ? "Code" : TabTitle(*tab) + " - Code";
+    const std::string suffix = project.empty() ? "Code" : project + " - Code";
+    return tab == nullptr ? suffix : TabTitle(*tab) + " - " + suffix;
 }
 
 std::string SavedAgo(bool dirty, int64_t saved_at, int64_t now)

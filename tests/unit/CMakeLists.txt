@@ -679,6 +679,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/apps/docs/rich_text.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/docs/view.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/code/model.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/code/windows.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/code/tree.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/code/tree_view.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/code/debug_panel.cpp"

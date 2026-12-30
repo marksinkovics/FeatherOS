@@ -45,7 +45,8 @@ bool SaveTabAs(Tab& tab, std::unique_ptr<UI::Document> file, std::string* error)
 
 std::string BaseName(std::string_view path);
 std::string TabTitle(const Tab& tab);
-std::string WindowTitle(const Tab* tab);
+// "name - project - Code": the project names the window among those of one process.
+std::string WindowTitle(const Tab* tab, const std::string& project = {});
 
 // The cells of the status bar.
 struct StatusParts

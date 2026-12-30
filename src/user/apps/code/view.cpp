@@ -1,5 +1,7 @@
 #include "view.h"
 
+#include "windows.h"
+
 #include "user/desktop/session/session_client.h"
 #include "user/editor/build_timing.h"
 #include "user/editor/project_root.h"
@@ -724,7 +726,8 @@ void View::Build()
         m_window.AddShortcut(KeyO, command | shift, [this] { OpenFolderDialog(); });
         m_window.AddShortcut(KeyK, command | shift, [this] { CleanBuild(); });
         m_window.AddShortcut(KeyT, command, [this] { NewTab(); });
-        m_window.AddShortcut(KeyN, command, [this] { NewTab(); });
+        m_window.AddShortcut(KeyN, command, [this] { NewWindow(""); });
+        m_window.AddShortcut(KeyN, command | shift, [this] { OpenFolderInNewWindowDialog(); });
         m_window.AddShortcut(KeyW, command, [this] { CloseActive(); });
         m_window.AddShortcut(KeyF, command, [this] { ShowFind(); });
         m_window.AddShortcut(KeyG, command, [this] { FindStep(true); });
@@ -755,9 +758,12 @@ void View::BuildMenus()
 {
     const uint8_t control = Mod(UI::Modifier::Control);
     UI::MenuModel* file = m_menus.AddMenu("File");
+    file->AddItem("New Window", [this] { NewWindow(""); }).shortcut = "Super+N";
     file->AddItem("New Tab", [this] { NewTab(); }).shortcut = "Super+T";
     file->AddItem("Open...", [this] { OpenDialog(); }).shortcut = "Super+O";
     file->AddItem("Open Folder...", [this] { OpenFolderDialog(); }).shortcut = "Super+Shift+O";
+    file->AddItem("Open Folder in New Window...", [this] { OpenFolderInNewWindowDialog(); })
+        .shortcut = "Super+Shift+N";
     file->AddItem("Add Folder to Workspace...", [this] { AddFolderDialog(); });
     file->AddItem("Close Folder", [this] { CloseFolder(m_workspace.Selected()); });
     file->AddItem("Save", [this] { SaveActive(); }).shortcut = "Super+S";
@@ -768,6 +774,10 @@ void View::BuildMenus()
                        {
                            m_reopen_last = !m_reopen_last;
                            SyncReopenItem();
+                           if (m_reopen_changed)
+                           {
+                               m_reopen_changed(m_reopen_last);
+                           }
                            StoreSession();
                        });
     m_reopen_row = file->Count() - 1;
@@ -883,11 +893,14 @@ void View::Start(const std::vector<std::string>& paths, const std::string& sessi
             close(file);
             Session session = ParseSession(text);
             m_bookmarks.Set(std::move(session.bookmarks));
-            m_reopen_last = session.reopen;
+            if (m_session_dir.empty())
+            {
+                m_reopen_last = session.reopen;
+            }
             SyncReopenItem();
             m_check_on_save = session.check_on_save;
             m_check_box->SetChecked(m_check_on_save);
-            if (paths.empty() && session.reopen)
+            if (paths.empty() && (session.reopen || m_restore_always))
             {
                 folder = session.folder;
                 restored = Editor::Workspace::Parse(session.workspace, PathExists);
@@ -958,6 +971,7 @@ void View::Start(const std::vector<std::string>& paths, const std::string& sessi
     }
     Activate(std::min(restore_active, m_tabs.size() - 1));
     UpdateActiveRoot();
+    m_notified_project = ProjectKey();
 }
 
 std::string View::FolderPath() const
@@ -1049,6 +1063,10 @@ void View::AddFolder(const std::string& given)
     if (!m_project_chosen)
     {
         OpenProject(path);
+        return;
+    }
+    if (HeldElsewhere(path))
+    {
         return;
     }
     if (m_workspace.AddRoot(path))
@@ -1428,7 +1446,8 @@ void View::Refresh()
     m_welcome->SetVisible(!m_project_chosen && m_tabs.size() == 1 && tab->file == nullptr &&
                           tab->text.Size() == 0);
     UpdateCurrent();
-    const std::string title = WindowTitle(tab);
+    const std::string title =
+        WindowTitle(tab, m_project_chosen && m_show_project ? BaseName(ProjectKey()) : "");
     if (title != m_shown_title)
     {
         m_shown_title = title;
@@ -1575,6 +1594,10 @@ void View::SyncReopenItem()
 
 void View::OpenProject(const std::string& path)
 {
+    if (HeldElsewhere(path))
+    {
+        return;
+    }
     for (size_t index = 0; index < m_tabs.size(); ++index)
     {
         if (m_tabs[index]->text.Dirty() && !m_tabs[index]->discard)
@@ -1587,6 +1610,7 @@ void View::OpenProject(const std::string& path)
     m_project_chosen = true;
     SetFolder(path);
     Refresh();
+    NotifyProject();
 }
 
 void View::ClearProject()
@@ -1669,7 +1693,9 @@ bool View::OnQuitRequested()
 
 void View::StoreSession()
 {
-    if (m_session_file.empty())
+    NotifyProject();
+    const std::string target = SessionPath();
+    if (target.empty())
     {
         return;
     }
@@ -1699,17 +1725,145 @@ void View::StoreSession()
         }
         session.tabs.push_back({tab.path, tab.caret, tab.scroll_y});
     }
-    for (size_t slash = m_session_file.find('/', 1); slash != std::string::npos;
-         slash = m_session_file.find('/', slash + 1))
+    for (size_t slash = target.find('/', 1); slash != std::string::npos;
+         slash = target.find('/', slash + 1))
     {
-        mkdir(m_session_file.substr(0, slash).c_str(), 0755);
+        mkdir(target.substr(0, slash).c_str(), 0755);
     }
-    if (FILE* file = fopen(m_session_file.c_str(), "w"))
+    // A rename keeps the old file whole if the process dies in the write.
+    const std::string temporary = target + ".tmp";
+    if (FILE* file = fopen(temporary.c_str(), "w"))
     {
         const std::string text = SerializeSession(session);
-        fwrite(text.data(), 1, text.size(), file);
+        const bool whole = fwrite(text.data(), 1, text.size(), file) == text.size();
         fclose(file);
+        if (!whole || rename(temporary.c_str(), target.c_str()) != 0)
+        {
+            unlink(temporary.c_str());
+        }
     }
+}
+
+std::string View::SessionPath() const
+{
+    if (m_session_dir.empty())
+    {
+        return m_session_file;
+    }
+    const std::string key = ProjectKey();
+    return key.empty() ? std::string() : ProjectSessionFile(m_session_dir, key);
+}
+
+std::string View::ProjectKey() const
+{
+    if (!m_project_chosen || m_workspace.Roots().empty())
+    {
+        return {};
+    }
+    return m_workspace.Roots().front();
+}
+
+void View::NotifyProject()
+{
+    const std::string key = ProjectKey();
+    if (key == m_notified_project)
+    {
+        return;
+    }
+    m_notified_project = key;
+    if (m_project_changed)
+    {
+        m_project_changed(key);
+    }
+}
+
+bool View::HeldElsewhere(const std::string& given)
+{
+    const std::string path = Editor::NormalizeRoot(given);
+    if (!m_project_gate || path == ProjectKey() || !m_project_gate(path))
+    {
+        return false;
+    }
+    Fail("The folder is already open", BaseName(path) + " is already open in another Code window.");
+    return true;
+}
+
+void View::SetShowProject(bool show)
+{
+    if (show != m_show_project)
+    {
+        m_show_project = show;
+        Refresh();
+    }
+}
+
+void View::SetSessionDir(const std::string& dir)
+{
+    m_session_dir = dir;
+}
+
+void View::SetRestoreAlways(bool restore)
+{
+    m_restore_always = restore;
+}
+
+void View::SetReopenLast(bool reopen)
+{
+    m_reopen_last = reopen;
+    SyncReopenItem();
+}
+
+bool View::ReopenLast() const
+{
+    return m_reopen_last;
+}
+
+void View::SetReopenChanged(std::function<void(bool)> handler)
+{
+    m_reopen_changed = std::move(handler);
+}
+
+void View::SetWindowOpener(std::function<bool(const std::string&)> opener)
+{
+    m_window_opener = std::move(opener);
+}
+
+void View::SetProjectGate(std::function<bool(const std::string&)> gate)
+{
+    m_project_gate = std::move(gate);
+}
+
+void View::SetProjectChanged(std::function<void(const std::string&)> handler)
+{
+    m_project_changed = std::move(handler);
+}
+
+bool View::HasUnsaved() const
+{
+    return AnyDirty();
+}
+
+void View::NewWindow(const std::string& folder)
+{
+    if (!m_window_opener || !m_window_opener(folder))
+    {
+        Fail("No new window", "This window cannot open another one.");
+    }
+}
+
+void View::OpenFolderInNewWindowDialog()
+{
+    UI::FileDialogOptions options;
+    options.title = "Open Folder in New Window";
+    options.folder = m_folder;
+    m_window.ShowFolderDialog(options,
+                              [this](const std::string& path)
+                              {
+                                  if (!path.empty())
+                                  {
+                                      NewWindow(path);
+                                  }
+                              });
 }
 
 void View::HideBars()
@@ -3082,10 +3236,17 @@ bool View::StartDebugInTerminal()
     {
         return false;
     }
-    std::string script = m_session_file;
-    script.erase(script.rfind('/') + 1);
-    script += "debug.fdb";
-    if (m_session_file.empty() || m_session_file.rfind('/') == std::string::npos)
+    std::string script = SessionPath();
+    if (m_session_dir.empty() && !script.empty())
+    {
+        script.erase(script.rfind('/') + 1);
+        script += "debug.fdb";
+    }
+    else if (!script.empty())
+    {
+        script += ".fdb";
+    }
+    if (script.empty() || script.rfind('/') == std::string::npos)
     {
         script = "/tmp/code-debug.fdb";
     }

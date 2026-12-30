@@ -76,6 +76,7 @@ TOGGLES = (
     "ONDEVICE_TOOLKIT_TEST",
     "CODE_BUILD_TEST",
     "CODE_WORKSPACE_TEST",
+    "CODE_WINDOWS_TEST",
     "CODE_CHECK_TEST",
     "CODE_LSP_TEST",
     "LSP_PROBE_TEST",
@@ -1004,6 +1005,8 @@ CASES = [
     *Both(802, "code_build", CODE_BUILD_TEST=ON),
     # code editor: several folders in one workspace (multi-root).
     *Both(950, "code_workspace", CODE_WORKSPACE_TEST=ON),
+    # code editor: one process, a window per project.
+    *Both(952, "code_windows", CODE_WINDOWS_TEST=ON),
     # code editor: check on save, search, bookmarks, git panel (E4, E5).
     # code editor: CMake configure, build and run of a project (hello-cpp).
     *Both(894, "code_cmake", CODE_CMAKE_TEST=ON),

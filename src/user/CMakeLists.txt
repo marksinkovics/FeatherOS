@@ -168,6 +168,7 @@ add_library(featheros_user_support STATIC
     apps/docs/rich_text.cpp
     apps/docs/view.cpp
     apps/code/model.cpp
+    apps/code/windows.cpp
     apps/code/tree.cpp
     apps/code/tree_view.cpp
     apps/code/debug_panel.cpp

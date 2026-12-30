@@ -2,6 +2,7 @@
 
 #include "user/apps/code/model.h"
 #include "user/apps/code/view.h"
+#include "user/apps/code/windows.h"
 #include "user/editor/checker.h"
 #include "user/ui/art.h"
 #include "user/ui/keymap.h"
@@ -756,4 +757,136 @@ TEST_CASE("code: the workspace text round trips through the session", "[code]")
     const Session back = ParseSession(SerializeSession(session));
     CHECK(back.workspace == session.workspace);
     CHECK(ParseSession(SerializeSession(Session())).workspace.empty());
+}
+
+TEST_CASE("code: the window set keeps one window per project and survives a round trip", "[code]")
+{
+    WindowSet set;
+    CHECK(set.Add("/p/a"));
+    CHECK(set.Add("/p/b"));
+    CHECK_FALSE(set.Add("/p/a"));
+    CHECK_FALSE(set.Add(""));
+    CHECK(set.Rename("/p/a", "/p/c"));
+    CHECK_FALSE(set.Rename("/p/c", "/p/b"));
+    CHECK_FALSE(set.Rename("/p/zzz", "/p/d"));
+    CHECK(set.Projects() == std::vector<std::string>{"/p/c", "/p/b"});
+    set.SetReopen(false);
+    const WindowSet back = WindowSet::Parse(set.Serialize());
+    CHECK(back.Projects() == set.Projects());
+    CHECK_FALSE(back.Reopen());
+}
+
+TEST_CASE("code: the last window keeps its project for the next launch", "[code]")
+{
+    WindowSet set;
+    set.Add("/p/a");
+    set.Add("/p/b");
+    CHECK(set.Remove("/p/a"));
+    CHECK_FALSE(set.Remove("/p/b"));
+    CHECK(set.Contains("/p/b"));
+    CHECK_FALSE(set.Remove("/p/missing"));
+}
+
+TEST_CASE("code: a damaged window list is ignored", "[code]")
+{
+    CHECK(WindowSet::Parse("").Projects().empty());
+    CHECK(WindowSet::Parse("nonsense\nopen\t/p/a\n").Projects().empty());
+    const WindowSet partial = WindowSet::Parse("code-windows 1\nopen\trelative\nopen\t/p/a\nx\n");
+    CHECK(partial.Projects() == std::vector<std::string>{"/p/a"});
+    CHECK(partial.Reopen());
+}
+
+TEST_CASE("code: each project has its own state file", "[code]")
+{
+    const std::string one = ProjectSessionFile("/c/projects", "/work/app");
+    const std::string two = ProjectSessionFile("/c/projects", "/other/app");
+    CHECK(one != two);
+    CHECK(one == ProjectSessionFile("/c/projects", "/work/app"));
+    CHECK(one.rfind("/c/projects/app-", 0) == 0);
+    CHECK(ProjectSessionFile("/c", "/a b/c d").find(' ') == std::string::npos);
+}
+
+TEST_CASE("code: the window title names the project", "[code]")
+{
+    Tab tab;
+    tab.name = "main.c";
+    CHECK(WindowTitle(&tab) == "main.c - Code");
+    CHECK(WindowTitle(&tab, "proj") == "main.c - proj - Code");
+    CHECK(WindowTitle(nullptr, "proj") == "proj - Code");
+}
+
+TEST_CASE("code: two windows keep their own project and state", "[code]")
+{
+    const std::string state = Folder();
+    const std::string first = Folder();
+    const std::string second = Folder();
+    Write(first + "/a.c", "one\ntwo\n");
+    Write(second + "/b.c", "three\n");
+    std::vector<std::string> opened;
+    {
+        Rig one;
+        one.view->SetSessionDir(state);
+        one.view->SetWindowOpener(
+            [&opened](const std::string& folder)
+            {
+                opened.push_back(folder);
+                return true;
+            });
+        one.Start({first});
+        Rig two;
+        two.view->SetSessionDir(state);
+        two.Start({second + "/b.c"});
+        one.view->SetShowProject(true);
+        CHECK(one.view->ProjectKey() == Editor::NormalizeRoot(first));
+        CHECK(two.view->ProjectKey() == Editor::NormalizeRoot(second));
+        CHECK(one.title.find(first.substr(first.rfind('/') + 1)) != std::string::npos);
+        one.view->OpenPath(first + "/a.c");
+        one.view->ToggleBreakpoint(0);
+        two.view->ToggleBreakpoint(0);
+        one.view->StoreSession();
+        two.view->StoreSession();
+        CHECK(one.view->Breakpoints().All().size() == 1);
+        CHECK(Read(ProjectSessionFile(state, one.view->ProjectKey())).find("a.c") !=
+              std::string::npos);
+        CHECK(Read(ProjectSessionFile(state, two.view->ProjectKey())).find("b.c") !=
+              std::string::npos);
+        const UI::MenuModel& file = one.view->Menus().MenuAt(0);
+        for (size_t row = 0; row < file.Count(); ++row)
+        {
+            if (file.At(row).text == "New Window")
+            {
+                file.At(row).action();
+            }
+        }
+        REQUIRE(opened.size() == 1);
+        CHECK(opened[0].empty());
+    }
+    Cleanup(state);
+    Cleanup(first);
+    Cleanup(second);
+}
+
+TEST_CASE("code: a project held by another window is not opened twice", "[code]")
+{
+    const std::string state = Folder();
+    const std::string first = Folder();
+    const std::string second = Folder();
+    Write(second + "/b.c", "x\n");
+    {
+        Rig rig;
+        rig.view->SetSessionDir(state);
+        rig.view->SetProjectGate([&second](const std::string& path)
+                                 { return path == Editor::NormalizeRoot(second); });
+        std::string changed;
+        rig.view->SetProjectChanged([&changed](const std::string& key) { changed = key; });
+        rig.Start({first});
+        rig.view->OpenProject(second);
+        CHECK(rig.view->ProjectKey() == Editor::NormalizeRoot(first));
+        CHECK(changed.empty());
+        rig.view->AddFolder(second);
+        CHECK(rig.view->Workspace().Roots().size() == 1);
+    }
+    Cleanup(state);
+    Cleanup(first);
+    Cleanup(second);
 }

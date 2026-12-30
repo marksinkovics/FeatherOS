@@ -27,6 +27,7 @@ from smoke.cases.code_debug import (
 from smoke.cases.code_editor import CodeEditor
 from smoke.cases.code_lsp import CodeLsp
 from smoke.cases.code_swift_ui import CodeSwiftUi
+from smoke.cases.code_windows import CodeWindows
 from smoke.cases.code_workspace import CodeWorkspace
 from smoke.cases.compositor import Compositor
 from smoke.cases.compositor_hostile import CompositorHostile
@@ -484,6 +485,11 @@ SWITCHES = {
         CodeWorkspace,
         "Open two folders and a loose file in the code editor, build the "
         "folder of the focused file, switch roots with the tab, close one",
+    ),
+    "code-windows": (
+        CodeWindows,
+        "Open two projects in two windows of one code process, add and "
+        "close a blank window, start code again and see both come back",
     ),
     "code-debug": (
         CodeDebug,
