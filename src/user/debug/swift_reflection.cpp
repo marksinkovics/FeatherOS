@@ -111,13 +111,7 @@ bool SymbolicContext(const DwarfInfo& dwarf, uint64_t address, uint64_t* context
         *context = target;
         return true;
     }
-    const uint8_t* slot = dwarf.ImageAt(target, 8);
-    if (slot == nullptr)
-    {
-        return false;
-    }
-    memcpy(context, slot, 8);
-    return *context != 0;
+    return dwarf.ImageWord(target, context) && *context != 0;
 }
 
 uint64_t RoundUp(uint64_t value, uint64_t align)

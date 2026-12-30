@@ -1075,3 +1075,30 @@ TEST_CASE("formatters: swift generic dynamic class", "[formatters][swift]")
     rig.memory.Poke(argument, 0x1234);
     CHECK(rig.Print("gBase") == "Base 0x500000 {id = 5}");
 }
+
+TEST_CASE("formatters: swift optional of a multi-word standard library value",
+          "[formatters][swift]")
+{
+    Rig rig("swift_formatters_x86_64.fixture");
+    const uint64_t optional = rig.Address("gSubstringOptional");
+    CHECK(rig.Print("gSubstringOptional") == "nil");
+    PokeSmall(rig.memory, optional + 16, "hello world");
+    rig.memory.Poke(optional, 6ULL << 16);
+    rig.memory.Poke(optional + 8, 11ULL << 16);
+    CHECK(rig.Print("gSubstringOptional") == "some {\"world\"}");
+}
+
+TEST_CASE("formatters: swift slots of a PIE read through the relative relocation",
+          "[formatters][swift]")
+{
+    const uint64_t table[] = {0x2000, 8, 0x1234, 0x2008, 1, 0x99, 0x2010, 1027, 0x5678};
+    const auto* bytes = reinterpret_cast<const uint8_t*>(table);
+    uint64_t value = 0;
+    CHECK(DwarfInfo::RelativeAddend(bytes, sizeof(table), 0x2000, &value));
+    CHECK(value == 0x1234);
+    CHECK_FALSE(DwarfInfo::RelativeAddend(bytes, sizeof(table), 0x2008, &value));
+    CHECK(DwarfInfo::RelativeAddend(bytes, sizeof(table), 0x2010, &value));
+    CHECK(value == 0x5678);
+    CHECK_FALSE(DwarfInfo::RelativeAddend(bytes, sizeof(table) - 1, 0x2010, &value));
+    CHECK_FALSE(DwarfInfo::RelativeAddend(nullptr, 0, 0x2000, &value));
+}

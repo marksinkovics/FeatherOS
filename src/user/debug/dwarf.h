@@ -197,6 +197,12 @@ public:
     const TypeInfo* Strip(uint64_t id) const;
     uint64_t SizeOf(uint64_t id) const;
 
+    // The pointer stored at an address of the image; a slot the linker left to a RELATIVE
+    // relocation (a PIE) reads as that relocation's addend.
+    bool ImageWord(uint64_t address, uint64_t* value) const;
+    static bool RelativeAddend(const uint8_t* table, size_t size, uint64_t address,
+                               uint64_t* value);
+
     // The canonical frame address at pc is register + offset, with a DWARF register number.
     bool FrameRule(uint64_t pc, uint32_t* reg, int64_t* offset) const;
 
@@ -333,6 +339,7 @@ private:
     Section swift_fields_;
     Section swift_mpenum_;
     Section swift_protocols_;
+    Section relocations_;
     mutable SwiftReflection swift_;
     mutable bool frames_loaded_ = false;
     mutable std::vector<CieRecord> cies_;

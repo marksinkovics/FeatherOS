@@ -312,6 +312,7 @@ bool DwarfInfo::Load(std::vector<uint8_t> image)
     swift_fields_ = Section();
     swift_mpenum_ = Section();
     swift_protocols_ = Section();
+    relocations_ = Section();
     swift_.Reset();
     cies_.clear();
     fdes_.clear();
@@ -374,6 +375,10 @@ bool DwarfInfo::Load(std::vector<uint8_t> image)
             else if (name == "swift5_mpenum")
             {
                 swift_mpenum_ = range;
+            }
+            else if (name == ".rela.dyn")
+            {
+                relocations_ = range;
             }
         }
         Section* target = name == ".debug_info"          ? &info_
@@ -1740,6 +1745,40 @@ const uint8_t* DwarfInfo::ImageAt(uint64_t address, uint64_t size) const
         }
     }
     return nullptr;
+}
+
+bool DwarfInfo::RelativeAddend(const uint8_t* table, size_t size, uint64_t address, uint64_t* value)
+{
+    // Elf64_Rela: offset, info (type in the low 32 bits), addend; R_X86_64_RELATIVE and
+    // R_AARCH64_RELATIVE.
+    for (size_t at = 0; table != nullptr && at + 24 <= size; at += 24)
+    {
+        uint64_t entry[3];
+        memcpy(entry, table + at, sizeof(entry));
+        const uint64_t type = entry[1] & 0xffffffffULL;
+        if (entry[0] == address && (type == 8 || type == 1027))
+        {
+            *value = entry[2];
+            return true;
+        }
+    }
+    return false;
+}
+
+bool DwarfInfo::ImageWord(uint64_t address, uint64_t* value) const
+{
+    const uint8_t* slot = ImageAt(address, 8);
+    if (slot == nullptr)
+    {
+        return false;
+    }
+    memcpy(value, slot, 8);
+    if (*value != 0)
+    {
+        return true;
+    }
+    RelativeAddend(relocations_.data, relocations_.size, address, value);
+    return true;
 }
 
 uint64_t DwarfInfo::SwiftDynamicClass(uint64_t descriptor, std::string* name) const

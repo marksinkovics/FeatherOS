@@ -906,6 +906,11 @@ Described DescribeSwiftOptional(const Scope& scope, const SwiftType& swift, cons
     {
         none = Load(data, size, 8) == 0;
     }
+    else if (size == payload && inner.kind == SwiftKind::Substring && size >= 32)
+    {
+        // The base String sits after the two indices; nil is its object word being 0.
+        none = Load(data, size, 24) == 0;
+    }
     else if (size == payload && inner.kind == SwiftKind::Protocol)
     {
         none = ExistentialIsNil(data, size);
@@ -1321,6 +1326,34 @@ Described DescribeSwiftResult(const Scope& scope, const SwiftType& swift, const 
     const uint64_t success = SwiftSizeOf(scope, args[0]);
     const uint64_t failure = SwiftSizeOf(scope, args[1]);
     const uint64_t payload = std::max(success, failure);
+    const auto is_class = [&](uint64_t type)
+    {
+        const TypeInfo* stripped = StructOf(scope, type);
+        return stripped != nullptr && ClassifySwift(scope, *stripped).nominal == 'C';
+    };
+    if (size == 8 && success == 8 && failure == 8 && is_class(args[0]) && is_class(args[1]))
+    {
+        // Two references: the tag is the top spare bit of the pointer, which is clear in a
+        // user-space address; failure has no row because the tagged word is not an address.
+        const uint64_t word = Load(data, size, 0);
+        if ((word & 0x00ff000000000000ULL) != 0)
+        {
+            return Invalid();
+        }
+        if ((word >> 63) != 0)
+        {
+            return Summary("failure {" + Hex(word & ~(1ULL << 63)) + "}");
+        }
+        Described described = Summary("success");
+        described.plan = Plan::Single;
+        described.name = "success";
+        described.value.count = 1;
+        described.node_type = args[0];
+        described.relative = true;
+        described.value.element_type = args[0];
+        described.value.payload_inside = true;
+        return described;
+    }
     if (size != payload + 1)
     {
         return Summary("unsupported: Result layout");

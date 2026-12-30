@@ -126,7 +126,16 @@ SCRIPT_MAIN = (
 )
 # SWIFT_PROBE_SET=types: type probes (spare-bit enums, existentials).
 # Their rows stay, since a row with an address cannot be removed by text.
-TYPES = os.environ.get("SWIFT_PROBE_SET") == "types"
+PROBE_SET = os.environ.get("SWIFT_PROBE_SET")
+TYPES = PROBE_SET in ("types", "gaps")
+SCRIPT_GAPS = (
+    *SCRIPT_MAIN[: SCRIPT_MAIN.index("click Tab Debug --window code") + 2],
+    *_batch("probeOptSub", "probeRefs", "probeResC", "probeResS", "probeResE"),
+    "advance 3000",
+    "dump --window code",
+    "advance 40000",
+    "dump --window code",
+)
 SCRIPT_TYPES = (
     *SCRIPT_MAIN[: SCRIPT_MAIN.index("click Tab Debug --window code") + 2],
     *_batch(
@@ -160,14 +169,26 @@ TYPES_SOURCE = (
     "let probeSpares = ProbeSpares(); let probeWides = ProbeWides(); "
     "let probeRefs = ProbeRefs(); let probeSoles = ProbeSoles(); "
     "let probeExist = ProbeExist(); "
+    "let probeOptSub: Substring? = probeFull.dropFirst(6).prefix(5); "
+    "let probeOptNone: Substring? = nil; "
+    "final class ProbeErr: Error {}; "
+    "let probeResC: Result<ProbeBase, ProbeErr> = .success(probeBase); "
+    "let probeResS: Result<ProbeBase, ProbeErr> = .failure(ProbeErr()); "
+    "let probeResE: Result<ProbeBase, any Error> = .failure(ProbeFail.bad); "
     'print("types a \\(tA) wide \\(tS) n \\(tN) ref \\(probeBase.id)"); '
 )
-SCRIPT = SCRIPT_TYPES if TYPES else SCRIPT_MAIN
+SCRIPT = (
+    SCRIPT_GAPS
+    if PROBE_SET == "gaps"
+    else SCRIPT_TYPES
+    if TYPES
+    else SCRIPT_MAIN
+)
 ERRORS = ("PATH lacks", "toolrun:", "ld.lld: error", "LLVM ERROR", "Alert ")
 
 
 class CodeSwiftUi(Case):
-    timeout = 1200
+    timeout = int(os.environ.get("CODE_SWIFT_UI_TIMEOUT", "1200"))
     serial_input = True
     passed = (
         "code built the hello-ui-swift project with ninja and swift-frontend "
@@ -334,6 +355,21 @@ class CodeSwiftUi(Case):
             print("TYPEROW", row)
         if len(rows) < 5:
             return f"fewer than five type rows{result.limit_note}"
+        if PROBE_SET == "gaps":
+            gaps = {
+                "an optional Substring": "probeOptSub = some {",
+                "references in an enum": "probeRefs = {r1 = a {7}, r2 = b {",
+                "a Result of two references": "probeResC = success {",
+                "a failed Result": "probeResS = failure {ProbeErr 0x",
+                "a Result of an existential": "probeResE = failure",
+            }
+            lacking = [
+                n for n, t in gaps.items() if not any(t in r for r in rows)
+            ]
+            bad = [r for r in rows if "unsupported" in r or "<invalid>" in r]
+            if lacking or bad:
+                return f"gap rows lack {lacking} or are bad {bad}"
+            return None
         want = {
             "spare-bit enums": "probeSpares = {num = q {true}, numEmpty = r, "
             "optNum = nil, optSome = some {p {false}}}",
