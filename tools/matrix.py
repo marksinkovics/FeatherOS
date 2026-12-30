@@ -76,6 +76,7 @@ TOGGLES = (
     "CODE_BUILD_TEST",
     "CODE_CHECK_TEST",
     "CODE_LSP_TEST",
+    "LSP_PROBE_TEST",
     "CODE_CMAKE_TEST",
     "CODE_DEBUG_TEST",
     "CODE_DEBUG_CPP_TEST",
@@ -1020,6 +1021,9 @@ CASES = [
     *Both(940, "clangd", CLANGD_TEST=ON),
     # The code editor lists the diagnostics clangd publishes (lsp.md, P1).
     *Both(942, "code_lsp", CODE_LSP_TEST=ON),
+    # clangd through the LanguageService library and lsp_probe: diagnostics,
+    # hover, definition (x86-64 only; docs/plans/d3-editor.md).
+    Case("960_x86_64_lsp_probe", "x86_64", LSP_PROBE_TEST=ON),
     # clang compiles C against the disk's headers, ld.lld links, it runs.
     *Both(614, "clang_link", CLANG_LINK_TEST=ON),
     # clang compiles 2000 functions, ld.lld links, it runs (95 s on AArch64).
@@ -1355,6 +1359,8 @@ LLVM_TOOL_ACTIONS = (
     ("CLANGD_TEST", "clangd"),
     ("CODE_LSP_TEST", "sdk"),
     ("CODE_LSP_TEST", "clangd"),
+    ("LSP_PROBE_TEST", "sdk"),
+    ("LSP_PROBE_TEST", "clangd"),
     ("CLANG_LINK_TEST", "sdk"),
     ("CLANG_LINK_TEST", "clang"),
     ("CLANG_LINK_TEST", "lld"),

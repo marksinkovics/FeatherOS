@@ -58,6 +58,7 @@ from smoke.cases.llvm_ar_mc import LlvmArMc
 from smoke.cases.llvm_libcxx import LlvmLibcxx
 from smoke.cases.llvmtools import LlvmTools
 from smoke.cases.login import Login, LoginFallback
+from smoke.cases.lsp_probe import LspProbe
 from smoke.cases.make import Make
 from smoke.cases.memfill import Memfill
 from smoke.cases.memory import Memory
@@ -521,6 +522,11 @@ SWITCHES = {
         CodeLsp,
         "Open a broken C file in the code editor on the device with clangd "
         "on the FEATHERTOOLS disk and list the error clangd publishes",
+    ),
+    "lsp-probe": (
+        LspProbe,
+        "Run lsp_probe on the device: clangd starts, publishes the error of "
+        "a C++ file and answers hover and definition",
     ),
     "code-editor": (
         CodeEditor,

@@ -134,6 +134,33 @@ Built: `src/user/editor/{background_command,checker,project_search,git_status,bo
 
 Departures: the search runs in time slices on the UI thread, not in a second thread (no locks, same responsiveness at one slice per 100 ms); git paths are taken relative to the opened folder, which must be the repository root; a bookmark keeps its line number when text above it changes; the check setting is the build panel toggle only. Tests: `checker_tests.cpp`, `project_search_tests.cpp`, `git_status_tests.cpp`, `bookmarks_tests.cpp`, `background_command_tests.cpp` (`[editor]`), `code_tests.cpp` (`[code]`), `code_layout_scene_tests.cpp` ("code panels ..." at 100% and 200%), smoke 808/809 (`CODE_CHECK_TEST=ON`, `tools/smoke/cases/code_check.py`).
 
+## Language service library (LSP phase 1, 2026-12-30)
+
+Built on the P1 client of `docs/plans/lsp.md` (`src/user/editor/lsp/`: `Json`, framing, `LspProcess`, `LspClient`), not beside it. New code in `src/user/lsp/`:
+
+- `language_service.h`: plain `LanguageService` interface (1-based line and byte column; `Diagnostic`, `CompletionItem`, `Location`, `ServiceState`, `RequestStatus` Ok/TimedOut/Unavailable/Error). Never blocks; answers arrive from `Tick`; one callback per request; `Cancel(id)` drops it. A Swift service implements the same interface.
+- `clangd_service.{h,cpp}`: `ClangdService`. Starts `/opt/dev/clangd` (else `/opt/bin/clangd`) with `--background-index=false --pch-storage=memory -j=1`, converts UTF-8 byte columns to the protocol's UTF-16 units and back, full-document `didChange`, completion, hover (markdown fences stripped), definition (`Location` and `LocationLink`). Request timeouts (completion and hover 8 s, definition 15 s) send `$/cancelRequest`. A crash or malformed stream fails the pending requests, restarts once and reopens the documents; the second failure is final (`ServiceState::Failed`, status text "Language server: Failed (why)"); `Start` with no `/opt/bin/clangd` stays `Off`.
+- `clang_flags.{h,cpp}`: no `compile_commands.json` generator. CMake projects: `AddCompileDbFlag` adds `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` to the configure step, and `PrepareFlags` passes `--compile-commands-dir=<folder>/<build|build-release>`. Other projects: a generated `.clangd` (target, resource dir, `-isystem /opt/include`, C++ `-nostdinc++ -isystem /opt/include/c++`, one fragment for `.c`, one for C++ files and headers) with a marker first line; a project's own `.clangd`, `compile_flags.txt` or compile database is never touched. Read-only folder: a note, clangd runs on its defaults.
+- `src/user/lsp_probe.cpp` (`/system/lsp_probe <folder> <file> <line> <column>`), matrix **960** `lsp_probe` (`LSP_PROBE_TEST=ON`, x86-64 only, `tools/smoke/cases/lsp_probe.py`).
+- Page ceiling of `/opt/dev/clangd`: 98,304 pages (was 32,768), `tools/create_toolchain_disk.py`.
+- Unit tests `[lsp][service]`, `[lsp][flags]` (fake server: initialize, positions with non-ASCII text, versions, completion/hover/definition, timeout and cancel, one restart then give up, garbage stream, failed start, stop; flags: generated, CMake directory, own files kept, refresh, read-only, quoting). Framing, partial reads and malformed input stay in `[lsp]` (`tests/unit/user/editor/lsp_tests.cpp`).
+
+Measured (x86-64 QEMU TCG, 40-line C++ file with `<vector>`, probe case 960): ready 1.2 s after start, first diagnostics 13.7 s after start (preamble parse), hover and definition answered at once after that, **peak 12,445 pages** (about 49 MiB), far under the 98,304 ceiling; a bigger project with several open files will need more, re-measure with the probe.
+
+### Integration plan for the editor (after the multi-root lane merges)
+
+Hooks needed, none done:
+
+1. `CodeApp` owns one `ClangdService` per project root (replaces `LspSession`'s role; `LspSession` can stay as the diagnostics path until then). `Start(root)` on open of the first C/C++ file, `Stop` on root change, `Tick` from the window timer (it already runs `LspSession::Tick`). Multi-root: one service per root.
+2. `AddCompileDbFlag` in `editor/builder.cpp` where the CMake `prepare` command is built, and `SetBuildFolder(plan.build_name)` so the Debug/Release folder's database is used. After a configure, restart the service (clangd reads the database at start).
+3. Document hooks in `view.cpp`: open (`Open`), edit (`Change`, 300 ms debounce), save (`Save`), close (`Close`); `SetDiagnosticsHandler` fills the Problems list and gutter (convert `Lsp::Diagnostic` to `Editor::Diagnostic`).
+4. Completion popup: Ctrl+Space calls `Complete` with the caret line and byte column; `Cancel(id)` when the caret moves; insert `insert_text` over the word before the caret.
+5. F12 and Cmd+click call `Definition` and open `Location.path` at line and column; hover calls `Hover` after a 700 ms mouse rest and shows the text in a tooltip.
+6. Status chip from `StatusText()`; the check-on-save baseline runs whenever `State()` is not `Ready`.
+7. `.gitignore` of a project: the generated `.clangd` appears in the project root; Code should offer to ignore it or write it only on first C/C++ open.
+
+Not done: Swift service (same interface), `didChangeWatchedFiles` after a build, incremental sync, signature help.
+
 ## Decisions for the owner
 
 1. Name and form: `code` as a new app next to `notes`, the console `vi` stays. Recommended: yes.

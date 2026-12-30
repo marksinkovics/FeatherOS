@@ -468,6 +468,8 @@ add_executable(featheros_unit_tests
     user/editor/commands_tests.cpp
     user/editor/highlight_tests.cpp
     user/editor/lsp_tests.cpp
+    user/lsp/clang_flags_tests.cpp
+    user/lsp/clangd_service_tests.cpp
     user/utf8_tests.cpp
     user/wickdeep_art_tests.cpp
     libc/address_text_tests.cpp
@@ -937,6 +939,8 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/editor/lsp/lsp_process.cpp"
     "${FEATHEROS_ROOT}/src/user/editor/lsp/lsp_client.cpp"
     "${FEATHEROS_ROOT}/src/user/editor/lsp/lsp_session.cpp"
+    "${FEATHEROS_ROOT}/src/user/lsp/clang_flags.cpp"
+    "${FEATHEROS_ROOT}/src/user/lsp/clangd_service.cpp"
     "${FEATHEROS_ROOT}/src/user/init_control.cpp"
     "${FEATHEROS_ROOT}/src/user/init_query.cpp"
     "${FEATHEROS_ROOT}/src/user/sysconf_files.cpp"

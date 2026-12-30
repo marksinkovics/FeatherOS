@@ -124,6 +124,7 @@ _usage() {
     printf 'CODE_DEBUG_RELEASE_TEST=ON selects Release in the code editor, builds into build-release/ and checks that Debug still builds the Debug configuration and stops at a gutter breakpoint.\n'
     printf 'CODE_DEBUG_TEST=ON debugs a C project inside the code editor on the device: a breakpoint from .code/breakpoints, the Debug tab with call stack and locals, step over, continue to the exit status.\n'
     printf 'CODE_CHECK_TEST=ON runs the code editor'"'"'s check on save, project search, bookmarks and git panel on the device (cc -fsyntax-only, git status).\n'
+    printf 'LSP_PROBE_TEST=ON runs the lsp_probe program on the device: clangd (the clangd action) on the FEATHERTOOLS disk, diagnostics of a broken C++ file, then hover and definition, and the peak pages (docs/plans/d3-editor.md).\n'
     printf 'CODE_LSP_TEST=ON opens a broken C file in the code editor on the device with clangd (the clangd action) on the FEATHERTOOLS disk and checks the error clangd publishes in the Problems list (docs/plans/lsp.md).\n'
     printf 'ONDEVICE_TOOLKIT_TEST=ON builds the GUI template (tools/sdk/templates/gui) on the device with ninja against the SDK toolkit library, starts it under the compositor and presses its button with uitest.\n'
     printf 'ONDEVICE_BUILD_TEST=ON builds a six-file C++ project (tests/ondevice, tools/smoke/ondevice_project.py) on the device: ninja -j1 drives clang++, llvm-ar and ld.lld, the two programs run, and a header edit rebuilds only its dependents.\n'
@@ -1748,6 +1749,9 @@ smoke_test() {
     if _is_on "${CODE_LSP_TEST:-OFF}"; then
         smoke_args+=(--expect-code-lsp)
     fi
+    if _is_on "${LSP_PROBE_TEST:-OFF}"; then
+        smoke_args+=(--expect-lsp-probe)
+    fi
     if _is_on "${DEV_UX_TEST:-OFF}"; then
         smoke_args+=(--expect-devux)
     fi
@@ -2178,7 +2182,7 @@ for action in "${ACTIONS[@]}"; do
             if _is_on "${LLVM_AR_MC_TEST:-OFF}"; then
                 llvm_tools
             fi
-            if _is_on "${CLANGD_TEST:-OFF}" || _is_on "${CODE_LSP_TEST:-OFF}"; then
+            if _is_on "${CLANGD_TEST:-OFF}" || _is_on "${CODE_LSP_TEST:-OFF}" || _is_on "${LSP_PROBE_TEST:-OFF}"; then
                 clangd
             fi
             if _is_on "${CLANG_TEST:-OFF}" || _is_on "${CLANG_LINK_TEST:-OFF}" \
@@ -2202,7 +2206,7 @@ for action in "${ACTIONS[@]}"; do
                 ninja_port
             fi
             if _is_on "${CLANG_LINK_TEST:-OFF}" || _is_on "${CLANG_BIG_TEST:-OFF}" \
-                || _is_on "${CLANGD_TEST:-OFF}" || _is_on "${CODE_LSP_TEST:-OFF}" \
+                || _is_on "${CLANGD_TEST:-OFF}" || _is_on "${CODE_LSP_TEST:-OFF}" || _is_on "${LSP_PROBE_TEST:-OFF}" \
                 || _is_on "${CLANGXX_TEST:-OFF}" || _is_on "${CLANGXX_OPT_TEST:-OFF}" \
                 || _is_on "${CLANGXX_REAL_TEST:-OFF}" || _is_on "${CXX_EH_DEVICE_TEST:-OFF}" \
                 || _is_on "${CXX_CORPUS_TEST:-OFF}" || _is_on "${ONDEVICE_BUILD_TEST:-OFF}" \
