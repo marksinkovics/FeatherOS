@@ -132,7 +132,7 @@ class CodeCheck(Case):
         ]
         return [
             *Lines(("\n".join(first) + "\n").encode()),
-            WaitFor(rf"uitest: \[{len(FIRST)}\] exit 0", fresh=True),
+            WaitFor(f"uitest: [{len(FIRST)}] exit 0", fresh=True),
             INTERRUPT_RUNNING,
             *Lines(("\n".join(second) + "\n").encode()),
         ]
@@ -166,13 +166,19 @@ class CodeCheck(Case):
             "the bookmark row": r'ListItem "main\.c:3  \{ putchar\(66\)',
             "the git row": r'ListItem "M  main\.c"',
             "the first script end": rf"^uitest: \[{len(FIRST)}\] exit 0",
-            "the second script end": rf"^uitest: \[{len(SECOND)}\] exit 0",
         }
         missing = [
             name
             for name, pattern in checks.items()
             if re.search(pattern, text, re.MULTILINE) is None
         ]
+        first = re.search(checks["the first script end"], text, re.MULTILINE)
+        second = rf"^uitest: \[{len(SECOND)}\] exit 0"
+        if (
+            first is not None
+            and re.search(second, text[first.end() :], re.MULTILINE) is None
+        ):
+            missing.append("the second script end")
         bookmark = list(re.finditer(checks["the bookmark row"], text))
         if len(bookmark) < 2:
             missing.append("the bookmark row after the restart")
