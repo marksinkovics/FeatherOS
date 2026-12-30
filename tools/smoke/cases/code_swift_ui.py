@@ -127,10 +127,18 @@ SCRIPT_MAIN = (
 # SWIFT_PROBE_SET=types: type probes (spare-bit enums, existentials).
 # Their rows stay, since a row with an address cannot be removed by text.
 PROBE_SET = os.environ.get("SWIFT_PROBE_SET")
-TYPES = PROBE_SET in ("types", "gaps")
+TYPES = PROBE_SET in ("types", "gaps", "closures")
 SCRIPT_GAPS = (
     *SCRIPT_MAIN[: SCRIPT_MAIN.index("click Tab Debug --window code") + 2],
     *_batch("probeOptSub", "probeRefs", "probeResC", "probeResS", "probeResE"),
+    "advance 3000",
+    "dump --window code",
+    "advance 40000",
+    "dump --window code",
+)
+SCRIPT_CLOSURES = (
+    *SCRIPT_MAIN[: SCRIPT_MAIN.index("click Tab Debug --window code") + 2],
+    *_batch("probeThunk", "probePartial"),
     "advance 3000",
     "dump --window code",
     "advance 40000",
@@ -180,6 +188,8 @@ TYPES_SOURCE = (
 SCRIPT = (
     SCRIPT_GAPS
     if PROBE_SET == "gaps"
+    else SCRIPT_CLOSURES
+    if PROBE_SET == "closures"
     else SCRIPT_TYPES
     if TYPES
     else SCRIPT_MAIN
@@ -353,6 +363,22 @@ class CodeSwiftUi(Case):
         rows = re.findall(r'ListItem "[+ -] (probe\w+ = [^"]*)"', text)
         for row in rows:
             print("TYPEROW", row)
+        if PROBE_SET == "closures":
+            # Addresses and closure numbers vary: check the shape only.
+            shapes = {
+                "a partial apply forwarder": r"probeThunk = closure \{fn "
+                r"<partial apply forwarder[^>]*>, context 0x[0-9a-f]+\}",
+                "a captured closure": r"probePartial = closure \{fn "
+                r"<[^>]+>, context 0x[0-9a-f]+\}",
+            }
+            lacking = [
+                n
+                for n, pattern in shapes.items()
+                if not any(re.match(pattern, r) for r in rows)
+            ]
+            if lacking or any("unsupported" in r for r in rows):
+                return f"closure rows lack {lacking}{result.limit_note}"
+            return None
         if len(rows) < 5:
             return f"fewer than five type rows{result.limit_note}"
         if PROBE_SET == "gaps":

@@ -1102,3 +1102,91 @@ TEST_CASE("formatters: swift slots of a PIE read through the relative relocation
     CHECK_FALSE(DwarfInfo::RelativeAddend(bytes, sizeof(table) - 1, 0x2010, &value));
     CHECK_FALSE(DwarfInfo::RelativeAddend(nullptr, 0, 0x2000, &value));
 }
+
+TEST_CASE("formatters: swift result of two references decodes both layouts",
+          "[formatters][swift]")
+{
+    Rig rig("swift_formatters_x86_64.fixture");
+    // The compiler lays the pair out with a tag byte after the pointer ...
+    const uint64_t padded = rig.Address("gResultNodeBad");
+    rig.memory.Poke(padded, Heap);
+    CHECK(rig.Print("gResultNodeBad") == "success {ResNode 0x500000}");
+    rig.memory.Poke(padded + 8, 1, 1);
+    CHECK(rig.Print("gResultNodeBad") == "failure {ResBad 0x500000}");
+    rig.memory.Poke(padded + 8, 2, 1);
+    CHECK(rig.Print("gResultNodeBad") == "<invalid>");
+
+    // ... or, when the pair is one word, in the top spare bit of the pointer.
+    const uint64_t packed = rig.Address("gResultBoth");
+    const Variable* variable = rig.dwarf.FindGlobal("gResultBoth");
+    REQUIRE(variable != nullptr);
+    auto* type = const_cast<TypeInfo*>(rig.dwarf.Strip(variable->type));
+    REQUIRE(type != nullptr);
+    REQUIRE(type->size == 9);
+    type->size = 8;
+    rig.memory.Poke(packed, Heap);
+    CHECK(rig.Print("gResultBoth") == "success {ResBad 0x500000}");
+    rig.memory.Poke(packed, Heap | (1ULL << 63));
+    CHECK(rig.Print("gResultBoth") == "failure {0x500000}");
+    rig.memory.Poke(packed, Heap | (1ULL << 50));
+    CHECK(rig.Print("gResultBoth") == "<invalid>");
+}
+
+TEST_CASE("formatters: swift result of a wide payload and an existential", "[formatters][swift]")
+{
+    Rig rig("swift_formatters_x86_64.fixture");
+    const uint64_t wide = rig.Address("gResultStrBad");
+    rig.memory.Poke(wide + 16, 1, 1);
+    CHECK(rig.Print("gResultStrBad") == "failure {ResBad 0x0}");
+    const uint64_t small = rig.Address("gResultInt8Bad");
+    rig.memory.Poke(small, 5, 1);
+    CHECK(rig.Print("gResultInt8Bad") == "success {5}");
+    const uint64_t any = rig.Address("gResultNodeErr");
+    rig.memory.Poke(any + 8, 1, 1);
+    CHECK(rig.Print("gResultNodeErr") == "failure");
+}
+
+TEST_CASE("formatters: swift large hashed collection shows the first entries",
+          "[formatters][swift]")
+{
+    Rig rig("swift_formatters_x86_64.fixture");
+    const uint64_t set = Heap;
+    const uint64_t keys = Heap + 0x10000;
+    rig.memory.Poke(rig.Address("gSetInts"), set);
+    rig.memory.Poke(set + 16, 100000);
+    rig.memory.Poke(set + 32, 20);
+    rig.memory.Poke(set + 48, keys);
+    for (uint64_t word = 0; word < 1024; ++word)
+    {
+        rig.memory.Poke(set + 56 + word * 8, 0x5555555555555555ULL);
+    }
+    for (uint64_t index = 0; index < 4096; ++index)
+    {
+        rig.memory.Poke(keys + index * 8, index + 1);
+    }
+    CHECK(rig.Print("gSetInts") ==
+          "count=100000 (64 shown, ... 99936 more) "
+          "{1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, ...}");
+    CHECK(rig.Print("gSetInts.__child_63") == "127");
+    CHECK(rig.Print("gSetInts.__child_64").find("error") == 0);
+    CHECK(rig.Expandable("gSetInts"));
+}
+
+TEST_CASE("formatters: swift pointer to a struct expands one nested level",
+          "[formatters][swift]")
+{
+    Rig rig("swift_formatters_x86_64.fixture");
+    const uint64_t leaf = Heap + 32;
+    rig.memory.Poke(rig.Address("gPtrNode"), Heap);
+    rig.memory.Poke(Heap, 7);
+    rig.memory.Poke(Heap + 8, leaf);
+    rig.memory.Poke(leaf, 8);
+    CHECK(rig.Print("gPtrNode") == "0x500000 {{tag = 7, leaf = some {0x500020}}}");
+    CHECK(rig.Expandable("gPtrNode"));
+    CHECK(rig.Print("gPtrNode.__child_0.leaf") == "some {0x500020}");
+    CHECK(rig.Expandable("gPtrNode.__child_0.leaf"));
+    CHECK(rig.Expandable("gPtrNode.__child_0.leaf.__child_0"));
+    CHECK(rig.Print("gPtrNode.__child_0.leaf.__child_0->value") == "8");
+    rig.memory.Poke(Heap + 8, 0);
+    CHECK(rig.Print("gPtrNode.__child_0.leaf") == "nil");
+}

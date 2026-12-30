@@ -860,7 +860,15 @@ Described DescribeSwiftOptional(const Scope& scope, const SwiftType& swift, cons
         return stripped != nullptr ? ClassifySwift(scope, *stripped) : SwiftType{};
     }();
     uint64_t payload = SwiftSizeOf(scope, payload_type);
-    if (payload == 0 && (inner.kind == SwiftKind::Pointer || inner.kind == SwiftKind::RawPointer))
+    // A field of unsafe-pointer type is a plain DWARF-style pointer, not a library struct.
+    const TypeInfo* payload_info = scope.dwarf->Strip(payload_type);
+    const bool plain_pointer = payload_info != nullptr && payload_info->kind == Kind::Pointer;
+    if (plain_pointer)
+    {
+        payload = 8;
+    }
+    else if (payload == 0 &&
+             (inner.kind == SwiftKind::Pointer || inner.kind == SwiftKind::RawPointer))
     {
         payload = 8;
     }
@@ -897,7 +905,7 @@ Described DescribeSwiftOptional(const Scope& scope, const SwiftType& swift, cons
               inner.kind == SwiftKind::Set || inner.kind == SwiftKind::Slice ||
               inner.kind == SwiftKind::Pointer || inner.kind == SwiftKind::RawPointer ||
               inner.kind == SwiftKind::Buffer || inner.kind == SwiftKind::ObjectId ||
-              inner.nominal == 'C'))
+              inner.nominal == 'C' || plain_pointer))
     {
         none = Load(data, size, 0) == 0;
     }
@@ -1005,7 +1013,11 @@ bool ScalarText(const Scope& scope, uint64_t type, const uint8_t* data, size_t s
     return described.plan == Plan::None && described.value.count == 0 && !text->empty();
 }
 
-constexpr size_t MaximumBuckets = 1 << 12;
+constexpr uint64_t FullScanScale = 12;
+// A larger table is read through its first buckets only: scanning every bitmap word of a
+// million-entry table on each row would stall the debugger.
+constexpr uint64_t ScannedBuckets = 1ULL << 16;
+constexpr size_t MaximumLargeHashedChildren = 64;
 constexpr size_t MaximumInlineBytes = 64;
 
 bool OccupiedBuckets(const Scope& scope, uint64_t bitmap, uint64_t buckets, size_t limit,
@@ -1072,9 +1084,10 @@ Described DescribeSwiftHashed(const Scope& scope, const SwiftType& swift, const 
         return Invalid();
     }
     described.value.summary = "count=" + std::to_string(count);
-    const uint64_t buckets = 1ULL << scale;
+    const bool large = scale > FullScanScale;
+    const uint64_t buckets = large ? ScannedBuckets : 1ULL << scale;
     const std::vector<uint64_t>& args = swift.info->template_args;
-    if (count == 0 || buckets > MaximumBuckets || args.size() != (dictionary ? 2U : 1U))
+    if (count == 0 || args.size() != (dictionary ? 2U : 1U))
     {
         return described;
     }
@@ -1086,6 +1099,18 @@ Described DescribeSwiftHashed(const Scope& scope, const SwiftType& swift, const 
     }
     described.plan = Plan::Buckets;
     described.value.count = static_cast<size_t>(count);
+    if (large)
+    {
+        std::vector<uint64_t> shown;
+        if (!OccupiedBuckets(scope, buffer + (dictionary ? 64 : 56), buckets,
+                             MaximumLargeHashedChildren, &shown))
+        {
+            return described;
+        }
+        described.value.count = shown.size();
+        described.value.summary += " (" + std::to_string(shown.size()) + " shown, ... " +
+                                   std::to_string(count - shown.size()) + " more)";
+    }
     described.head = keys;
     described.left = values;
     described.right = buffer + (dictionary ? 64 : 56);

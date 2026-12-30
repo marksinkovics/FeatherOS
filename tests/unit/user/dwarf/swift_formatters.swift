@@ -151,3 +151,14 @@ public var gResultString: Result<String, MyError> = .success("")
 public var gDict2: [Int: String] = [:]
 public var gSetStrings: Set<String> = []
 public var gRangeDouble: Range<Double> = 0..<1
+public final class ResNode { public var v = 0; public init() {} }
+public final class ResBad: Error { public var code = 0; public init() {} }
+public var gResultBoth: Result<ResBad, ResBad> = .success(ResBad())
+public var gResultNodeBad: Result<ResNode, ResBad> = .success(ResNode())
+public var gResultNodeErr: Result<ResNode, any Error> = .success(ResNode())
+public var gResultStrBad: Result<String, ResBad> = .success("")
+public var gResultInt8Bad: Result<Int8, ResBad> = .success(0)
+public struct PtrLeaf { public var value = 0 }
+public struct PtrNode { public var tag = 0; public var leaf: UnsafeMutablePointer<PtrLeaf>? = nil }
+public var gPtrNode = UnsafeMutablePointer<PtrNode>(bitPattern: 0x1000)!
+public var gPtrHolder = PtrNode()
