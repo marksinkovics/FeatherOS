@@ -1,6 +1,8 @@
 #include "user/debug/value_formatters.h"
 
 #include <algorithm>
+#include <math.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -31,6 +33,7 @@ enum class Plan
     Tree,
     Hash,
     Object,
+    Buckets,
 };
 
 struct Described
@@ -43,6 +46,9 @@ struct Described
     uint64_t left = 0;
     uint64_t right = 0;
     uint64_t parent = 0;
+    uint64_t second_stride = 0;
+    uint64_t key_type = 0;
+    uint64_t key_stride = 0;
     bool relative = false;
 };
 
@@ -96,6 +102,34 @@ uint64_t PointeeOf(const Scope& scope, uint64_t pointer_type)
 {
     const TypeInfo* pointer = scope.dwarf->Strip(pointer_type);
     return pointer != nullptr && pointer->kind == Kind::Pointer ? pointer->target : 0;
+}
+
+std::string FloatText(double number, bool single)
+{
+    if (isnan(number))
+    {
+        return signbit(number) ? "-nan" : "nan";
+    }
+    if (isinf(number))
+    {
+        return number < 0 ? "-inf" : "inf";
+    }
+    char text[40];
+    for (int digits = single ? 6 : 15; digits <= (single ? 9 : 17); ++digits)
+    {
+        snprintf(text, sizeof(text), "%.*g", digits, number);
+        const double back = strtod(text, nullptr);
+        if (single ? static_cast<float>(back) == static_cast<float>(number) : back == number)
+        {
+            break;
+        }
+    }
+    std::string out = text;
+    if (out.find_first_of(".e") == std::string::npos)
+    {
+        out += ".0";
+    }
+    return out;
 }
 
 Described Invalid()
@@ -305,6 +339,17 @@ enum class SwiftKind
     Closure,
     Protocol,
     Weak,
+    Substring,
+    Slice,
+    Range,
+    Character,
+    Scalar,
+    Result,
+    StaticString,
+    ObjectId,
+    Pointer,
+    RawPointer,
+    Buffer,
 };
 
 struct SwiftType
@@ -312,6 +357,7 @@ struct SwiftType
     SwiftKind kind = SwiftKind::Other;
     const TypeInfo* info = nullptr;
     char nominal = 0;
+    char form = 0;
     std::string core;
 };
 
@@ -324,6 +370,27 @@ bool IsSwiftName(const TypeInfo& type)
 {
     return Mangled(type).rfind("$s", 0) == 0 ||
            (type.name.empty() && type.members.size() == 1 && type.members[0].name.empty());
+}
+
+char RangeForm(const std::string& core)
+{
+    if (core.rfind("Sny", 0) == 0)
+    {
+        return 'h';
+    }
+    if (core.rfind("SNy", 0) == 0)
+    {
+        return 'c';
+    }
+    if (core.rfind("s16PartialRangeFromVy", 0) == 0)
+    {
+        return 'f';
+    }
+    if (core.rfind("s16PartialRangeUpToVy", 0) == 0)
+    {
+        return 'u';
+    }
+    return core.rfind("s19PartialRangeThroughVy", 0) == 0 ? 't' : 0;
 }
 
 SwiftType ClassifySwift(const Scope& scope, const TypeInfo& type)
@@ -340,6 +407,22 @@ SwiftType ClassifySwift(const Scope& scope, const TypeInfo& type)
         result.info = inner;
     }
     const std::string& link = Mangled(*result.info);
+    if (link.rfind("$s", 0) != 0 && result.info->members.empty())
+    {
+        if (link == "UnsafeRawPointer" || link == "UnsafeMutableRawPointer")
+        {
+            result.kind = SwiftKind::RawPointer;
+        }
+        else if (link == "UnsafePointer" || link == "UnsafeMutablePointer")
+        {
+            result.kind = SwiftKind::Pointer;
+        }
+        else if (link == "UnsafeBufferPointer" || link == "UnsafeMutableBufferPointer")
+        {
+            result.kind = SwiftKind::Buffer;
+        }
+        return result;
+    }
     if (link.rfind("$s", 0) != 0 || link.size() < 4 || link.back() != 'D')
     {
         return result;
@@ -376,6 +459,55 @@ SwiftType ClassifySwift(const Scope& scope, const TypeInfo& type)
     else if (core.size() > 2 && core.compare(core.size() - 2, 2, "Sg") == 0)
     {
         result.kind = SwiftKind::Optional;
+    }
+    else if (core == "Ss")
+    {
+        result.kind = SwiftKind::Substring;
+    }
+    else if (core == "SJ")
+    {
+        result.kind = SwiftKind::Character;
+    }
+    else if (core == "s7UnicodeO6ScalarV")
+    {
+        result.kind = SwiftKind::Scalar;
+    }
+    else if (core == "s12StaticStringV")
+    {
+        result.kind = SwiftKind::StaticString;
+    }
+    else if (core == "SO")
+    {
+        result.kind = SwiftKind::ObjectId;
+    }
+    else if (core == "SV" || core == "Sv")
+    {
+        result.kind = SwiftKind::RawPointer;
+    }
+    else if (core.rfind("SPy", 0) == 0 || core.rfind("Spy", 0) == 0)
+    {
+        result.kind = SwiftKind::Pointer;
+    }
+    else if (core.rfind("SRy", 0) == 0 || core.rfind("Sry", 0) == 0)
+    {
+        result.kind = SwiftKind::Buffer;
+    }
+    else if (core.rfind("s10ArraySliceVy", 0) == 0)
+    {
+        result.kind = SwiftKind::Slice;
+    }
+    else if (core.rfind("s15ContiguousArrayVy", 0) == 0)
+    {
+        result.kind = SwiftKind::Array;
+    }
+    else if (core.rfind("s6ResultOy", 0) == 0)
+    {
+        result.kind = SwiftKind::Result;
+    }
+    else if (const char form = RangeForm(core); form != 0)
+    {
+        result.kind = SwiftKind::Range;
+        result.form = form;
     }
     else if (core.rfind("Say", 0) == 0)
     {
@@ -439,48 +571,82 @@ std::string Quote(const std::string& text, bool truncated)
 }
 
 constexpr size_t MaximumSwiftString = 200;
+constexpr size_t MaximumHashedPreview = 12;
 constexpr uint64_t SwiftNativeBias = 32;
 constexpr uint64_t SwiftAddressMask = 0x0FFFFFFFFFFFFFFFULL;
 constexpr uint64_t SwiftCountMask = 0x0000FFFFFFFFFFFFULL;
 
-// Swift 6 String on 64-bit: (countAndFlags, object); the top nibble of the object selects the form.
-std::string SwiftString(const Scope& scope, const uint8_t* data, size_t size)
+enum class StringStatus
 {
+    Ok,
+    Invalid,
+    Foreign,
+};
+
+// Swift 6 String on 64-bit: (countAndFlags, object); the top nibble of the object selects the form.
+// Reads the UTF-8 bytes [begin, end) (clamped to the string).
+StringStatus ReadSwiftString(const Scope& scope, const uint8_t* data, size_t size, uint64_t begin,
+                             uint64_t end, std::string* text, bool* truncated)
+{
+    *truncated = false;
     if (size < 16)
     {
-        return "<invalid>";
+        return StringStatus::Invalid;
     }
     const uint64_t flags = Load(data, size, 0);
     const uint64_t object = Load(data, size, 8);
     const uint64_t nibble = object >> 60;
-    std::string text;
     if ((nibble & 0x2) != 0)
     {
         const size_t count = static_cast<size_t>((object >> 56) & 0x0F);
-        if (count > 15)
-        {
-            return "<invalid>";
-        }
-        text.assign(reinterpret_cast<const char*>(data), count <= 8 ? count : 8);
+        std::string whole(reinterpret_cast<const char*>(data), count <= 8 ? count : 8);
         if (count > 8)
         {
-            text.append(reinterpret_cast<const char*>(data + 8), count - 8);
+            whole.append(reinterpret_cast<const char*>(data + 8), count - 8);
         }
-        return Quote(text, false);
+        end = std::min<uint64_t>(end, whole.size());
+        if (begin > end)
+        {
+            return StringStatus::Invalid;
+        }
+        *text = whole.substr(static_cast<size_t>(begin), static_cast<size_t>(end - begin));
+        return StringStatus::Ok;
     }
     if ((nibble & 0x1) != 0)
     {
-        return "unsupported: foreign String";
+        return StringStatus::Foreign;
     }
-    const uint64_t length = flags & SwiftCountMask;
-    const size_t shown = static_cast<size_t>(std::min<uint64_t>(length, MaximumSwiftString));
-    text.resize(shown);
-    if (shown != 0 && !scope.context->ReadMemory((object & SwiftAddressMask) + SwiftNativeBias,
-                                                 text.data(), shown))
+    end = std::min<uint64_t>(end, flags & SwiftCountMask);
+    if (begin > end)
     {
-        return "<invalid>";
+        return StringStatus::Invalid;
     }
-    return Quote(text, length > shown);
+    const size_t shown = static_cast<size_t>(std::min<uint64_t>(end - begin, MaximumSwiftString));
+    text->resize(shown);
+    *truncated = end - begin > shown;
+    if (shown != 0 &&
+        !scope.context->ReadMemory((object & SwiftAddressMask) + SwiftNativeBias + begin,
+                                   text->data(), shown))
+    {
+        return StringStatus::Invalid;
+    }
+    return StringStatus::Ok;
+}
+
+std::string SwiftString(const Scope& scope, const uint8_t* data, size_t size)
+{
+    std::string text;
+    bool truncated = false;
+    switch (ReadSwiftString(scope, data, size, 0, ~0ULL, &text, &truncated))
+    {
+    case StringStatus::Ok:
+        return Quote(text, truncated);
+    case StringStatus::Foreign:
+        return "unsupported: foreign String";
+    case StringStatus::Invalid:
+        break;
+    }
+    return "<invalid>";
 }
 
 uint64_t SwiftSizeOf(const Scope& scope, uint64_t type)
@@ -503,7 +669,20 @@ uint64_t SwiftStride(uint64_t size)
 // type's method (`$s5hello3runyS2iFS2icfU_`); "" for anything else.
 std::string ReadableClosure(const std::string& name)
 {
-    const size_t marker = name.rfind('U');
+    if (name.rfind("$s", 0) == 0 && name.size() > 4)
+    {
+        const std::string tail = name.substr(name.size() - 2);
+        if (tail == "TA")
+        {
+            return "partial apply forwarder";
+        }
+        if (tail == "TR" || tail == "Tr")
+        {
+            return "reabstraction thunk";
+        }
+    }
+    const size_t marker = name.find_last_of("Uu");
+    const bool implicit = marker != std::string::npos && name[marker] == 'u';
     if (name.rfind("$s", 0) != 0 || marker == std::string::npos || marker < 3 ||
         name[marker - 1] != 'f' || name.back() != '_')
     {
@@ -559,7 +738,9 @@ std::string ReadableClosure(const std::string& name)
         }
         at = end + 1;
     }
-    return path.empty() ? "" : "closure #" + std::to_string(index) + " in " + path;
+    return path.empty() ? ""
+                        : std::string(implicit ? "implicit closure #" : "closure #") +
+                              std::to_string(index) + " in " + path;
 }
 
 std::string DescribeClosure(const Scope& scope, const uint8_t* data, size_t size)
@@ -584,6 +765,62 @@ std::string DescribeClosure(const Scope& scope, const uint8_t* data, size_t size
            Hex(Load(data, size, 8)) + "}";
 }
 
+bool BitAt(const uint8_t* data, size_t size, size_t position)
+{
+    return position / 8 < size && ((data[position / 8] >> (position % 8)) & 1) != 0;
+}
+
+// Bit positions, lowest first, of the spare bits (`spare`) or of the other payload bits.
+std::vector<size_t> BitPositions(const std::vector<uint8_t>& spare, bool want_spare)
+{
+    std::vector<size_t> positions;
+    for (size_t position = 0; position < spare.size() * 8; ++position)
+    {
+        if (BitAt(spare.data(), spare.size(), position) == want_spare)
+        {
+            positions.push_back(position);
+        }
+    }
+    return positions;
+}
+
+// The tag sits in the highest spare bits; its most significant bit is the highest of them.
+std::vector<size_t> TagPositions(const TypeInfo& info)
+{
+    std::vector<size_t> spare = BitPositions(info.swift_spare, true);
+    if (spare.size() > info.swift_tag_bits)
+    {
+        spare.erase(spare.begin(), spare.end() - info.swift_tag_bits);
+    }
+    return spare;
+}
+
+uint64_t GatherBits(const uint8_t* data, size_t size, const std::vector<size_t>& positions,
+                    size_t limit)
+{
+    uint64_t value = 0;
+    for (size_t index = 0; index < positions.size() && index < limit && index < 64; ++index)
+    {
+        value |= static_cast<uint64_t>(BitAt(data, size, positions[index])) << index;
+    }
+    return value;
+}
+
+bool IsExistentialCore(const std::string& core)
+{
+    return core == "yp" || core == "yXl" ||
+           (core.size() > 2 && core.compare(core.size() - 2, 2, "_p") == 0);
+}
+
+// A nil existential has a zero object word (class bound: 8 to 24 bytes) or a zero metadata word.
+bool ExistentialIsNil(const uint8_t* data, size_t size)
+{
+    return Load(data, size, size < 32 ? 0 : 24) == 0;
+}
+
+Described DescribeExistential(const Scope& scope, const SwiftType& swift, const uint8_t* data,
+                              size_t size);
+
 Described DescribeSwiftOptional(const Scope& scope, const SwiftType& swift, const uint8_t* data,
                                 size_t size)
 {
@@ -595,19 +832,42 @@ Described DescribeSwiftOptional(const Scope& scope, const SwiftType& swift, cons
             Load(data, size, 0) == 0 ? "nil" : "some {" + DescribeClosure(scope, data, size) + "}";
         return closure;
     }
+    if (swift.info->template_args.empty() && swift.core.size() > 2 &&
+        IsExistentialCore(swift.core.substr(0, swift.core.size() - 2)))
+    {
+        if (ExistentialIsNil(data, size))
+        {
+            Described none;
+            none.value.summary = "nil";
+            return none;
+        }
+        SwiftType base = swift;
+        base.core = swift.core.substr(0, swift.core.size() - 2);
+        Described some = DescribeExistential(scope, base, data, size);
+        some.value.summary = "some " + some.value.summary;
+        return some;
+    }
     if (swift.info->template_args.empty())
     {
         Described unknown;
-        unknown.value.summary = "unsupported: Optional of a closure, tuple or existential";
+        unknown.value.summary = "unsupported: Optional of a closure or tuple";
         return unknown;
     }
     const uint64_t payload_type = swift.info->template_args[0];
-    const uint64_t payload = SwiftSizeOf(scope, payload_type);
     const SwiftType inner = [&]
     {
         const TypeInfo* stripped = StructOf(scope, payload_type);
         return stripped != nullptr ? ClassifySwift(scope, *stripped) : SwiftType{};
     }();
+    uint64_t payload = SwiftSizeOf(scope, payload_type);
+    if (payload == 0 && (inner.kind == SwiftKind::Pointer || inner.kind == SwiftKind::RawPointer))
+    {
+        payload = 8;
+    }
+    else if (payload == 0 && inner.kind == SwiftKind::Buffer)
+    {
+        payload = 16;
+    }
     if (inner.kind == SwiftKind::Closure && size == 16)
     {
         Described closure;
@@ -634,13 +894,28 @@ Described DescribeSwiftOptional(const Scope& scope, const SwiftType& swift, cons
     }
     else if (size == payload &&
              (inner.kind == SwiftKind::Array || inner.kind == SwiftKind::Dictionary ||
-              inner.kind == SwiftKind::Set || inner.nominal == 'C'))
+              inner.kind == SwiftKind::Set || inner.kind == SwiftKind::Slice ||
+              inner.kind == SwiftKind::Pointer || inner.kind == SwiftKind::RawPointer ||
+              inner.kind == SwiftKind::Buffer || inner.kind == SwiftKind::ObjectId ||
+              inner.nominal == 'C'))
     {
         none = Load(data, size, 0) == 0;
     }
-    else if (size == payload && inner.kind == SwiftKind::String)
+    else if (size == payload &&
+             (inner.kind == SwiftKind::String || inner.kind == SwiftKind::Character))
     {
         none = Load(data, size, 8) == 0;
+    }
+    else if (size == payload && inner.kind == SwiftKind::Protocol)
+    {
+        none = ExistentialIsNil(data, size);
+    }
+    else if (size == payload && inner.info != nullptr && !inner.info->swift_spare.empty() &&
+             size >= inner.info->swift_spare.size())
+    {
+        const std::vector<size_t> spare = BitPositions(inner.info->swift_spare, true);
+        none = GatherBits(data, size, spare, 64) ==
+               (spare.size() >= 64 ? ~0ULL : (1ULL << spare.size()) - 1);
     }
     else
     {
@@ -681,24 +956,392 @@ Described DescribeSwiftBuffer(const Scope& scope, const SwiftType& swift, const 
         return Invalid();
     }
     Described described;
-    if (swift.kind == SwiftKind::Array)
+    const uint64_t element = swift.info->template_args.empty() ? 0 : swift.info->template_args[0];
+    const uint64_t stride = element != 0 ? SwiftStride(SwiftSizeOf(scope, element)) : 0;
+    described.value.summary = "count=" + std::to_string(count);
+    if (count != 0 && stride != 0)
     {
+        described.plan = Plan::Sequence;
+        described.value.count = static_cast<size_t>(count);
+        described.value.element_type = element;
+        described.value.element_address = buffer + SwiftNativeBias;
+        described.value.element_stride = stride;
+    }
+    return described;
+}
+
+Described DescribeSwift(const Scope& scope, const TypeInfo& type, const uint8_t* data, size_t size);
+
+bool ScalarText(const Scope& scope, uint64_t type, const uint8_t* data, size_t size,
+                std::string* text)
+{
+    const TypeInfo* info = StructOf(scope, type);
+    if (info == nullptr || !IsSwiftName(*info))
+    {
+        return false;
+    }
+    switch (ClassifySwift(scope, *info).kind)
+    {
+    case SwiftKind::Integer:
+    case SwiftKind::Unsigned:
+    case SwiftKind::Float:
+    case SwiftKind::Bool:
+    case SwiftKind::String:
+    case SwiftKind::Character:
+    case SwiftKind::Scalar:
+    case SwiftKind::ObjectId:
+    case SwiftKind::RawPointer:
+        break;
+    default:
+        return false;
+    }
+    const Described described = DescribeSwift(scope, *info, data, size);
+    *text = described.value.summary;
+    return described.plan == Plan::None && described.value.count == 0 && !text->empty();
+}
+
+constexpr size_t MaximumBuckets = 1 << 12;
+constexpr size_t MaximumInlineBytes = 64;
+
+bool OccupiedBuckets(const Scope& scope, uint64_t bitmap, uint64_t buckets, size_t limit,
+                     std::vector<uint64_t>* found)
+{
+    for (uint64_t word = 0; word * 64 < buckets && found->size() < limit; ++word)
+    {
+        uint64_t bits = 0;
+        if (!ReadWord(scope, bitmap + word * 8, &bits))
+        {
+            return false;
+        }
+        for (uint64_t bit = 0; bit < 64 && found->size() < limit; ++bit)
+        {
+            const uint64_t bucket = word * 64 + bit;
+            if (bucket < buckets && ((bits >> bit) & 1) != 0)
+            {
+                found->push_back(bucket);
+            }
+        }
+    }
+    return true;
+}
+
+std::string KeyText(const Scope& scope, uint64_t type, uint64_t address)
+{
+    const uint64_t width = SwiftSizeOf(scope, type);
+    uint8_t bytes[MaximumInlineBytes];
+    std::string text;
+    if (width == 0 || width > sizeof(bytes) || !scope.context->ReadMemory(address, bytes, width) ||
+        !ScalarText(scope, type, bytes, width, &text))
+    {
+        return "";
+    }
+    return text;
+}
+
+// Native Set and Dictionary storage: count at 16, scale at 32, the keys at 48 (a Dictionary's
+// values at 56) and the occupancy bitmap after the header.
+Described DescribeSwiftHashed(const Scope& scope, const SwiftType& swift, const uint8_t* data,
+                              size_t size)
+{
+    const bool dictionary = swift.kind == SwiftKind::Dictionary;
+    const uint64_t buffer = Load(data, size, 0);
+    Described described;
+    described.value.summary = "count=0";
+    if (buffer == 0)
+    {
+        return described;
+    }
+    uint64_t count = 0;
+    uint64_t shape = 0;
+    uint64_t keys = 0;
+    uint64_t values = 0;
+    if (!ReadWord(scope, buffer + 16, &count) || !ReadWord(scope, buffer + 32, &shape) ||
+        !ReadWord(scope, buffer + 48, &keys) ||
+        (dictionary && !ReadWord(scope, buffer + 56, &values)))
+    {
+        return Invalid();
+    }
+    const uint64_t scale = shape & 0xff;
+    if (count > MaximumLibraryElements || scale > 40 || count > (1ULL << scale))
+    {
+        return Invalid();
+    }
+    described.value.summary = "count=" + std::to_string(count);
+    const uint64_t buckets = 1ULL << scale;
+    const std::vector<uint64_t>& args = swift.info->template_args;
+    if (count == 0 || buckets > MaximumBuckets || args.size() != (dictionary ? 2U : 1U))
+    {
+        return described;
+    }
+    const uint64_t key_width = SwiftSizeOf(scope, args[0]);
+    const uint64_t value_width = dictionary ? SwiftSizeOf(scope, args[1]) : 0;
+    if (key_width == 0 || (dictionary && value_width == 0))
+    {
+        return described;
+    }
+    described.plan = Plan::Buckets;
+    described.value.count = static_cast<size_t>(count);
+    described.head = keys;
+    described.left = values;
+    described.right = buffer + (dictionary ? 64 : 56);
+    described.parent = buckets;
+    described.key_type = args[0];
+    described.key_stride = SwiftStride(key_width);
+    described.node_type = dictionary ? args[1] : args[0];
+    described.second_stride = dictionary ? SwiftStride(value_width) : described.key_stride;
+    std::vector<uint64_t> found;
+    if (OccupiedBuckets(scope, described.right, buckets, MaximumHashedPreview, &found))
+    {
+        for (const uint64_t bucket : found)
+        {
+            LibraryChild field;
+            field.type = described.node_type;
+            field.address = (dictionary ? values : keys) + bucket * described.second_stride;
+            if (dictionary)
+            {
+                field.name = KeyText(scope, args[0], keys + bucket * described.key_stride);
+                field.keyed = !field.name.empty();
+                if (!field.keyed)
+                {
+                    field.name = "[" + std::to_string(described.value.fields.size()) + "]";
+                }
+            }
+            described.value.fields.push_back(field);
+        }
+        described.value.more_fields = count > found.size();
+    }
+    return described;
+}
+
+std::string Utf8(uint32_t scalar)
+{
+    std::string out;
+    if (scalar < 0x80)
+    {
+        out += static_cast<char>(scalar);
+    }
+    else if (scalar < 0x800)
+    {
+        out += static_cast<char>(0xC0 | (scalar >> 6));
+        out += static_cast<char>(0x80 | (scalar & 0x3F));
+    }
+    else if (scalar < 0x10000)
+    {
+        out += static_cast<char>(0xE0 | (scalar >> 12));
+        out += static_cast<char>(0x80 | ((scalar >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (scalar & 0x3F));
+    }
+    else
+    {
+        out += static_cast<char>(0xF0 | (scalar >> 18));
+        out += static_cast<char>(0x80 | ((scalar >> 12) & 0x3F));
+        out += static_cast<char>(0x80 | ((scalar >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (scalar & 0x3F));
+    }
+    return out;
+}
+
+Described Summary(const std::string& text)
+{
+    Described described;
+    described.value.summary = text;
+    return described;
+}
+
+Described DescribeSwiftSlice(const Scope& scope, const SwiftType& swift, const uint8_t* data,
+                             size_t size)
+{
+    if (size < 32)
+    {
+        return Invalid();
+    }
+    const uint64_t base = Load(data, size, 8);
+    const uint64_t start = Load(data, size, 16);
+    const uint64_t end = Load(data, size, 24) >> 1;
+    if (end < start || end - start > MaximumLibraryElements)
+    {
+        return Invalid();
+    }
+    const uint64_t count = end - start;
+    const uint64_t element = swift.info->template_args.empty() ? 0 : swift.info->template_args[0];
+    const uint64_t stride = element != 0 ? SwiftStride(SwiftSizeOf(scope, element)) : 0;
+    Described described = Summary("count=" + std::to_string(count));
+    if (count != 0 && stride != 0 && base != 0)
+    {
+        described.plan = Plan::Sequence;
+        described.value.count = static_cast<size_t>(count);
+        described.value.element_type = element;
+        described.value.element_address = base + start * stride;
+        described.value.element_stride = stride;
+    }
+    return described;
+}
+
+Described DescribeSwiftRange(const Scope& scope, const SwiftType& swift, const uint8_t* data,
+                             size_t size)
+{
+    const uint64_t element = swift.info->template_args.empty() ? 0 : swift.info->template_args[0];
+    const uint64_t width = element != 0 ? SwiftSizeOf(scope, element) : 0;
+    const bool two = swift.form == 'h' || swift.form == 'c';
+    const uint64_t stride = SwiftStride(width);
+    const std::string unsupported =
+        "unsupported: Range of " + (element != 0 ? swift.info->name : std::string("a type"));
+    if (width == 0 || (two ? stride + width : width) > size)
+    {
+        return Summary(unsupported);
+    }
+    std::string first;
+    std::string second;
+    if (!ScalarText(scope, element, data, width, &first) ||
+        (two && !ScalarText(scope, element, data + stride, width, &second)))
+    {
+        return Summary(unsupported);
+    }
+    switch (swift.form)
+    {
+    case 'h':
+        return Summary(first + "..<" + second);
+    case 'c':
+        return Summary(first + "..." + second);
+    case 'f':
+        return Summary(first + "...");
+    case 'u':
+        return Summary("..<" + first);
+    default:
+        return Summary("..." + first);
+    }
+}
+
+Described DescribeSwiftSubstring(const Scope& scope, const uint8_t* data, size_t size)
+{
+    if (size < 32)
+    {
+        return Invalid();
+    }
+    std::string text;
+    bool truncated = false;
+    switch (ReadSwiftString(scope, data + 16, size - 16, Load(data, size, 0) >> 16,
+                            Load(data, size, 8) >> 16, &text, &truncated))
+    {
+    case StringStatus::Ok:
+        return Summary(Quote(text, truncated));
+    case StringStatus::Foreign:
+        return Summary("unsupported: foreign String");
+    case StringStatus::Invalid:
+        break;
+    }
+    return Invalid();
+}
+
+Described DescribeSwiftScalar(const uint8_t* data, size_t size)
+{
+    const uint64_t value = Load(data, size, 0, 4);
+    if (value > 0x10FFFF || (value >= 0xD800 && value <= 0xDFFF))
+    {
+        return Invalid();
+    }
+    char head[16];
+    snprintf(head, sizeof(head), "U+%04X", static_cast<unsigned>(value));
+    const bool printable = value >= 0x20 && value != 0x7F && (value < 0x80 || value > 0x9F);
+    return Summary(printable
+                       ? std::string(head) + " " + Quote(Utf8(static_cast<uint32_t>(value)), false)
+                       : std::string(head));
+}
+
+Described DescribeSwiftStatic(const Scope& scope, const uint8_t* data, size_t size)
+{
+    if (size < 17)
+    {
+        return Invalid();
+    }
+    if ((Load(data, size, 16, 1) & 1) != 0)
+    {
+        return Summary(Quote(Utf8(static_cast<uint32_t>(Load(data, size, 0, 4))), false));
+    }
+    const uint64_t length = Load(data, size, 8);
+    const size_t shown = static_cast<size_t>(std::min<uint64_t>(length, MaximumSwiftString));
+    std::string text(shown, '\0');
+    if (shown != 0 && !scope.context->ReadMemory(Load(data, size, 0), text.data(), shown))
+    {
+        return Invalid();
+    }
+    return Summary(Quote(text, length > shown));
+}
+
+Described DescribeSwiftPointer(const Scope& scope, const SwiftType& swift, const uint8_t* data,
+                               size_t size)
+{
+    const uint64_t address = Load(data, size, 0);
+    Described described = Summary(Hex(address));
+    if (swift.kind == SwiftKind::Buffer)
+    {
+        const uint64_t count = Load(data, size, 8);
         const uint64_t element =
             swift.info->template_args.empty() ? 0 : swift.info->template_args[0];
         const uint64_t stride = element != 0 ? SwiftStride(SwiftSizeOf(scope, element)) : 0;
+        if (count > MaximumLibraryElements || (address == 0 && count != 0))
+        {
+            return Invalid();
+        }
         described.value.summary = "count=" + std::to_string(count);
         if (count != 0 && stride != 0)
         {
             described.plan = Plan::Sequence;
             described.value.count = static_cast<size_t>(count);
             described.value.element_type = element;
-            described.value.element_address = buffer + SwiftNativeBias;
+            described.value.element_address = address;
             described.value.element_stride = stride;
         }
         return described;
     }
-    described.value.summary = "count=" + std::to_string(count) + " (unsupported: " +
-                              (swift.kind == SwiftKind::Set ? "Set" : "Dictionary") + " entries)";
+    const uint64_t element = swift.info->template_args.empty() ? 0 : swift.info->template_args[0];
+    const uint64_t width = element != 0 ? SwiftSizeOf(scope, element) : 0;
+    if (address != 0 && width != 0)
+    {
+        described.plan = Plan::Single;
+        described.name = "pointee";
+        described.value.count = 1;
+        described.node_type = element;
+        described.head = address;
+        described.value.element_type = element;
+        described.value.element_address = address;
+        described.value.element_stride = width;
+    }
+    return described;
+}
+
+Described DescribeSwiftResult(const Scope& scope, const SwiftType& swift, const uint8_t* data,
+                              size_t size)
+{
+    const std::vector<uint64_t>& args = swift.info->template_args;
+    if (args.size() != 2)
+    {
+        return Summary("unsupported: Result");
+    }
+    const uint64_t success = SwiftSizeOf(scope, args[0]);
+    const uint64_t failure = SwiftSizeOf(scope, args[1]);
+    const uint64_t payload = std::max(success, failure);
+    if (size != payload + 1)
+    {
+        return Summary("unsupported: Result layout");
+    }
+    const uint64_t tag = Load(data, size, payload, 1);
+    if (tag > 1)
+    {
+        return Invalid();
+    }
+    const uint64_t type = tag == 0 ? args[0] : args[1];
+    Described described = Summary(tag == 0 ? "success" : "failure");
+    if ((tag == 0 ? success : failure) != 0)
+    {
+        described.plan = Plan::Single;
+        described.name = described.value.summary;
+        described.value.count = 1;
+        described.node_type = type;
+        described.relative = true;
+        described.value.element_type = type;
+        described.value.payload_inside = true;
+    }
     return described;
 }
 
@@ -743,6 +1386,43 @@ Described EmptyCase(const std::vector<SwiftCase>& cases, uint64_t empty)
     return Invalid();
 }
 
+std::vector<uint8_t> TagClear(const TypeInfo& info)
+{
+    std::vector<uint8_t> clear(info.swift_spare.size(), 0);
+    for (const size_t position : TagPositions(info))
+    {
+        clear[position / 8] = static_cast<uint8_t>(clear[position / 8] | (1U << (position % 8)));
+    }
+    return clear;
+}
+
+Described DescribeSwiftSpareEnum(const TypeInfo& info, const uint8_t* data, size_t size)
+{
+    std::vector<const SwiftCase*> payloads;
+    for (const SwiftCase& one : info.cases)
+    {
+        if (one.payload != 0)
+        {
+            payloads.push_back(&one);
+        }
+    }
+    if (size < info.swift_spare.size())
+    {
+        return Invalid();
+    }
+    const uint64_t tag = GatherBits(data, size, TagPositions(info), 64);
+    if (tag < payloads.size())
+    {
+        Described described = PayloadRow(*payloads[tag], data, size);
+        described.value.clear = TagClear(info);
+        return described;
+    }
+    const uint64_t index =
+        GatherBits(data, size, BitPositions(info.swift_spare, false), info.swift_case_bits) +
+        ((tag - payloads.size()) << info.swift_case_bits);
+    return EmptyCase(info.cases, index);
+}
+
 Described DescribeSwiftMultiEnum(const TypeInfo& info, const uint8_t* data, size_t size)
 {
     std::vector<const SwiftCase*> payloads;
@@ -762,12 +1442,14 @@ Described DescribeSwiftMultiEnum(const TypeInfo& info, const uint8_t* data, size
     {
         return PayloadRow(*payloads[tag], data, size);
     }
-    if (tag == payloads.size())
+    const uint64_t extra = tag - payloads.size();
+    const uint64_t bits = std::min<uint64_t>(info.swift_case_bits, 32);
+    if (extra != 0 && bits >= 32)
     {
-        return EmptyCase(info.cases,
-                         Load(data, size, 0, std::min<size_t>(info.swift_tag_offset, 4)));
+        return Invalid();
     }
-    return Invalid();
+    return EmptyCase(info.cases, Load(data, size, 0, std::min<size_t>(info.swift_tag_offset, 4)) +
+                                     (extra << bits));
 }
 
 Described DescribeSwiftEnum(const Scope& scope, const TypeInfo& info, const uint8_t* data,
@@ -775,6 +1457,10 @@ Described DescribeSwiftEnum(const Scope& scope, const TypeInfo& info, const uint
 {
     Described described;
     const std::vector<SwiftCase>& cases = info.cases;
+    if (!info.swift_spare.empty())
+    {
+        return DescribeSwiftSpareEnum(info, data, size);
+    }
     if (info.swift_tag_bytes != 0)
     {
         return DescribeSwiftMultiEnum(info, data, size);
@@ -834,6 +1520,15 @@ Described DescribeSwiftEnum(const Scope& scope, const TypeInfo& info, const uint
         empty = Load(data, size, 0);
         has_payload = empty >= empties;
     }
+    else if (size == payload && stripped != nullptr && !stripped->swift_spare.empty() &&
+             size >= stripped->swift_spare.size())
+    {
+        const std::vector<size_t> spare = BitPositions(stripped->swift_spare, true);
+        const uint64_t bits = spare.size() >= 64 ? ~0ULL : (1ULL << spare.size()) - 1;
+        const uint64_t ones = bits - GatherBits(data, size, spare, 64);
+        has_payload = ones >= empties;
+        empty = ones;
+    }
     else if (size == payload && payload == 1 && inner.kind == SwiftKind::Bool)
     {
         const uint64_t raw = Load(data, size, 0, 1);
@@ -850,6 +1545,41 @@ Described DescribeSwiftEnum(const Scope& scope, const TypeInfo& info, const uint
         return empty >= empties ? Invalid() : EmptyCase(cases, empty);
     }
     return PayloadRow(with_payload, data, size);
+}
+
+// A generic class's type arguments are words in its metadata, each pointing at the argument
+// type's own metadata, which names the type's descriptor.
+uint64_t GenericObject(const Scope& scope, uint64_t metadata, uint64_t descriptor,
+                       std::string* name)
+{
+    uint32_t parameters = 0;
+    uint32_t offset = 0;
+    if (!scope.dwarf->SwiftGenericShape(descriptor, &parameters, &offset))
+    {
+        return 0;
+    }
+    std::vector<uint64_t> arguments;
+    for (uint32_t index = 0; index < parameters; ++index)
+    {
+        uint64_t argument = 0;
+        uint64_t kind = 0;
+        uint64_t argument_descriptor = 0;
+        if (!ReadWord(scope, metadata + (offset + index) * 8ULL, &argument) || argument == 0 ||
+            !ReadWord(scope, argument, &kind))
+        {
+            return 0;
+        }
+        const uint64_t at = kind > SwiftLastMetadataKind ? ClassDescription : 8;
+        if ((kind <= SwiftLastMetadataKind && kind != SwiftStructMetadata &&
+             kind != SwiftEnumMetadata) ||
+            !ReadWord(scope, argument + at, &argument_descriptor) ||
+            argument_descriptor < scope.base)
+        {
+            return 0;
+        }
+        arguments.push_back(argument_descriptor - scope.base);
+    }
+    return scope.dwarf->SwiftDynamicGeneric(descriptor, arguments, name);
 }
 
 uint64_t DynamicObject(const Scope& scope, uint64_t static_object, uint64_t pointer,
@@ -870,6 +1600,15 @@ uint64_t DynamicObject(const Scope& scope, uint64_t static_object, uint64_t poin
                 *name = dynamic_name;
             }
             return dynamic;
+        }
+        const uint64_t generic = GenericObject(scope, isa, description - scope.base, &dynamic_name);
+        if (generic != 0)
+        {
+            if (name != nullptr)
+            {
+                *name = dynamic_name;
+            }
+            return generic;
         }
     }
     return static_object;
@@ -899,7 +1638,8 @@ Described DescribeSwiftClass(const Scope& scope, const TypeInfo& info, const uin
         for (size_t index = 0; index < shown; ++index)
         {
             const Member& member = object->members[index];
-            described.value.fields.push_back({member.name, member.type, pointer + member.offset});
+            described.value.fields.push_back(
+                {member.name, member.type, pointer + member.offset, {}});
         }
         described.value.more_fields = object->members.size() > shown;
     }
@@ -1059,27 +1799,19 @@ Described DescribeSwift(const Scope& scope, const TypeInfo& type, const uint8_t*
         return described;
     }
     case SwiftKind::Float:
-    {
-        char text[40];
         if (size == 4)
         {
             float number;
             memcpy(&number, data, 4);
-            snprintf(text, sizeof(text), "%.9g", static_cast<double>(number));
+            return Summary(FloatText(static_cast<double>(number), true));
         }
-        else if (size == 8)
-        {
-            double number;
-            memcpy(&number, data, 8);
-            snprintf(text, sizeof(text), "%.17g", number);
-        }
-        else
+        if (size != 8)
         {
             return Invalid();
         }
-        described.value.summary = text;
-        return described;
-    }
+        double number;
+        memcpy(&number, data, 8);
+        return Summary(FloatText(number, false));
     case SwiftKind::Bool:
         described.value.summary = Load(data, size, 0, 1) == 0 ? "false" : "true";
         return described;
@@ -1089,9 +1821,31 @@ Described DescribeSwift(const Scope& scope, const TypeInfo& type, const uint8_t*
     case SwiftKind::Optional:
         return DescribeSwiftOptional(scope, swift, data, size);
     case SwiftKind::Array:
+        return DescribeSwiftBuffer(scope, swift, data, size);
     case SwiftKind::Dictionary:
     case SwiftKind::Set:
-        return DescribeSwiftBuffer(scope, swift, data, size);
+        return DescribeSwiftHashed(scope, swift, data, size);
+    case SwiftKind::Slice:
+        return DescribeSwiftSlice(scope, swift, data, size);
+    case SwiftKind::Range:
+        return DescribeSwiftRange(scope, swift, data, size);
+    case SwiftKind::Substring:
+        return DescribeSwiftSubstring(scope, data, size);
+    case SwiftKind::Character:
+        return Summary(SwiftString(scope, data, size));
+    case SwiftKind::Scalar:
+        return DescribeSwiftScalar(data, size);
+    case SwiftKind::StaticString:
+        return DescribeSwiftStatic(scope, data, size);
+    case SwiftKind::ObjectId:
+        return Summary("ObjectIdentifier(" + Hex(Load(data, size, 0)) + ")");
+    case SwiftKind::RawPointer:
+        return Summary(Hex(Load(data, size, 0)));
+    case SwiftKind::Pointer:
+    case SwiftKind::Buffer:
+        return DescribeSwiftPointer(scope, swift, data, size);
+    case SwiftKind::Result:
+        return DescribeSwiftResult(scope, swift, data, size);
     case SwiftKind::Tuple:
         if (!swift.info->members.empty())
         {
@@ -1279,6 +2033,7 @@ bool LibraryChildAt(const Scope& scope, uint64_t, const TypeInfo& type, const ui
         child->name = described.name;
         child->type = described.node_type;
         child->address = described.relative ? address + described.head : described.head;
+        child->clear = described.value.clear;
         return !described.relative || address != 0;
     case Plan::Tree:
     {
@@ -1327,6 +2082,31 @@ bool LibraryChildAt(const Scope& scope, uint64_t, const TypeInfo& type, const ui
         child->name = member.name;
         child->type = member.type;
         child->address = described.head + member.offset;
+        return true;
+    }
+    case Plan::Buckets:
+    {
+        std::vector<uint64_t> found;
+        if (index >= MaximumLibraryWalk ||
+            !OccupiedBuckets(scope, described.right, described.parent, index + 1, &found) ||
+            found.size() <= index)
+        {
+            return false;
+        }
+        const uint64_t bucket = found[index];
+        child->type = described.node_type;
+        if (described.left == 0)
+        {
+            child->address = described.head + bucket * described.key_stride;
+            return true;
+        }
+        child->address = described.left + bucket * described.second_stride;
+        const std::string key =
+            KeyText(scope, described.key_type, described.head + bucket * described.key_stride);
+        if (!key.empty())
+        {
+            child->name = key;
+        }
         return true;
     }
     case Plan::None:

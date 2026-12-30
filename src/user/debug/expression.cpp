@@ -434,6 +434,14 @@ Value MakeDouble(double number)
     return value;
 }
 
+void ClearBits(const std::vector<uint8_t>& clear, std::vector<uint8_t>* bytes)
+{
+    for (size_t index = 0; index < clear.size() && index < bytes->size(); ++index)
+    {
+        (*bytes)[index] = static_cast<uint8_t>((*bytes)[index] & ~clear[index]);
+    }
+}
+
 bool Fetch(const Scope& scope, uint64_t type, uint64_t address, Value* value, std::string* error)
 {
     const uint64_t size = scope.dwarf->SizeOf(type);
@@ -819,7 +827,12 @@ private:
             {
                 return Fail("The value has no such element.");
             }
-            return Fetch(scope_, child.type, child.address, result, error_);
+            if (!Fetch(scope_, child.type, child.address, result, error_))
+            {
+                return false;
+            }
+            ClearBits(child.clear, &result->bytes);
+            return true;
         }
         if (FindMember(value, *type, name, 0, result, 0))
         {
@@ -1359,9 +1372,11 @@ std::string FormatLibraryText(const Scope& scope, uint64_t type_id, const TypeIn
             std::vector<uint8_t> bytes(width);
             const bool ok = width != 0 && width <= MaximumPreviewBytes &&
                             scope.context->ReadMemory(field.address, bytes.data(), width);
-            text += (index != 0 ? ", " : "") + field.name + " = " +
-                    (ok ? FormatAt(scope, field.type, bytes.data(), width, format, false, depth + 1)
-                        : std::string("<invalid>"));
+            text +=
+                (index != 0 ? ", " : "") +
+                (field.name.empty() ? std::string() : field.name + (field.keyed ? ": " : " = ")) +
+                (ok ? FormatAt(scope, field.type, bytes.data(), width, format, false, depth + 1)
+                    : std::string("<invalid>"));
         }
         return text + (library.more_fields ? ", ...}" : "}");
     }
@@ -1385,6 +1400,7 @@ std::string FormatLibraryText(const Scope& scope, uint64_t type_id, const TypeIn
             if (ok)
             {
                 memcpy(bytes.data(), data + library.payload_offset, stride);
+                ClearBits(library.clear, &bytes);
             }
         }
         else

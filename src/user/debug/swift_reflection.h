@@ -43,6 +43,13 @@ public:
     // library scalar whose context descriptor is at the link-time address `descriptor`, or 0 with
     // `issue` set.
     uint64_t TypeOfDescriptor(const DwarfInfo& dwarf, uint64_t descriptor, std::string* issue);
+    // A generic class's type parameter count and the word offset of its generic arguments in the
+    // metadata.
+    bool GenericShape(const DwarfInfo& dwarf, uint64_t descriptor, uint32_t* parameters,
+                      uint32_t* offset);
+    // The object layout of a generic class instantiated with the types of `arguments`' descriptors.
+    uint64_t DynamicGeneric(const DwarfInfo& dwarf, uint64_t descriptor,
+                            const std::vector<uint64_t>& arguments, std::string* name);
 
 private:
     struct Field
@@ -82,6 +89,9 @@ private:
         uint64_t object = 0;
         uint32_t tag_offset = 0;
         uint8_t tag_bytes = 0;
+        std::vector<uint8_t> spare;
+        uint8_t tag_bits = 0;
+        uint8_t case_bits = 0;
     };
     struct ObjectKey
     {
@@ -97,12 +107,19 @@ private:
     };
     struct Parser;
 
+    Resolved OfDescriptor(const DwarfInfo& dwarf, uint64_t descriptor);
+
     void Index(const DwarfInfo& dwarf);
     std::string CoreOf(const DwarfInfo& dwarf, uint64_t context, int depth) const;
     Nominal& Context(const DwarfInfo& dwarf, uint64_t context, const std::vector<Resolved>& args);
     void Apply(const DwarfInfo& dwarf, const Nominal& nominal, TypeInfo* type) const;
     void LayOutStruct(const DwarfInfo& dwarf, Nominal* nominal, uint64_t fields);
     void LayOutEnum(const DwarfInfo& dwarf, Nominal* nominal, uint64_t fields);
+    // The spare bits common to the payloads of a multi-payload enum, from its swift5_mpenum
+    // record: `found` is false without a record, and `mask` stays empty when the record says the
+    // enum has none.
+    bool SpareBits(const DwarfInfo& dwarf, const std::string& core, uint64_t area,
+                   std::vector<uint8_t>* mask, bool* found);
     bool LayOutObject(const DwarfInfo& dwarf, const ObjectKey& key, std::vector<Field>* members,
                       uint64_t* size, std::string* issue);
     Resolved FromMangled(const DwarfInfo& dwarf, uint64_t address,
@@ -116,6 +133,8 @@ private:
     Resolved Atom(const DwarfInfo& dwarf, Parser* parser, int depth);
     Resolved Generic(const DwarfInfo& dwarf, Parser* parser, int depth, int arguments,
                      const char* kind);
+    Resolved Opaque(const DwarfInfo& dwarf, const std::string& text, uint64_t size);
+    Resolved Existential(const DwarfInfo& dwarf, uint64_t protocol);
     Resolved Wrap(const DwarfInfo& dwarf, const Resolved& payload);
     Resolved Builtin(const DwarfInfo& dwarf, const std::string& text);
     Resolved Weak(const DwarfInfo& dwarf, const Resolved& referent);
@@ -126,6 +145,8 @@ private:
     // Core mangled name ("7module5NameV") to context descriptor, and context to FieldDescriptor.
     std::map<std::string, uint64_t> contexts_;
     std::map<uint64_t, uint64_t> descriptors_;
+    std::map<std::string, uint64_t> mpenums_;
+    std::map<std::string, uint64_t> protocols_;
     std::map<std::pair<uint64_t, std::string>, Nominal> nominals_;
     std::map<std::string, Resolved> shells_;
     std::map<uint64_t, ObjectKey> objects_;

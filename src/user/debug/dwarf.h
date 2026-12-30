@@ -113,6 +113,12 @@ struct TypeInfo
     // A multi-payload enum: the tag is `swift_tag_bytes` bytes at `swift_tag_offset`.
     uint32_t swift_tag_offset = 0;
     uint8_t swift_tag_bytes = 0;
+    // A multi-payload enum whose tag lives in spare bits of the payload: the spare bits common to
+    // every payload (one byte per byte of the payload area), the tag's width, and how many bits of
+    // the remaining payload bits number the no-payload cases.
+    std::vector<uint8_t> swift_spare;
+    uint8_t swift_tag_bits = 0;
+    uint8_t swift_case_bits = 0;
     uint64_t object = 0;
     std::string issue;
     // An object layout whose members are read from the reflection data on first use.
@@ -178,6 +184,9 @@ public:
     uint64_t AddType(TypeInfo type) const;
     // The object layout of the Swift class whose context descriptor sits at a link-time address.
     uint64_t SwiftDynamicClass(uint64_t descriptor, std::string* name) const;
+    bool SwiftGenericShape(uint64_t descriptor, uint32_t* parameters, uint32_t* offset) const;
+    uint64_t SwiftDynamicGeneric(uint64_t descriptor, const std::vector<uint64_t>& arguments,
+                                 std::string* name) const;
     uint64_t SwiftContext(const std::string& core) const;
     // The type for a nominal type's context descriptor (link-time address); 0 with `issue` set.
     uint64_t SwiftTypeOfDescriptor(uint64_t descriptor, std::string* issue) const;
@@ -322,6 +331,8 @@ private:
     mutable std::map<uint64_t, uint64_t> pointers_;
     std::vector<Section> allocated_;
     Section swift_fields_;
+    Section swift_mpenum_;
+    Section swift_protocols_;
     mutable SwiftReflection swift_;
     mutable bool frames_loaded_ = false;
     mutable std::vector<CieRecord> cies_;

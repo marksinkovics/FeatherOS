@@ -92,3 +92,62 @@ public var gNamed: any Named = Tagged()
 public var gFigure = Figure.none
 public var gChain = Chain.end
 public var gLink = Link()
+
+public enum SpareA { case a(Int8), b(AnyObject), c }
+public enum SpareB { case p(Base), q(Base), r, s, t, u, v }
+public enum SpareC { case x(String), y(Int), z }
+public enum SpareD { case u(Int8), v(Bool), w }
+public enum SpareE { case a(Color), b(Base), c }
+public enum SpareF { case a(Base), b(Base), c(Base), d(Base), e(Base), f, g }
+public enum SpareSole { case a(Base), b, c, d }
+public var gSpareA = SpareA.c
+public var gSpareB = SpareB.r
+public var gSpareC = SpareC.z
+public var gSpareD = SpareD.w
+public var gSpareE = SpareE.c
+public var gSpareF = SpareF.f
+public var gSpareSole = SpareSole.b
+public var gSpareOptional: SpareA? = nil
+public var gSpareOptionalB: SpareB? = nil
+
+public struct Holds { var a: any Shape; var b: [any Shape]; var c: (Int, any Shape); var d: (any Shape)?; var e: (x: Int, y: Int) }
+public var gHolds = Holds(a: Point(x: 0, y: 0), b: [], c: (0, Point(x: 0, y: 0)), d: nil, e: (x: 0, y: 0))
+public var gShapeTuple: (Int, any Shape) = (0, Point(x: 0, y: 0))
+public var gShapeArray: [any Shape] = []
+public var gAnyOptional: Any? = nil
+public var gNamedOptional: (any Named)? = nil
+public var gNestedOptional: Int?? = nil
+public var gLabeled: (a: Int, b: String) = (0, "")
+
+public var gSubstring: Substring = ""
+public var gArraySlice: ArraySlice<Int> = []
+public var gContiguous: ContiguousArray<Int> = []
+public var gRange: Range<Int> = 0..<0
+public var gClosedRange: ClosedRange<Int> = 0...0
+public var gRangeFrom: PartialRangeFrom<Int> = 0...
+public var gRangeUpTo: PartialRangeUpTo<Int> = ..<0
+public var gRangeThrough: PartialRangeThrough<Int> = ...0
+public var gCharacter: Character = "a"
+public var gScalar: Unicode.Scalar = "a"
+public var gResult: Result<Int, MyError> = .success(0)
+public var gStatic: StaticString = ""
+public var gObjectId = ObjectIdentifier(gDerived)
+public var gPointer: UnsafePointer<Int>? = nil
+public var gMutablePointer: UnsafeMutablePointer<Int>? = nil
+public var gRawPointer: UnsafeRawPointer? = nil
+public var gBuffer: UnsafeBufferPointer<Int> = UnsafeBufferPointer(start: nil, count: 0)
+public var gFloat: Float = 0
+public var gDictionaryStrings: [String: Int] = [:]
+public var gSetInts: Set<Int> = []
+public enum MyError: Error { case bad }
+public var gRawPlain = UnsafeRawPointer(bitPattern: 0x1000)!
+public var gPointerPlain = UnsafeMutablePointer<Int>(bitPattern: 0x1000)!
+public var gCharacterOptional: Character? = nil
+public var gSliceOptional: ArraySlice<Int>? = nil
+public var gRangeOptional: Range<Int>? = nil
+public var gSubstringOptional: Substring? = nil
+public var gDoubleBox = Pair(item: 1.5)
+public var gResultString: Result<String, MyError> = .success("")
+public var gDict2: [Int: String] = [:]
+public var gSetStrings: Set<String> = []
+public var gRangeDouble: Range<Double> = 0..<1

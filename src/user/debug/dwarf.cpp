@@ -310,6 +310,8 @@ bool DwarfInfo::Load(std::vector<uint8_t> image)
     pointers_.clear();
     allocated_.clear();
     swift_fields_ = Section();
+    swift_mpenum_ = Section();
+    swift_protocols_ = Section();
     swift_.Reset();
     cies_.clear();
     fdes_.clear();
@@ -364,6 +366,14 @@ bool DwarfInfo::Load(std::vector<uint8_t> image)
             if (name == "swift5_fieldmd")
             {
                 swift_fields_ = range;
+            }
+            else if (name == "swift5_protocols")
+            {
+                swift_protocols_ = range;
+            }
+            else if (name == "swift5_mpenum")
+            {
+                swift_mpenum_ = range;
             }
         }
         Section* target = name == ".debug_info"          ? &info_
@@ -1740,6 +1750,17 @@ uint64_t DwarfInfo::SwiftDynamicClass(uint64_t descriptor, std::string* name) co
 uint64_t DwarfInfo::SwiftTypeOfDescriptor(uint64_t descriptor, std::string* issue) const
 {
     return swift_.TypeOfDescriptor(*this, descriptor, issue);
+}
+
+bool DwarfInfo::SwiftGenericShape(uint64_t descriptor, uint32_t* parameters, uint32_t* offset) const
+{
+    return swift_.GenericShape(*this, descriptor, parameters, offset);
+}
+
+uint64_t DwarfInfo::SwiftDynamicGeneric(uint64_t descriptor, const std::vector<uint64_t>& arguments,
+                                        std::string* name) const
+{
+    return swift_.DynamicGeneric(*this, descriptor, arguments, name);
 }
 
 uint64_t DwarfInfo::SwiftContext(const std::string& core) const

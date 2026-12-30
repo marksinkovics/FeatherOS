@@ -426,7 +426,7 @@ TEST_CASE("formatters: swift containers", "[formatters][swift]")
     const uint64_t dictionary = rig.Address("gDictionary");
     rig.memory.Poke(dictionary, Heap);
     rig.memory.Poke(Heap + 16, 2);
-    CHECK(rig.Print("gDictionary") == "count=2 (unsupported: Dictionary entries)");
+    CHECK(rig.Print("gDictionary") == "count=2");
 
     CHECK(rig.Print("gBox") == "nil");
     rig.memory.Poke(rig.Address("gBox"), Heap);
@@ -467,6 +467,10 @@ TEST_CASE("formatters: swift struct, enum and tuple fields", "[formatters][swift
         {"<$s5hello3runyS2iFS2icfU_+12>", "<closure #1 in hello.run+12>"},
         {"<$s5hello1TV2goSiyFSiycfU0_>", "<closure #2 in hello.T.go>"},
         {"<$s5hello1TV2goSiyFSiycfU11_>", "<closure #13 in hello.T.go>"},
+        {"<$s5helloS2icfu_>", "<implicit closure #1 in hello>"},
+        {"<$s5hello3fooyyFyycfu0_>", "<implicit closure #2 in hello.foo>"},
+        {"<$sS2iIegyd_TR>", "<reabstraction thunk>"},
+        {"<$s5hello1fyyFSiycfU_TA>", "<partial apply forwarder>"},
         {"<$s5hello3runyS2iF>", "<$s5hello3runyS2iF>"},
         {"<$s5hello99runfU_>", "<$s5hello99runfU_>"},
         {"<main+4>", "<main+4>"},
@@ -478,7 +482,7 @@ TEST_CASE("formatters: swift struct, enum and tuple fields", "[formatters][swift
         CHECK(rig.Print("gFn") == std::string("closure {fn ") + readable + ", context 0x500000}");
     }
     rig.memory.symbol.clear();
-    CHECK(rig.Print("gShape").find("unsupported") != std::string::npos);
+    CHECK(rig.Print("gShape") == "nil");
 }
 
 TEST_CASE("formatters: swift nested fields, classes and payload enums", "[formatters][swift]")
@@ -585,7 +589,7 @@ TEST_CASE("formatters: swift generic user types", "[formatters][swift]")
     const uint64_t point = rig.Address("gPairPoint");
     rig.memory.Poke(point, 1);
     rig.memory.Poke(point + 8, 0);
-    CHECK(rig.Print("gPairPoint") == "{item = {x = 1, y = 0}}");
+    CHECK(rig.Print("gPairPoint") == "{item = {x = 1, y = 0.0}}");
 
     CHECK(rig.Print("gPairBox") == "{item = Box 0x0}");
     CHECK(rig.Print("gNested") == "{item = {item = 0}}");
@@ -720,6 +724,87 @@ TEST_CASE("formatters: swift multi-payload and indirect enums", "[formatters][sw
     CHECK(rig.Expandable("gChain"));
 }
 
+TEST_CASE("formatters: swift spare-bit multi-payload enums", "[formatters][swift]")
+{
+    Rig rig("swift_formatters_x86_64.fixture");
+    // Payloads Int8 and AnyObject share the top byte as spare bits; the tag takes the two highest.
+    const uint64_t a = rig.Address("gSpareA");
+    rig.memory.Poke(a, 0x2a);
+    CHECK(rig.Print("gSpareA") == "a {42}");
+    rig.memory.Poke(a, 0x8000000000000000ULL);
+    CHECK(rig.Print("gSpareA") == "c");
+    rig.memory.Poke(a, 0xC000000000000000ULL);
+    CHECK(rig.Print("gSpareA") == "<invalid>");
+    rig.memory.Poke(a, 0x4000000000000000ULL | Heap);
+    CHECK(rig.Print("gSpareA").find("b {") == 0);
+
+    // Two class payloads: spare bits 0-2 and 56-63, the empty cases number the other bits.
+    const uint64_t b = rig.Address("gSpareB");
+    rig.memory.Poke(b, 0x8000000000000000ULL);
+    CHECK(rig.Print("gSpareB") == "r");
+    rig.memory.Poke(b, 0x8000000000000008ULL);
+    CHECK(rig.Print("gSpareB") == "s");
+    rig.memory.Poke(b, 0x8000000000000018ULL);
+    CHECK(rig.Print("gSpareB") == "u");
+    rig.memory.Poke(b, 0x8000000000000050ULL);
+    CHECK(rig.Print("gSpareB") == "<invalid>");
+    rig.memory.Poke(b, 0x4000000000000000ULL | Heap);
+    rig.memory.Poke(Heap + 16, 5);
+    const std::string second = rig.Print("gSpareB");
+    INFO(second);
+    CHECK(second.find("q {Base 0x500000") == 0);
+    CHECK(rig.Expandable("gSpareB"));
+
+    const uint64_t optional = rig.Address("gSpareOptional");
+    rig.memory.Poke(optional, 0xFF00000000000000ULL);
+    CHECK(rig.Print("gSpareOptional") == "nil");
+    rig.memory.Poke(optional, 7);
+    CHECK(rig.Print("gSpareOptional").find("some {a {7}}") == 0);
+}
+
+TEST_CASE("formatters: swift optional and tuple existentials", "[formatters][swift]")
+{
+    Rig rig("swift_formatters_x86_64.fixture");
+    const uint64_t metadata = Heap + 0x1000;
+    const uint64_t point = rig.dwarf.SwiftContext("7swiftfx5PointV");
+    REQUIRE(point != 0);
+    rig.memory.Poke(metadata, 0x200);
+    rig.memory.Poke(metadata + 8, point);
+
+    CHECK(rig.Print("gAnyOptional") == "nil");
+    CHECK(rig.Print("gNamedOptional") == "nil");
+    CHECK(rig.Print("gShape") == "nil");
+    CHECK(rig.Print("gShapeTuple") == "{0 = 0, 1 = <invalid>}");
+
+    const uint64_t tuple = rig.Address("gShapeTuple");
+    rig.memory.Poke(tuple, 9);
+    rig.memory.Poke(tuple + 8 + 0, 5);
+    rig.memory.Poke(tuple + 8 + 24, metadata);
+    CHECK(rig.Print("gShapeTuple") == "{0 = 9, 1 = Point {x = 5, y = 0.0}}");
+
+    rig.memory.Poke(rig.Address("gShape") + 24, metadata);
+    rig.memory.Poke(rig.Address("gShape"), 6);
+    CHECK(rig.Print("gShape") == "some {Point {x = 6, y = 0.0}}");
+
+    const uint64_t array = rig.Address("gShapeArray");
+    rig.memory.Poke(array, Heap);
+    rig.memory.Poke(Heap + 16, 2);
+    rig.memory.Poke(Heap + 32, 1);
+    rig.memory.Poke(Heap + 32 + 24, metadata);
+    rig.memory.Poke(Heap + 32 + 40, 2);
+    rig.memory.Poke(Heap + 32 + 40 + 24, metadata);
+    CHECK(rig.Print("gShapeArray") == "count=2 {Point {x = 1, y = 0.0}, Point {x = 2, y = 0.0}}");
+
+    rig.memory.Poke(rig.Address("gHolds") + 24, metadata);
+    const std::string holds = rig.Print("gHolds");
+    INFO(holds);
+    CHECK(holds.find("a = Point {x = 0, y = 0.0}") != std::string::npos);
+    CHECK(holds.find("d = nil") != std::string::npos);
+    CHECK(holds.find("e = {x = 0, y = 0}") != std::string::npos);
+    CHECK(rig.Print("gLabeled") == "{a = 0, b = \"\"}");
+    CHECK(rig.Print("gNestedOptional") == "some {some {0}}");
+}
+
 TEST_CASE("formatters: swift weak and unowned references", "[formatters][swift]")
 {
     Rig rig("swift_formatters_x86_64.fixture");
@@ -780,4 +865,213 @@ TEST_CASE("formatters: swift reflection survives corrupt metadata", "[formatters
             CHECK(text.size() < 4096);
         }
     }
+}
+
+TEST_CASE("formatters: swift string-like and range types", "[formatters][swift]")
+{
+    Rig rig("swift_formatters_x86_64.fixture");
+    const uint64_t substring = rig.Address("gSubstring");
+    CHECK(rig.Print("gSubstring") == "\"\"");
+    PokeSmall(rig.memory, substring + 16, "hello world");
+    rig.memory.Poke(substring, 6ULL << 16);
+    rig.memory.Poke(substring + 8, 11ULL << 16);
+    CHECK(rig.Print("gSubstring") == "\"world\"");
+    rig.memory.Poke(substring + 8, 40ULL << 16);
+    CHECK(rig.Print("gSubstring") == "\"world\"");
+    rig.memory.Poke(substring, 9ULL << 16);
+    rig.memory.Poke(substring + 8, 3ULL << 16);
+    CHECK(rig.Print("gSubstring") == "<invalid>");
+    PokeText(rig.memory, Heap + 32, "a heap string for slices");
+    rig.memory.Poke(substring + 16, 24);
+    rig.memory.Poke(substring + 24, Heap);
+    rig.memory.Poke(substring, 2ULL << 16);
+    rig.memory.Poke(substring + 8, 8ULL << 16);
+    CHECK(rig.Print("gSubstring") == "\"heap s\"");
+
+    PokeSmall(rig.memory, rig.Address("gCharacter"), "e");
+    CHECK(rig.Print("gCharacter") == "\"e\"");
+    rig.memory.Poke(rig.Address("gScalar"), 0x41, 4);
+    CHECK(rig.Print("gScalar") == "U+0041 \"A\"");
+    rig.memory.Poke(rig.Address("gScalar"), 0x0A, 4);
+    CHECK(rig.Print("gScalar") == "U+000A");
+    rig.memory.Poke(rig.Address("gScalar"), 0xE9, 4);
+    CHECK(rig.Print("gScalar") == "U+00E9 \"\xc3\xa9\"");
+    rig.memory.Poke(rig.Address("gScalar"), 0xD800, 4);
+    CHECK(rig.Print("gScalar") == "<invalid>");
+
+    const uint64_t literal = rig.Address("gStatic");
+    PokeText(rig.memory, Heap + 0x200, "static text");
+    rig.memory.Poke(literal, Heap + 0x200);
+    rig.memory.Poke(literal + 8, 11);
+    rig.memory.Poke(literal + 16, 2, 1);
+    CHECK(rig.Print("gStatic") == "\"static text\"");
+    rig.memory.Poke(literal, 0x42);
+    rig.memory.Poke(literal + 16, 1, 1);
+    CHECK(rig.Print("gStatic") == "\"B\"");
+
+    const uint64_t range = rig.Address("gRange");
+    rig.memory.Poke(range, 3);
+    rig.memory.Poke(range + 8, 9);
+    CHECK(rig.Print("gRange") == "3..<9");
+    rig.memory.Poke(rig.Address("gClosedRange"), static_cast<uint64_t>(-2));
+    rig.memory.Poke(rig.Address("gClosedRange") + 8, 4);
+    CHECK(rig.Print("gClosedRange") == "-2...4");
+    rig.memory.Poke(rig.Address("gRangeFrom"), 7);
+    CHECK(rig.Print("gRangeFrom") == "7...");
+    rig.memory.Poke(rig.Address("gRangeUpTo"), 7);
+    CHECK(rig.Print("gRangeUpTo") == "..<7");
+    rig.memory.Poke(rig.Address("gRangeThrough"), 7);
+    CHECK(rig.Print("gRangeThrough") == "...7");
+    const double half = 0.5;
+    uint64_t bits;
+    std::memcpy(&bits, &half, 8);
+    rig.memory.Poke(rig.Address("gRangeDouble") + 8, bits);
+    CHECK(rig.Print("gRangeDouble") == "0.0..<0.5");
+    CHECK(rig.Print("gRangeOptional").find("some") == 0);
+}
+
+TEST_CASE("formatters: swift slices, pointers, results and floats", "[formatters][swift]")
+{
+    Rig rig("swift_formatters_x86_64.fixture");
+    const uint64_t contiguous = rig.Address("gContiguous");
+    rig.memory.Poke(contiguous, Heap);
+    rig.memory.Poke(Heap + 16, 2);
+    rig.memory.Poke(Heap + 32, 5);
+    rig.memory.Poke(Heap + 40, 6);
+    CHECK(rig.Print("gContiguous") == "count=2 {5, 6}");
+
+    const uint64_t slice = rig.Address("gArraySlice");
+    rig.memory.Poke(slice, Heap);
+    rig.memory.Poke(slice + 8, Heap + 32);
+    rig.memory.Poke(slice + 16, 1);
+    rig.memory.Poke(slice + 24, 3ULL << 1);
+    CHECK(rig.Print("gArraySlice") == "count=2 {6, 0}");
+    CHECK(rig.Print("gArraySlice.__child_0") == "6");
+    rig.memory.Poke(slice + 24, 0);
+    CHECK(rig.Print("gArraySlice") == "<invalid>");
+    CHECK(rig.Print("gSliceOptional") == "nil");
+
+    CHECK(rig.Print("gObjectId") == "ObjectIdentifier(0x0)");
+    rig.memory.Poke(rig.Address("gObjectId"), 0x1234);
+    CHECK(rig.Print("gObjectId") == "ObjectIdentifier(0x1234)");
+    rig.memory.Poke(rig.Address("gRawPlain"), 0x1000);
+    CHECK(rig.Print("gRawPlain") == "0x1000");
+    CHECK(rig.Print("gRawPointer") == "nil");
+    rig.memory.Poke(rig.Address("gRawPointer"), 0x20);
+    CHECK(rig.Print("gRawPointer") == "some {0x20}");
+    CHECK(rig.Print("gPointer") == "nil");
+    rig.memory.Poke(rig.Address("gPointer"), Heap + 32);
+    CHECK(rig.Print("gPointer") == "some {0x500020}");
+    rig.memory.Poke(rig.Address("gPointerPlain"), Heap + 32);
+    CHECK(rig.Print("gPointerPlain") == "0x500020 {5}");
+    const uint64_t buffer = rig.Address("gBuffer");
+    CHECK(rig.Print("gBuffer") == "count=0");
+    rig.memory.Poke(buffer, Heap + 32);
+    rig.memory.Poke(buffer + 8, 2);
+    CHECK(rig.Print("gBuffer") == "count=2 {5, 6}");
+    rig.memory.Poke(buffer + 8, 1ULL << 40);
+    CHECK(rig.Print("gBuffer") == "<invalid>");
+
+    const uint64_t result = rig.Address("gResult");
+    rig.memory.Poke(result, 11);
+    CHECK(rig.Print("gResult") == "success {11}");
+    rig.memory.Poke(result + 8, 1, 1);
+    CHECK(rig.Print("gResult") == "failure");
+    rig.memory.Poke(result + 8, 2, 1);
+    CHECK(rig.Print("gResult") == "<invalid>");
+
+    const struct
+    {
+        double value;
+        const char* text;
+    } doubles[] = {{1.0, "1.0"},        {-0.0, "-0.0"},    {0.1, "0.1"},        {1e20, "1e+20"},
+                   {1.5e-7, "1.5e-07"}, {INFINITY, "inf"}, {-INFINITY, "-inf"}, {NAN, "nan"}};
+    for (const auto& one : doubles)
+    {
+        uint64_t bits;
+        std::memcpy(&bits, &one.value, 8);
+        rig.memory.Poke(rig.Address("gDouble"), bits);
+        CHECK(rig.Print("gDouble") == one.text);
+    }
+    const float single = 0.1f;
+    uint32_t single_bits;
+    std::memcpy(&single_bits, &single, 4);
+    rig.memory.Poke(rig.Address("gFloat"), single_bits, 4);
+    CHECK(rig.Print("gFloat") == "0.1");
+}
+
+TEST_CASE("formatters: swift set and dictionary entries", "[formatters][swift]")
+{
+    Rig rig("swift_formatters_x86_64.fixture");
+    // Storage: count at 16, scale at 32, keys at 48 (values at 56), occupancy bitmap after.
+    const uint64_t set = Heap;
+    const uint64_t keys = Heap + 0x100;
+    rig.memory.Poke(rig.Address("gSetInts"), set);
+    rig.memory.Poke(set + 16, 3);
+    rig.memory.Poke(set + 32, 2);
+    rig.memory.Poke(set + 48, keys);
+    rig.memory.Poke(set + 56, ~0ULL ^ 0x8);
+    rig.memory.Poke(keys, 10);
+    rig.memory.Poke(keys + 8, 20);
+    rig.memory.Poke(keys + 16, 30);
+    CHECK(rig.Print("gSetInts") == "count=3 {10, 20, 30}");
+    CHECK(rig.Print("gSetInts.__child_2") == "30");
+    CHECK(rig.Expandable("gSetInts"));
+    rig.memory.Poke(set + 56, ~0ULL ^ 0x2);
+    CHECK(rig.Print("gSetInts") == "count=3 {10, 30, 0}");
+    rig.memory.Poke(set + 32, 70);
+    CHECK(rig.Print("gSetInts") == "<invalid>");
+    rig.memory.Poke(set + 32, 1);
+    CHECK(rig.Print("gSetInts") == "<invalid>");
+
+    const uint64_t dictionary = Heap + 0x400;
+    const uint64_t key_words = Heap + 0x500;
+    const uint64_t value_words = Heap + 0x600;
+    rig.memory.Poke(rig.Address("gDictionaryStrings"), dictionary);
+    rig.memory.Poke(dictionary + 16, 2);
+    rig.memory.Poke(dictionary + 32, 2);
+    rig.memory.Poke(dictionary + 48, key_words);
+    rig.memory.Poke(dictionary + 56, value_words);
+    rig.memory.Poke(dictionary + 64, ~0ULL ^ 0x5);
+    PokeSmall(rig.memory, key_words + 16, "b");
+    PokeSmall(rig.memory, key_words + 48, "d");
+    rig.memory.Poke(value_words + 8, 7);
+    rig.memory.Poke(value_words + 24, 9);
+    CHECK(rig.Print("gDictionaryStrings") == "count=2 {\"b\": 7, \"d\": 9}");
+    CHECK(rig.Print("gDictionaryStrings.__child_1") == "9");
+    rig.memory.Poke(dictionary + 16, 5);
+    CHECK(rig.Print("gDictionaryStrings") == "<invalid>");
+    CHECK(rig.Print("gDictionary") == "count=0");
+}
+
+TEST_CASE("formatters: swift generic dynamic class", "[formatters][swift]")
+{
+    Rig rig("swift_formatters_x86_64.fixture");
+    const uint64_t holder = rig.dwarf.SwiftContext("7swiftfx6HolderC");
+    const uint64_t point = rig.dwarf.SwiftContext("7swiftfx5PointV");
+    REQUIRE(holder != 0);
+    REQUIRE(point != 0);
+    uint32_t parameters = 0;
+    uint32_t offset = 0;
+    REQUIRE(rig.dwarf.SwiftGenericShape(holder, &parameters, &offset));
+    CHECK(parameters == 1);
+
+    const uint64_t object = Heap;
+    const uint64_t metadata = Heap + 0x1000;
+    const uint64_t argument = Heap + 0x2000;
+    rig.memory.Poke(rig.Address("gBase"), object);
+    rig.memory.Poke(object, metadata);
+    const double half = 2.5;
+    uint64_t bits;
+    std::memcpy(&bits, &half, 8);
+    rig.memory.Poke(object + 16, 5);
+    rig.memory.Poke(object + 24, bits);
+    rig.memory.Poke(object + 32, 2);
+    rig.memory.Poke(metadata + 40, holder);
+    rig.memory.Poke(metadata + offset * 8ULL, argument);
+    rig.memory.Poke(argument, 0x200);
+    rig.memory.Poke(argument + 8, point);
+    CHECK(rig.Print("gBase") == "Holder 0x500000 {value = {x = 5, y = 2.5}, count = 2}");
+    rig.memory.Poke(argument, 0x1234);
+    CHECK(rig.Print("gBase") == "Base 0x500000 {id = 5}");
 }

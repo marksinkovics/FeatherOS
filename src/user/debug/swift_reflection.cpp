@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <string.h>
+#include <utility>
 
 namespace FeatherOS::Debug
 {
@@ -18,6 +19,7 @@ constexpr size_t MaximumDescriptors = 1 << 16;
 constexpr int MaximumDepth = 12;
 constexpr uint64_t MaximumObject = 1 << 16;
 constexpr size_t MaximumMangled = 512;
+constexpr size_t MaximumSpareBytes = 64;
 constexpr size_t MaximumName = 256;
 constexpr uint64_t ObjectHeader = 16;
 constexpr uint32_t KindMask = 0x1f;
@@ -25,7 +27,11 @@ constexpr uint32_t KindModule = 0;
 constexpr uint32_t KindClass = 16;
 constexpr uint32_t KindStruct = 17;
 constexpr uint32_t KindEnum = 18;
+constexpr uint32_t KindProtocol = 3;
 constexpr uint32_t GenericFlag = 0x80;
+// A class's generic context header follows its 44 fixed bytes and two relative offsets (the
+// instantiation cache and pattern); the parameter count is its first 16 bits.
+constexpr uint64_t GenericHeader = 52;
 constexpr uint64_t RecordSize = 12;
 constexpr uint64_t DescriptorSize = 16;
 constexpr char SymbolicDirect = '\x01';
@@ -121,6 +127,10 @@ uint64_t RoundUp(uint64_t value, uint64_t align)
 
 std::string Readable(const std::string& mangled)
 {
+    if (mangled.find("10Foundation") != std::string::npos)
+    {
+        return "Foundation type";
+    }
     std::string out;
     for (const char letter : mangled)
     {
@@ -230,7 +240,7 @@ std::string SwiftReflection::CoreOf(const DwarfInfo& dwarf, uint64_t context, in
     }
     uint32_t parent_raw;
     uint64_t parent;
-    if ((kind != KindClass && kind != KindStruct && kind != KindEnum) ||
+    if ((kind != KindClass && kind != KindStruct && kind != KindEnum && kind != KindProtocol) ||
         !ReadU32(dwarf, context + 4, &parent_raw) || (parent_raw & 1) != 0 ||
         !Relative(dwarf, context + 4, &parent) || parent == 0)
     {
@@ -241,7 +251,11 @@ std::string SwiftReflection::CoreOf(const DwarfInfo& dwarf, uint64_t context, in
     {
         return "";
     }
-    return outer + prefix + (kind == KindClass ? 'C' : kind == KindStruct ? 'V' : 'O');
+    return outer + prefix +
+           (kind == KindClass    ? 'C'
+            : kind == KindStruct ? 'V'
+            : kind == KindEnum   ? 'O'
+                                 : 'P');
 }
 
 void SwiftReflection::Index(const DwarfInfo& dwarf)
@@ -275,6 +289,91 @@ void SwiftReflection::Index(const DwarfInfo& dwarf)
         }
         at += DescriptorSize + static_cast<uint64_t>(members) * RecordSize;
     }
+    for (uint64_t entry = dwarf.swift_protocols_.address;
+         entry + 4 <= dwarf.swift_protocols_.address + dwarf.swift_protocols_.size &&
+         protocols_.size() < MaximumDescriptors;
+         entry += 4)
+    {
+        uint64_t context;
+        if (Relative(dwarf, entry, &context) && context != 0)
+        {
+            const std::string core = CoreOf(dwarf, context, 0);
+            if (!core.empty() && core.back() == 'P')
+            {
+                protocols_.emplace(core, context);
+            }
+        }
+    }
+    at = dwarf.swift_mpenum_.address;
+    const uint64_t mp_end = at + dwarf.swift_mpenum_.size;
+    for (size_t count = 0; count < MaximumDescriptors && at + 8 <= mp_end; ++count)
+    {
+        uint64_t name_at;
+        uint32_t head;
+        if (!Relative(dwarf, at, &name_at) || !ReadU32(dwarf, at + 4, &head) || (head >> 16) == 0)
+        {
+            break;
+        }
+        uint64_t context;
+        std::string core;
+        if (name_at != 0 && SymbolicContext(dwarf, name_at, &context))
+        {
+            core = CoreOf(dwarf, context, 0);
+        }
+        else if (name_at != 0)
+        {
+            ReadText(dwarf, name_at, &core);
+        }
+        if (!core.empty())
+        {
+            mpenums_.emplace(core, at);
+        }
+        at += 4 + static_cast<uint64_t>(head >> 16) * 4;
+    }
+}
+
+bool SwiftReflection::SpareBits(const DwarfInfo& dwarf, const std::string& core, uint64_t area,
+                                std::vector<uint8_t>* mask, bool* found)
+{
+    Index(dwarf);
+    mask->clear();
+    const auto record = mpenums_.find(core);
+    *found = record != mpenums_.end();
+    if (!*found)
+    {
+        return true;
+    }
+    uint32_t head;
+    uint32_t extent;
+    if (!ReadU32(dwarf, record->second + 4, &head))
+    {
+        return false;
+    }
+    if ((head & 1) == 0)
+    {
+        return true;
+    }
+    if (!ReadU32(dwarf, record->second + 8, &extent))
+    {
+        return false;
+    }
+    const uint32_t count = extent & 0xffff;
+    const uint32_t offset = extent >> 16;
+    if (offset + count > area || count > MaximumSpareBytes)
+    {
+        return false;
+    }
+    mask->assign(area, 0);
+    for (uint32_t index = 0; index < count; ++index)
+    {
+        const uint8_t* byte = dwarf.ImageAt(record->second + 12 + index, 1);
+        if (byte == nullptr)
+        {
+            return false;
+        }
+        (*mask)[offset + index] = *byte;
+    }
+    return true;
 }
 
 SwiftReflection::Resolved SwiftReflection::Builtin(const DwarfInfo& dwarf, const std::string& text)
@@ -424,6 +523,41 @@ SwiftReflection::Resolved SwiftReflection::Generic(const DwarfInfo& dwarf, Parse
     return resolved;
 }
 
+SwiftReflection::Resolved SwiftReflection::Opaque(const DwarfInfo& dwarf, const std::string& text,
+                                                  uint64_t size)
+{
+    Resolved resolved;
+    resolved.text = text;
+    resolved.size = size;
+    resolved.align = 8;
+    resolved.inhabitants = true;
+    if (auto found = shells_.find(text); found != shells_.end())
+    {
+        return found->second;
+    }
+    TypeInfo type;
+    type.kind = Kind::Struct;
+    type.size = size;
+    type.linkage = "$s" + text + "D";
+    resolved.id = Add(dwarf, std::move(type), &resolved.issue);
+    shells_[text] = resolved;
+    return resolved;
+}
+
+SwiftReflection::Resolved SwiftReflection::Existential(const DwarfInfo& dwarf, uint64_t protocol)
+{
+    uint32_t flags;
+    const std::string core = CoreOf(dwarf, protocol, 0);
+    if (!ReadU32(dwarf, protocol, &flags) || core.empty())
+    {
+        Resolved failed;
+        failed.issue = Invalid;
+        return failed;
+    }
+    const bool class_bound = ((flags >> 16) & 1) == 0;
+    return Opaque(dwarf, core.substr(0, core.size() - 1) + "_p", class_bound ? 16 : 40);
+}
+
 SwiftReflection::Resolved SwiftReflection::Atom(const DwarfInfo& dwarf, Parser* parser, int depth)
 {
     Resolved resolved;
@@ -443,6 +577,15 @@ SwiftReflection::Resolved SwiftReflection::Atom(const DwarfInfo& dwarf, Parser* 
         }
         const uint64_t context = parser->refs[parser->next_ref++];
         const std::string core = CoreOf(dwarf, context, 0);
+        if (!core.empty() && core.back() == 'P')
+        {
+            if (!parser->Eat('_') || !parser->Eat('p'))
+            {
+                resolved.issue = "unsupported: " + Readable(parser->text);
+                return resolved;
+            }
+            return Existential(dwarf, context);
+        }
         for (const BuiltinType& builtin : Builtins)
         {
             if (core == builtin.text)
@@ -451,6 +594,13 @@ SwiftReflection::Resolved SwiftReflection::Atom(const DwarfInfo& dwarf, Parser* 
             }
         }
         return Instance(dwarf, parser, depth, context);
+    }
+    if (first == 'y' &&
+        (parser->Peek(1) == 'p' || (parser->Peek(1) == 'X' && parser->Peek(2) == 'l')))
+    {
+        const bool any = parser->Peek(1) == 'p';
+        parser->at += any ? 2 : 3;
+        return Opaque(dwarf, any ? "yp" : "yXl", any ? 32 : 8);
     }
     if (first == 'x' || (first == 'q' && parser->Peek(1) != 'd'))
     {
@@ -642,6 +792,18 @@ SwiftReflection::Resolved SwiftReflection::Named(const DwarfInfo& dwarf, Parser*
             parser->subs.push_back(name);
             parser->at = at + length;
             continue;
+        }
+        if (letter == '_' && parser->Peek(1) == 'p' && !chain.empty())
+        {
+            parser->at += 2;
+            Index(dwarf);
+            const auto protocol = protocols_.find(chain + "P");
+            if (protocol == protocols_.end())
+            {
+                failed.issue = "unsupported: " + Readable(chain);
+                return failed;
+            }
+            return Existential(dwarf, protocol->second);
         }
         if (letter == 'C' || letter == 'V' || letter == 'O')
         {
@@ -941,9 +1103,8 @@ void SwiftReflection::LayOutEnum(const DwarfInfo& dwarf, Nominal* nominal, uint6
         nominal->self.size = (count == 1 || payload.inhabitants) ? payload.size : payload.size + 1;
         return;
     }
-    // Several payloads share the payload area. The tag goes into spare bits when every payload
-    // has some in common; only the layout that needs an extra tag byte (a payload as wide as the
-    // area with no spare bit at all) is decoded.
+    // Several payloads share the payload area. The tag goes into the spare bits every payload has
+    // in common (the swift5_mpenum record), else into an extra byte after the area.
     uint64_t area = 0;
     uint64_t align = 1;
     for (const Resolved& payload : payloads)
@@ -951,19 +1112,59 @@ void SwiftReflection::LayOutEnum(const DwarfInfo& dwarf, Nominal* nominal, uint6
         area = std::max(area, payload.size);
         align = std::max(align, payload.align);
     }
-    bool dense = false;
+    const size_t empties = count - payloads.size();
+    std::vector<uint8_t> spare;
+    bool found = false;
+    if (!SpareBits(dwarf, nominal->core, area, &spare, &found))
+    {
+        nominal->self.issue = Invalid;
+        return;
+    }
+    uint64_t spare_count = 0;
+    for (const uint8_t byte : spare)
+    {
+        spare_count += static_cast<uint64_t>(__builtin_popcount(byte));
+    }
+    const uint64_t payload_bits = area * 8 - spare_count;
+    const uint64_t case_bits = std::min<uint64_t>(payload_bits, 32);
+    uint64_t tags = payloads.size();
+    if (empties != 0)
+    {
+        tags += case_bits >= 32 ? 1 : ((empties + (1ULL << case_bits) - 1) >> case_bits);
+    }
+    uint64_t tag_bits = 0;
+    while ((1ULL << tag_bits) < tags)
+    {
+        ++tag_bits;
+    }
+    if (spare_count != 0)
+    {
+        if (spare_count < tag_bits)
+        {
+            nominal->self.issue = "unsupported: enum payload";
+            return;
+        }
+        nominal->spare = std::move(spare);
+        nominal->tag_bits = static_cast<uint8_t>(tag_bits);
+        nominal->case_bits = static_cast<uint8_t>(case_bits);
+        nominal->self.size = area;
+        nominal->self.align = align;
+        nominal->self.inhabitants = tags < (1ULL << tag_bits);
+        return;
+    }
+    bool dense = found;
     for (const Resolved& payload : payloads)
     {
         dense = dense || (payload.dense && payload.size == area);
     }
-    const size_t empties = count - payloads.size();
-    if (!dense || payloads.size() + (empties != 0 ? 1 : 0) > 255 || (empties != 0 && area < 4))
+    if (!dense || tags > 255 || (!found && empties != 0 && area < 4))
     {
         nominal->self.issue = "unsupported: enum payload";
         return;
     }
     nominal->tag_offset = static_cast<uint32_t>(area);
     nominal->tag_bytes = 1;
+    nominal->case_bits = static_cast<uint8_t>(case_bits);
     nominal->self.size = area + 1;
     nominal->self.align = align;
     nominal->self.inhabitants = true;
@@ -1087,6 +1288,9 @@ void SwiftReflection::Apply(const DwarfInfo&, const Nominal& nominal, TypeInfo* 
         type->cases = nominal.cases;
         type->swift_tag_offset = nominal.tag_offset;
         type->swift_tag_bytes = nominal.tag_bytes;
+        type->swift_spare = nominal.spare;
+        type->swift_tag_bits = nominal.tag_bits;
+        type->swift_case_bits = nominal.case_bits;
     }
     else
     {
@@ -1116,6 +1320,20 @@ bool SwiftReflection::ApplyTuple(const DwarfInfo& dwarf, const std::string& core
 
 void SwiftReflection::Complete(const DwarfInfo& dwarf, TypeInfo* type)
 {
+    if (type->kind == Kind::Struct && type->size == 0 && type->members.empty())
+    {
+        // The compiler emits the unsafe pointer types without a size.
+        const std::string& name = type->name;
+        if (name == "UnsafePointer" || name == "UnsafeMutablePointer" ||
+            name == "UnsafeRawPointer" || name == "UnsafeMutableRawPointer")
+        {
+            type->size = 8;
+        }
+        else if (name == "UnsafeBufferPointer" || name == "UnsafeMutableBufferPointer")
+        {
+            type->size = 16;
+        }
+    }
     const std::string& link = type->linkage.empty() ? type->name : type->linkage;
     if (type->kind != Kind::Struct || !type->members.empty() || link.size() < 5 ||
         link.compare(0, 2, "$s") != 0 || link.back() != 'D')
@@ -1278,9 +1496,9 @@ uint64_t SwiftReflection::DynamicClass(const DwarfInfo& dwarf, uint64_t descript
     return nominal.object;
 }
 
-uint64_t SwiftReflection::TypeOfDescriptor(const DwarfInfo& dwarf, uint64_t descriptor,
-                                           std::string* issue)
+SwiftReflection::Resolved SwiftReflection::OfDescriptor(const DwarfInfo& dwarf, uint64_t descriptor)
 {
+    Resolved none;
     static const struct
     {
         const char* core;
@@ -1296,31 +1514,79 @@ uint64_t SwiftReflection::TypeOfDescriptor(const DwarfInfo& dwarf, uint64_t desc
     uint32_t flags;
     if (!ReadU32(dwarf, descriptor, &flags))
     {
-        *issue = Invalid;
-        return 0;
+        none.issue = Invalid;
+        return none;
     }
     const std::string core = CoreOf(dwarf, descriptor, 0);
     for (const auto& scalar : scalars)
     {
         if (core == scalar.core)
         {
-            const Resolved resolved = Builtin(dwarf, scalar.text);
-            *issue = resolved.issue;
-            return resolved.id;
+            return Builtin(dwarf, scalar.text);
         }
     }
     if ((flags & GenericFlag) != 0)
     {
-        *issue = "unsupported: generic " + Readable(core);
-        return 0;
+        none.issue = "unsupported: generic " + Readable(core);
+        return none;
     }
     const Nominal& nominal = Context(dwarf, descriptor, {});
     if (!nominal.self.issue.empty() || nominal.self.id == 0)
     {
-        *issue = nominal.self.issue.empty() ? Invalid : nominal.self.issue;
+        none.issue = nominal.self.issue.empty() ? Invalid : nominal.self.issue;
+        return none;
+    }
+    return nominal.self;
+}
+
+uint64_t SwiftReflection::TypeOfDescriptor(const DwarfInfo& dwarf, uint64_t descriptor,
+                                           std::string* issue)
+{
+    const Resolved resolved = OfDescriptor(dwarf, descriptor);
+    *issue = resolved.issue;
+    return resolved.issue.empty() ? resolved.id : 0;
+}
+
+bool SwiftReflection::GenericShape(const DwarfInfo& dwarf, uint64_t descriptor,
+                                   uint32_t* parameters, uint32_t* offset)
+{
+    Index(dwarf);
+    uint32_t flags;
+    uint32_t positive;
+    uint32_t immediate;
+    uint32_t header;
+    if (descriptors_.find(descriptor) == descriptors_.end() ||
+        !ReadU32(dwarf, descriptor, &flags) || (flags & KindMask) != KindClass ||
+        (flags & GenericFlag) == 0 || !ReadU32(dwarf, descriptor + 28, &positive) ||
+        !ReadU32(dwarf, descriptor + 32, &immediate) ||
+        !ReadU32(dwarf, descriptor + GenericHeader, &header))
+    {
+        return false;
+    }
+    *parameters = header & 0xffff;
+    *offset = positive - immediate;
+    return *parameters != 0 && *parameters <= MaximumArguments && immediate <= positive;
+}
+
+uint64_t SwiftReflection::DynamicGeneric(const DwarfInfo& dwarf, uint64_t descriptor,
+                                         const std::vector<uint64_t>& arguments, std::string* name)
+{
+    std::vector<Resolved> args;
+    for (const uint64_t argument : arguments)
+    {
+        args.push_back(OfDescriptor(dwarf, argument));
+        if (!args.back().issue.empty())
+        {
+            return 0;
+        }
+    }
+    const Nominal& nominal = Context(dwarf, descriptor, args);
+    if (nominal.letter != 'C' || !nominal.self.issue.empty())
+    {
         return 0;
     }
-    return nominal.self.id;
+    *name = nominal.name;
+    return nominal.object;
 }
 
 void SwiftReflection::FillObject(const DwarfInfo& dwarf, uint64_t id, TypeInfo* type)

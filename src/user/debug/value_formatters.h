@@ -17,6 +17,9 @@ struct LibraryChild
     std::string name;
     uint64_t type = 0;
     uint64_t address = 0;
+    std::vector<uint8_t> clear;
+    // Previewed as `name: value` instead of `name = value`.
+    bool keyed = false;
 };
 
 // What a formatter says about one value. `count` rows are reachable through LibraryChildAt;
@@ -33,6 +36,8 @@ struct LibraryValue
     size_t payload_offset = 0;
     // The single element is shown after `summary` without braces (an existential's value).
     bool bare = false;
+    // Bits of the payload's bytes that belong to an enum tag and read as zero.
+    std::vector<uint8_t> clear;
     // The first fields of an object, previewed as `name = value` at the top level only.
     std::vector<LibraryChild> fields;
     bool more_fields = false;

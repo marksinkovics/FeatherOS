@@ -1,3 +1,4 @@
+import os
 import re
 import shutil
 import tempfile
@@ -43,9 +44,9 @@ BATCH_TWO = (
     '+ probeWords = {a = "x", b = "y"}   (const struct ProbePair)',
     "  probeFn = closure {fn <closure #1 in hello>, context 0x0}   "
     "(const struct $sS2iIegyd_D)",
-    "+ probeSquare = ProbeSquare {side = 6}   (const struct ProbeShape)",
+    "+ probeSquare = ProbeSquare {side = 6}   (const struct {...})",
     "+ probeBig = ProbeBig {a = 1, b = 2, c = 3, d = 4}   "
-    "(const struct ProbeShape)",
+    "(const struct {...})",
     "+ probeAny = Int 42   (const struct $sypD)",
 )
 BATCH_THREE = (
@@ -53,13 +54,28 @@ BATCH_THREE = (
     "+ probeList = node {{0 = 1, 1 = node {{0 = 2, 1 = end}}}}   "
     "(const struct ProbeList)",
 )
+BATCH_FOUR = (
+    "  probeAuto = closure {fn <implicit closure #2 in hello>, context 0x0}   "
+    "(const struct $sSiIegd_D)",
+    '  probeSub = "swift"   (const $sSs11SubSequenceaD)',
+    "  probeRange = 2..<7   (const struct {...})",
+)
+BATCH_FIVE = (
+    "+ probeSet = count=1 {5}   (const struct {...})",
+    '+ probeDict = count=1 {"k": 1}   (const struct {...})',
+    "+ probeResult = success {4}   (const struct {...})",
+)
+BATCH_SIX = (
+    '  probeChar = "z"   (const struct Character)',
+    "+ probeSlice = count=2 {20, 30}   (const struct {...})",
+)
 
 
 def _batch(*names):
     return tuple(step for name in names for step in _watch(name))
 
 
-SCRIPT = (
+SCRIPT_MAIN = (
     "wait TextArea Code --window code --timeout 600000",
     "click Button Build --window code",
     "wait Label Done --window code --timeout 900000",
@@ -90,12 +106,63 @@ SCRIPT = (
     "advance 3000",
     "dump --window code",
     *_forget(*BATCH_THREE),
+    *_batch("probeAuto", "probeSub", "probeRange"),
+    "advance 3000",
+    "dump --window code",
+    *_forget(*BATCH_FOUR),
+    *_batch("probeSet", "probeDict", "probeResult"),
+    "advance 3000",
+    "dump --window code",
+    *_forget(*BATCH_FIVE),
+    *_batch("probeChar", "probeSlice"),
+    "advance 3000",
+    "dump --window code",
+    *_forget(*BATCH_SIX),
     *_batch("probeBox", "probeBase", "probeNamed", "probeLink", "probeLeaf"),
     "advance 3000",
     "dump --window code",
     "advance 40000",
     "dump --window code",
 )
+# SWIFT_PROBE_SET=types: type probes (spare-bit enums, existentials).
+# Their rows stay, since a row with an address cannot be removed by text.
+TYPES = os.environ.get("SWIFT_PROBE_SET") == "types"
+SCRIPT_TYPES = (
+    *SCRIPT_MAIN[: SCRIPT_MAIN.index("click Tab Debug --window code") + 2],
+    *_batch(
+        "probeSpares", "probeWides", "probeThunk", "probeSoles", "probeExist"
+    ),
+    "advance 3000",
+    "dump --window code",
+    "advance 40000",
+    "dump --window code",
+)
+TYPES_SOURCE = (
+    "enum ProbeNum { case p(Bool), q(Bool), r }; "
+    "enum ProbeWide { case x(String), y(Int), z }; "
+    "enum ProbeRef { case a(Int8), b(ProbeBase), c, d }; "
+    "enum ProbeSole { case a(ProbeBase), b, c, d }; "
+    'let tN = 5; let tA: Int8 = 7; let tS = "wide text"; '
+    "struct ProbeSpares { var num = ProbeNum.q(true); "
+    "var numEmpty = ProbeNum.r; var optNum: ProbeNum? = nil; "
+    "var optSome: ProbeNum? = ProbeNum.p(false) }; "
+    "struct ProbeWides { var w1 = ProbeWide.x(tS); "
+    "var w2 = ProbeWide.y(tN); var w3 = ProbeWide.z }; "
+    "struct ProbeRefs { var r1 = ProbeRef.a(tA); "
+    "var r2 = ProbeRef.b(probeBase); var r3 = ProbeRef.c; "
+    "var r4 = ProbeRef.d }; "
+    "struct ProbeSoles { var s1 = ProbeSole.a(probeBase); "
+    "var s2 = ProbeSole.b; var s3 = ProbeSole.d }; "
+    "struct ProbeExist { var maybe: (any ProbeShape)? = ProbeSquare(); "
+    "var none: (any ProbeShape)? = nil; "
+    "var tuple: (Int, any ProbeShape) = (tN, ProbeSquare()); "
+    "var list: [any ProbeShape] = [ProbeSquare(), ProbeBig()] }; "
+    "let probeSpares = ProbeSpares(); let probeWides = ProbeWides(); "
+    "let probeRefs = ProbeRefs(); let probeSoles = ProbeSoles(); "
+    "let probeExist = ProbeExist(); "
+    'print("types a \\(tA) wide \\(tS) n \\(tN) ref \\(probeBase.id)"); '
+)
+SCRIPT = SCRIPT_TYPES if TYPES else SCRIPT_MAIN
 ERRORS = ("PATH lacks", "toolrun:", "ld.lld: error", "LLVM ERROR", "Alert ")
 
 
@@ -172,7 +239,23 @@ class CodeSwiftUi(Case):
                 "let probeLeaf = ProbeLink(up: nil); "
                 "let probeLink = ProbeLink(up: probeLeaf); "
                 "probeLink.next = probeLeaf; "
-                'print("probe pair \\(probePair.a) \\(probePair.b) '
+                "func probeAdder(_ n: Int) -> (Int) -> Int { { $0 + n } }; "
+                "func probePass<T>(_ x: T) -> T { x }; "
+                "func probeLazy(_ f: @autoclosure @escaping () -> Int) "
+                "-> () -> Int { f }; "
+                "enum ProbeFail: Error { case bad }; "
+                "let probeAuto = probeLazy(probeW + 1); "
+                "let probeThunk: (Int) -> Int = probePass(probeFn); "
+                "let probePartial = probeAdder(probeW); "
+                'let probeFull = "hello swift world"; '
+                "let probeSub = probeFull.dropFirst(6).prefix(5); "
+                "let probeRange = 2..<7; let probeSet: Set<Int> = [5]; "
+                'let probeDict: [String: Int] = ["k": 1]; '
+                "let probeResult: Result<Int, ProbeFail> = .success(4); "
+                'let probeChar: Character = "z"; '
+                "let probeSlice = probeNumbers[1...]; "
+                + (TYPES_SOURCE if TYPES else "")
+                + 'print("probe pair \\(probePair.a) \\(probePair.b) '
                 "id \\(probeBase.id) fn \\(probeFn(1)) "
                 'words \\(probeWords.a)\\(probeWords.b)"); '
                 'print("probe shapes '
@@ -245,6 +328,33 @@ class CodeSwiftUi(Case):
         last = rf"^uitest: \[{len(SCRIPT)}\] exit".encode()
         return re.search(last, clean_output, re.MULTILINE) is not None
 
+    def CheckTypes(self, text, result):
+        rows = re.findall(r'ListItem "[+ -] (probe\w+ = [^"]*)"', text)
+        for row in rows:
+            print("TYPEROW", row)
+        if len(rows) < 5:
+            return f"fewer than five type rows{result.limit_note}"
+        want = {
+            "spare-bit enums": "probeSpares = {num = q {true}, numEmpty = r, "
+            "optNum = nil, optSome = some {p {false}}}",
+            "a reference payload with empty cases": "probeSoles = {s1 = a {",
+            "a thunk closure": "probeThunk = closure {fn <partial apply "
+            "forwarder>, context 0x",
+            "existentials": "probeExist = {maybe = some "
+            "{ProbeSquare {side = 6}}, "
+            "none = nil, tuple = {0 = 5, 1 = ProbeSquare {side = 6}}, "
+            "list = count=2 {ProbeSquare {side = 6}, ProbeBig {",
+        }
+        lacking = [
+            n for n, text in want.items() if not any(text in r for r in rows)
+        ]
+        if lacking:
+            return f"the type rows lack {lacking}{result.limit_note}"
+        bad = [row for row in rows if "unsupported" in row]
+        if bad:
+            return f"unsupported type rows {bad}{result.limit_note}"
+        return None
+
     def Check(self, result):
         text = result.output
         if PANIC_MARKER in text:
@@ -259,6 +369,8 @@ class CodeSwiftUi(Case):
             or "ended by signal" in late
         ):
             return f"a user program faulted{result.limit_note}"
+        if TYPES:
+            return self.CheckTypes(text, result)
         printed = re.search(
             r"probe pair (\d+) (\d+) id (\d+) fn (\d+) words (\w)(\w)", text
         )
@@ -345,6 +457,21 @@ class CodeSwiftUi(Case):
             "a nil weak reference": (
                 rf'ListItem "[+ -] probeLeaf = ProbeLink {address} '
                 r"\{count = 4, next = nil, up = nil\}"
+            ),
+            "an implicit closure": (
+                r'ListItem "[+ -]? ?probeAuto = closure \{fn <implicit '
+                r"closure #\d+ in hello>, context 0x0\}"
+            ),
+            "a Substring": (r'ListItem "[+ -]? ?probeSub = \\?"swift\\?"   '),
+            "a Range": r'ListItem "[+ -]? ?probeRange = 2\.\.<7   ',
+            "a Set": r'ListItem "[+ -] probeSet = count=1 \{5\}   ',
+            "a Dictionary": (
+                r'ListItem "[+ -] probeDict = count=1 \{\\?"k\\?": 1\}   '
+            ),
+            "a Result": r'ListItem "[+ -] probeResult = success \{4\}   ',
+            "a Character": r'ListItem "[+ -]? ?probeChar = \\?"z\\?"   ',
+            "an ArraySlice": (
+                r'ListItem "[+ -] probeSlice = count=2 \{20, 30\}   '
             ),
             "the closure result": rf"fn {called} words",
             "the script end": rf"^uitest: \[{len(SCRIPT)}\] exit 0",
