@@ -63,6 +63,28 @@ GNU make 4.4 is about 1 MB of C, builds with the SDK C compiler, and already has
 - **E4, cheap**: "check on save" runs `clang -fsyntax-only` (or `swift-frontend -typecheck`) on the current file with the project's flags (from `compile_commands.json` if CMake or ninja produced one, `ninja -t compdb` already exists) and shows diagnostics in the gutter. A 40-line file takes 15-30 s: acceptable on save, not per keystroke.
 - **Later**: `clangd` from the LLVM build. It needs clang's tooling libraries (about 150 MB binary), roughly 300-500 MB of resident memory for a small project, and the page cap raised; revisit after the performance lane and real-hardware memory numbers. A symbol index of our own (ctags-style, written in the editor) is a smaller step toward "go to definition".
 
+## Swift diagnostics and symbol index (As built, `feat/swift-diag`)
+
+sourcekit-lsp cannot run on the device (it needs Foundation, Dispatch, SwiftPM and dlopen), so Swift language intelligence is `swift-frontend -typecheck` on save plus an own symbol index. Both are plain C++ in `src/user/swiftdiag/` (`FeatherOS::SwiftDiag`, no editor dependency); host tests are tagged `[swiftdiag]`; the QEMU case is `SWIFTDIAG_TEST=ON` (matrix 970/971, `swiftdiag_probe`).
+
+Measured on the device (x86-64, QEMU TCG on a loaded host, so the times are upper bounds), `-typecheck` with the flags of Build (`compile.rsp` minus `-c`, `-o`, `-g`):
+
+| project | time | peak pages |
+| --- | --- | --- |
+| hello-swift (full Swift, one file) | 11.3-12.6 s | 26,169-26,366 |
+| hello-ui-swift (C++ interop, toolkit module) | 409 s and 881 s on two runs | 64,123 |
+
+hello-ui-swift is slow because importing the toolkit header through C++ interop dominates, not the one source file; a check on every save of a UI project is too expensive until that import is cached (a precompiled module in `-module-cache-path` is the first thing to try). hello-swift is cheap enough to check on save. The limit of `swift-frontend` on the toolchain disk (98,304 pages) holds with 34 percent headroom for the UI project.
+
+Adapter map for the `LanguageService` of `feat/lsp-client` (all in `src/user/swiftdiag/`):
+
+- Diagnostics: `PlanFromResponseFile(compile.rsp text, project dir)` or `PlanFromSources(...)`, `SwiftChecker::Request(plan, nowMs)` on save, `Tick(nowMs)` from a timer, `TakeResult(&result)` for `SwiftCheckResult::diagnostics` (`SwiftDiagnostic`: file, line, column 1-based, severity, message, notes, fix-its); `Cancel()` on close; `ParseSwiftDiagnostics(text)` for any captured output. `DefaultCheckProcessFactory()` runs it through `Editor::ProcessRun` and the toolrun link (`/opt/dev`), so the page limit applies; a second `Request` kills a running check and restarts the 500 ms debounce.
+- Definition: `SwiftIndex::Definition(path, line, column)` (`std::vector<Symbol>`), after `SetFile(path, text)` for each project file and on each edit or save, `RemoveFile` on delete.
+- References: `SwiftIndex::References(path, line, column, includeDeclaration)`.
+- Outline: `SwiftIndex::Outline(path)` (tree) or `DocumentSymbols(path)` (flat); workspace symbols: `Search(query, limit)`; `IdentifierAt(path, line, column)` for hover text and rename prompts. Hover has no type information: use `Symbol::detail` (signature or declared type) and the diagnostics' notes.
+
+The index is a token scanner (comments, strings, raw and multi-line strings, nested comments are skipped) with no type inference: member access on a value of unknown type returns every member of that name, and both branches of `#if` are scanned.
+
 ## Stages and numbers
 
 | Stage | Content | Size | Matrix |

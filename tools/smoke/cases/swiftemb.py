@@ -109,6 +109,7 @@ class SwiftEmbedded(Case):
     full = False
     cxx = False
     user_sdk = False
+    dev_ux = False
     timeout = SHELL_TIMEOUT_SECONDS
     serial_input = True
     passed = (
@@ -163,6 +164,7 @@ class SwiftEmbedded(Case):
             else None,
             swift_cxx=self.cxx,
             user_sdk=self.user_sdk,
+            dev_ux=self.args.arch if self.dev_ux else None,
         )
 
     def Stop(self):

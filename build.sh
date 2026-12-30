@@ -89,6 +89,7 @@ _usage() {
     printf 'SWIFT_GAPS_TEST=ON compiles a full-Swift program with regex literals and no explicit _Concurrency import (async main, Task, actors, task groups) on the device and runs it.\n'
     printf 'SWIFT_TOOLKIT_DIRECT_TEST=ON compiles a Swift window program that uses the C++ toolkit classes directly (no shim) on the device and drives it under the desktop with uitest.\n'
     printf 'SWIFT_PACKAGE_TEST=ON builds a Swift library module (-emit-module, wmo) and an executable of two files (-primary-file per file) on the device, links and runs them.\n'
+    printf 'SWIFTDIAG_TEST=ON runs swiftdiag_probe on the device: swift-frontend -typecheck of the hello-swift and hello-ui-swift projects with a deliberate error, the parsed diagnostic and a go-to-definition query.\n'
     printf 'SWIFT_LIMITS_TEST=ON compiles the hello-swift sample and a five-file module at -Onone and -O on the device under the page limits of docs/limits.md (SWIFT_LIMITS_PAGES=<n> and SWIFT_LIMITS_ONLY=<name> measure peaks).\n'
     printf 'SWIFT_FULL_PROBE_TEST=ON compiles three full-Swift probe programs (actors and task groups, regex literals, property wrappers and result builders) with -O.\n'
     printf 'SWIFT_EMBEDDED_BIG_TEST=ON the same with a 130-line file (protocols, generics, arrays).\n'
@@ -1674,6 +1675,9 @@ smoke_test() {
     if _is_on "${SWIFT_LIMITS_TEST:-OFF}"; then
         smoke_args+=(--expect-swiftlimits)
     fi
+    if _is_on "${SWIFTDIAG_TEST:-OFF}"; then
+        smoke_args+=(--expect-swiftdiag)
+    fi
     if _is_on "${NINJA_TEST:-OFF}"; then
         smoke_args+=(--expect-ninja)
     fi
@@ -2157,7 +2161,8 @@ for action in "${ACTIONS[@]}"; do
                 || _is_on "${SWIFT_GAPS_TEST:-OFF}" \
                 || _is_on "${SWIFT_TOOLKIT_DIRECT_TEST:-OFF}" \
                 || _is_on "${SWIFT_PACKAGE_TEST:-OFF}" \
-                || _is_on "${SWIFT_LIMITS_TEST:-OFF}"; then
+                || _is_on "${SWIFT_LIMITS_TEST:-OFF}" \
+                || _is_on "${SWIFTDIAG_TEST:-OFF}"; then
                 lld
             fi
             if _is_on "${SWIFT_PLUGIN_TEST:-OFF}" || _is_on "${SWIFT_MACRO_DEVICE_TEST:-OFF}"; then
@@ -2175,7 +2180,8 @@ for action in "${ACTIONS[@]}"; do
                 || _is_on "${SWIFT_GAPS_TEST:-OFF}" \
                 || _is_on "${SWIFT_TOOLKIT_DIRECT_TEST:-OFF}" \
                 || _is_on "${SWIFT_PACKAGE_TEST:-OFF}" \
-                || _is_on "${SWIFT_LIMITS_TEST:-OFF}"; then
+                || _is_on "${SWIFT_LIMITS_TEST:-OFF}" \
+                || _is_on "${SWIFTDIAG_TEST:-OFF}"; then
                 clang
                 swift_frontend
             fi

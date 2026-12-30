@@ -100,6 +100,7 @@ from smoke.cases.splash import CaseFor as SplashCase
 from smoke.cases.ssh import Ssh
 from smoke.cases.storage import Storage
 from smoke.cases.storage_policy import StoragePolicy
+from smoke.cases.swiftdiag import SwiftDiag
 from smoke.cases.swiftemb import (
     SwiftEmbedded,
     SwiftEmbeddedBig,
@@ -371,6 +372,12 @@ SWITCHES = {
         "swift-frontend compiles a Swift window program that calls the "
         "toolkit's C++ classes directly on the toolchain disk, ld.lld links "
         "it, uitest drives it under the desktop",
+    ),
+    "swiftdiag": (
+        SwiftDiag,
+        "swiftdiag_probe type-checks the hello-swift and hello-ui-swift "
+        "projects with swift-frontend on the device, parses the deliberate "
+        "error and answers a go-to-definition query",
     ),
     "swiftlimits": (
         SwiftLimits,

@@ -59,6 +59,7 @@ TOGGLES = (
     "SWIFT_TOOLKIT_DIRECT_TEST",
     "SWIFT_PACKAGE_TEST",
     "SWIFT_LIMITS_TEST",
+    "SWIFTDIAG_TEST",
     "SWIFT_FULL_BIG_OPT",
     "NINJA_TEST",
     "ZLIB_TEST",
@@ -1100,6 +1101,7 @@ CASES = [
     *Both(774, "swift_package", SWIFT_PACKAGE_TEST=ON),
     # Page limits of the on-device Swift compiles, -Onone and -O.
     *Both(776, "swift_limits", SWIFT_LIMITS_TEST=ON),
+    *Both(970, "swiftdiag", SWIFTDIAG_TEST=ON),
     # An old disk tightened at its first boot (security design T27).
     *Both(884, "migration", MIGRATION_TEST=ON),
     # The Trace syscall: stop, registers, memory (debugger D0).
@@ -1418,6 +1420,8 @@ LLVM_TOOL_ACTIONS = (
     ("SWIFT_PACKAGE_TEST", "swift-frontend"),
     ("SWIFT_LIMITS_TEST", "lld"),
     ("SWIFT_LIMITS_TEST", "swift-frontend"),
+    ("SWIFTDIAG_TEST", "lld"),
+    ("SWIFTDIAG_TEST", "swift-frontend"),
     ("NINJA_TEST", "ninja"),
     ("ZLIB_TEST", "zlib"),
     ("GIT_TEST", "git"),
