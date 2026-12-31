@@ -5,6 +5,7 @@
 #   profile-report-N.txt  counters (/proc/perf, stat, diskstats, battery) before and after, wall time, fprof output
 #   profile-N.raw         the samples (fprof report file, image base in its header)
 #   profile-stacks-N.txt  the same samples as fprof-base/fprof-stack lines, for the host symbolizer
+#   profile-report-cpp.txt  three timed `c++ -g -O0 main.cpp` builds of /opt/work/hello-cpp, to compare with the Swift ones
 # N is 1 (cold) or 2 (warm). Symbolize on the host (the on-device symbolizer stops at 100k symbols):
 #   tools/profile_symbolize.py profile-stacks-1.txt build/x86_64/swift-frontend.unstripped
 PROJECT=${1:-}
@@ -90,6 +91,32 @@ run() {
 rm -rf "$CACHE"
 run 1 cold
 run 2 warm
+
+cpp_compare() {
+    dir=$WORK/hello-cpp
+    [ -f "$dir/main.cpp" ] || return 0
+    report=$WORK/profile-report-cpp.txt
+    {
+        echo "cpp compare: $(date), c++ -g -O0 main.cpp in $dir"
+        echo "=== counters before"
+        counters
+    } >"$report"
+    cd "$dir" || return 0
+    for n in 1 2 3; do
+        start=$(now)
+        c++ -g -O0 main.cpp -o "$WORK/cpp-compare.out" >"$TMPDIR/profile-err-cpp.txt" 2>&1
+        status=$?
+        echo "=== c++ run $n: $(($(now) - start))s, exit $status" >>"$report"
+        echo "c++ run $n: $(($(now) - start))s, exit $status"
+    done
+    {
+        echo "=== counters after"
+        counters
+    } >>"$report"
+    rm -f "$WORK/cpp-compare.out"
+    FILES="$FILES profile-report-cpp.txt"
+}
+cpp_compare
 
 copy_files() {
     # shellcheck disable=SC2013

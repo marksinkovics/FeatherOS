@@ -28,6 +28,7 @@
 # every entry. SCREEN=WxH|auto (default 1920x1080) is the desktop entry's screen; auto leaves it to
 # Limine. LIMINE_DEFAULT_ENTRY=1|2 (default 1) is the entry the menu starts with.
 # SCALE=100|125|150|200 (default 100): a value above 100 adds /etc/session to the initramfs.
+# DEV_STICK=1 first relinks swift-frontend, ld.lld and the llvm tools against the current libc (RELINK_TOOLS=0 skips).
 # PROBE=<ip>:<port> needs a PROBE_BUILD=ON build (build/x86_64-probe, the default then) and adds
 # /system/probe.conf with that address and a new secret, also written to build/probe/secret for
 # tools/probe_server.py. The probe runs what that server sends as administrator: reformat the stick
@@ -277,6 +278,12 @@ if [ "$TOOLS_MIB" -ne 0 ]; then
         for sample in "$SCRIPT_DIR"/usb_projects/hello-*; do
             cp -R "$sample" "$dev_staging/share/samples/"
         done
+        # These link our libc statically, so a libc change reaches the stick only through a relink.
+        if [ "${RELINK_TOOLS:-1}" = 1 ] && [ -z "${PROBE:-}" ]; then
+            for action in swift-frontend lld llvm-tools; do
+                env -u SCREEN -u SCALE "$ROOT_DIR/build.sh" --arch x86_64 "$action" >/dev/null || die "relinking $action failed (RELINK_TOOLS=0 skips it)"
+            done
+        fi
         for program in make ninja cmake git swift-frontend; do
             [ -f "$BUILD_DIR/$program" ] || die "DEV_STICK needs $BUILD_DIR/$program (./build.sh --arch x86_64 $program)"
             tools_args+=(--program "$BUILD_DIR/$program")
