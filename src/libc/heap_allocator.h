@@ -7,10 +7,11 @@
 namespace FeatherOS::LibC
 {
 
-// A first-fit allocator over memory obtained from Grow (ExtendHeap in programs). Every block
-// starts with a 16-byte header, so payloads keep the 16-byte alignment malloc promises. Free
-// blocks form a list sorted by address, which lets free merge a block with free neighbors on
-// either side.
+// A segregated-fit allocator over memory obtained from Grow (ExtendHeap in programs). Every
+// block starts with a 16-byte header, so payloads keep the 16-byte alignment malloc promises.
+// Free blocks sit in size-class bins, and each header records the free block before it, so
+// free merges with both neighbors and every operation takes constant time apart from the scan
+// of one bin.
 class HeapAllocator
 {
 public:
@@ -54,35 +55,48 @@ public:
     size_t FreeBlockCount() const;
 
 private:
-    // In a used block only size and magic are in use: next overlaps the first payload bytes.
+    // In a used block only the first three fields are in use: next and previous overlap the
+    // first payload bytes. prev_units is the size, in Alignment units, of the free block right
+    // before this one, or 0 if that block is used; it lets a free merge backward without a walk.
     struct Block
     {
         size_t size;
-        uint64_t magic;
+        uint32_t magic;
+        uint32_t prev_units;
         Block* next;
+        Block* previous;
     };
 
     static constexpr size_t HeaderSize = 16;
-    // A free block must hold its header and the list pointer.
+    // A free block must hold its header and both list pointers.
     static constexpr size_t MinimumBlockSize = 32;
     // Distinct values catch frees of pointers that never came from malloc, and double frees.
-    static constexpr uint64_t UsedMagic = 0x4645415448455255;
-    static constexpr uint64_t FreeMagic = 0x4645415448455246;
+    static constexpr uint32_t UsedMagic = 0x44455355;
+    static constexpr uint32_t FreeMagic = 0x45455246;
     // A header-only block that is never freed ends each region, so the block before it never
     // mistakes memory past the region for a neighbor.
     static constexpr size_t EndMarkerSize = HeaderSize;
+    // Exact bins for blocks below SmallLimit units, then four bins per power of two.
+    static constexpr size_t SmallLimit = 64;
+    static constexpr size_t BinCount = (SmallLimit - 2) + 4 * 26;
+    static constexpr size_t BitmapWords = (BinCount + 63) / 64;
 
-    static_assert(sizeof(Block) <= MinimumBlockSize, "a free block must fit its list pointer");
+    static_assert(sizeof(Block) <= MinimumBlockSize, "a free block must fit its list pointers");
     static size_t BlockSize(size_t size);
     static void* Payload(Block* block);
     static void CopyBytes(void* destination, const void* source, size_t count);
     static Block* BlockOf(void* pointer);
+    static size_t BinIndex(size_t size);
+    static Block* After(Block* block);
     // Splits off the tail of block beyond needed as a free block, if the tail is big enough.
     void Split(Block* block, size_t needed);
 
     Block* TakeFreeBlock(size_t needed);
-    bool Remove(Block* target);
-    static bool Adjacent(const Block* first, const Block* second);
+    // Unlinks a free block from its bin and marks it used.
+    void Remove(Block* target);
+    void AddToBin(Block* block);
+    void UnlinkFromBin(Block* block);
+    // Marks block free and merges it with free neighbors on both sides.
     void Insert(Block* block);
     // The free block that ends where the last region's end marker starts, if there is one.
     Block* TailFreeBlock() const;
@@ -96,7 +110,8 @@ private:
     Grow grow;
     Shrink shrink;
     void* context;
-    Block* free_list;
+    Block* bins[BinCount];
+    uint64_t bitmap[BitmapWords];
     Block* last_marker;
     // Bytes obtained from Grow and not given back.
     size_t grown;

@@ -2,10 +2,13 @@
 
 #include "libc/heap_allocator.h"
 
+#include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <map>
 #include <memory>
+#include <random>
 #include <vector>
 
 namespace
@@ -439,4 +442,90 @@ TEST_CASE("random allocations survive the heap shrinking under them")
     RunRandomAllocations(heap, 60000);
     REQUIRE(heap.arena->shrink_calls > 0);
     REQUIRE(heap.arena->used <= 1024 * 1024);
+}
+
+TEST_CASE("freeing many small blocks in any order stays fast and merges everything back")
+{
+    constexpr size_t Count = 200000;
+    for (const int order : {0, 1, 2})
+    {
+        Heap heap(true);
+        std::vector<void*> blocks;
+        blocks.reserve(Count);
+        for (size_t index = 0; index < Count; ++index)
+        {
+            void* block = heap.allocator.Allocate(16 + (index * 37) % 200);
+            REQUIRE(block != nullptr);
+            blocks.push_back(block);
+        }
+        if (order == 1)
+        {
+            std::reverse(blocks.begin(), blocks.end());
+        }
+        else if (order == 2)
+        {
+            std::mt19937 random(7);
+            std::shuffle(blocks.begin(), blocks.end(), random);
+        }
+        const auto start = std::chrono::steady_clock::now();
+        for (void* block : blocks)
+        {
+            REQUIRE(heap.allocator.Free(block));
+        }
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+        REQUIRE(elapsed < std::chrono::seconds(5));
+        REQUIRE(heap.allocator.FreeBlockCount() == 1);
+    }
+}
+
+TEST_CASE("mixed allocate, resize and free keep contents and merge back")
+{
+    Heap heap;
+    std::mt19937 random(11);
+    std::vector<std::pair<uint8_t*, size_t>> live;
+    for (int step = 0; step < 60000; ++step)
+    {
+        const unsigned action = random() % 4;
+        if (action < 2 || live.empty())
+        {
+            const size_t size = 1 + random() % 3000;
+            auto* block = static_cast<uint8_t*>(heap.allocator.Allocate(size));
+            REQUIRE(block != nullptr);
+            std::memset(block, static_cast<int>(size & 0xff), size);
+            live.emplace_back(block, size);
+        }
+        else
+        {
+            const size_t pick = random() % live.size();
+            auto [block, size] = live[pick];
+            if (action == 2)
+            {
+                const size_t grown = 1 + random() % 4000;
+                bool invalid = false;
+                auto* moved = static_cast<uint8_t*>(heap.allocator.Resize(block, grown, &invalid));
+                REQUIRE(moved != nullptr);
+                for (size_t index = 0; index < std::min(size, grown); ++index)
+                {
+                    REQUIRE(moved[index] == (size & 0xff));
+                }
+                std::memset(moved, static_cast<int>(grown & 0xff), grown);
+                live[pick] = {moved, grown};
+            }
+            else
+            {
+                REQUIRE(heap.allocator.Free(block));
+                live[pick] = live.back();
+                live.pop_back();
+            }
+        }
+    }
+    for (auto& [block, size] : live)
+    {
+        for (size_t index = 0; index < size; ++index)
+        {
+            REQUIRE(block[index] == (size & 0xff));
+        }
+        REQUIRE(heap.allocator.Free(block));
+    }
+    REQUIRE(heap.allocator.FreeBlockCount() == 1);
 }

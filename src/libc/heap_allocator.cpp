@@ -11,7 +11,14 @@ void HeapAllocator::Initialize(Grow grow_function, void* grow_context, Shrink sh
     grow = grow_function;
     shrink = shrink_function;
     context = grow_context;
-    free_list = nullptr;
+    for (Block*& bin : bins)
+    {
+        bin = nullptr;
+    }
+    for (uint64_t& word : bitmap)
+    {
+        word = 0;
+    }
     last_marker = nullptr;
     grown = 0;
     step = GrowthStep;
@@ -74,6 +81,7 @@ void* HeapAllocator::AllocateAligned(size_t size, size_t alignment)
         auto* moved = reinterpret_cast<Block*>(aligned - HeaderSize);
         moved->size = block->size - gap;
         moved->magic = UsedMagic;
+        moved->prev_units = 0;
         block->size = gap;
         Insert(block);
         block = moved;
@@ -115,11 +123,13 @@ void* HeapAllocator::Resize(void* pointer, size_t size, bool* invalid)
         return pointer;
     }
     // Absorb the free block that follows, if it is adjacent and large enough.
-    Block* next = reinterpret_cast<Block*>(reinterpret_cast<uint8_t*>(block) + block->size);
-    if (next->magic == FreeMagic && block->size + next->size >= needed && Remove(next))
+    Block* next = After(block);
+    if (next->magic == FreeMagic && block->size + next->size >= needed)
     {
+        Remove(next);
         next->magic = 0;
         block->size += next->size;
+        After(block)->prev_units = 0;
         Split(block, needed);
         return pointer;
     }
@@ -143,9 +153,12 @@ size_t HeapAllocator::UsableSize(void* pointer)
 size_t HeapAllocator::FreeBytes() const
 {
     size_t total = 0;
-    for (const Block* block = free_list; block != nullptr; block = block->next)
+    for (const Block* head : bins)
     {
-        total += block->size;
+        for (const Block* block = head; block != nullptr; block = block->next)
+        {
+            total += block->size;
+        }
     }
     return total;
 }
@@ -153,9 +166,12 @@ size_t HeapAllocator::FreeBytes() const
 size_t HeapAllocator::FreeBlockCount() const
 {
     size_t count = 0;
-    for (const Block* block = free_list; block != nullptr; block = block->next)
+    for (const Block* head : bins)
     {
-        ++count;
+        for (const Block* block = head; block != nullptr; block = block->next)
+        {
+            ++count;
+        }
     }
     return count;
 }
@@ -196,6 +212,26 @@ HeapAllocator::Block* HeapAllocator::BlockOf(void* pointer)
     return block->magic == UsedMagic ? block : nullptr;
 }
 
+HeapAllocator::Block* HeapAllocator::After(Block* block)
+{
+    return reinterpret_cast<Block*>(reinterpret_cast<uint8_t*>(block) + block->size);
+}
+
+size_t HeapAllocator::BinIndex(size_t size)
+{
+    size_t units = size / Alignment;
+    if (units > UINT32_MAX)
+    {
+        units = UINT32_MAX;
+    }
+    if (units < SmallLimit)
+    {
+        return units - 2;
+    }
+    const size_t top = 63 - static_cast<size_t>(__builtin_clzll(units));
+    return (SmallLimit - 2) + (top - 6) * 4 + ((units >> (top - 2)) & 3);
+}
+
 void HeapAllocator::Split(Block* block, size_t needed)
 {
     if (block->size - needed < MinimumBlockSize)
@@ -205,90 +241,117 @@ void HeapAllocator::Split(Block* block, size_t needed)
     auto* tail = reinterpret_cast<Block*>(reinterpret_cast<uint8_t*>(block) + needed);
     tail->size = block->size - needed;
     tail->magic = UsedMagic;
+    tail->prev_units = 0;
     block->size = needed;
     Insert(tail);
 }
 
+void HeapAllocator::AddToBin(Block* block)
+{
+    const size_t index = BinIndex(block->size);
+    block->previous = nullptr;
+    block->next = bins[index];
+    if (block->next != nullptr)
+    {
+        block->next->previous = block;
+    }
+    bins[index] = block;
+    bitmap[index / 64] |= uint64_t{1} << (index % 64);
+}
+
+void HeapAllocator::UnlinkFromBin(Block* block)
+{
+    if (block->previous != nullptr)
+    {
+        block->previous->next = block->next;
+    }
+    else
+    {
+        const size_t index = BinIndex(block->size);
+        bins[index] = block->next;
+        if (block->next == nullptr)
+        {
+            bitmap[index / 64] &= ~(uint64_t{1} << (index % 64));
+        }
+    }
+    if (block->next != nullptr)
+    {
+        block->next->previous = block->previous;
+    }
+}
+
+void HeapAllocator::Remove(Block* target)
+{
+    UnlinkFromBin(target);
+    target->magic = UsedMagic;
+}
+
 HeapAllocator::Block* HeapAllocator::TakeFreeBlock(size_t needed)
 {
-    Block** link = &free_list;
-    for (Block* block = free_list; block != nullptr; link = &block->next, block = block->next)
+    const size_t first = BinIndex(needed);
+    Block* block = nullptr;
+    // Blocks in the first bin may be smaller than needed; every later bin holds only larger ones.
+    for (Block* candidate = bins[first]; candidate != nullptr; candidate = candidate->next)
     {
-        if (block->size < needed)
+        if (candidate->size >= needed)
         {
-            continue;
-        }
-        *link = block->next;
-        block->magic = UsedMagic;
-        Split(block, needed);
-        return block;
-    }
-    return nullptr;
-}
-
-bool HeapAllocator::Remove(Block* target)
-{
-    for (Block** link = &free_list; *link != nullptr; link = &(*link)->next)
-    {
-        if (*link == target)
-        {
-            *link = target->next;
-            target->magic = UsedMagic;
-            return true;
+            block = candidate;
+            break;
         }
     }
-    return false;
-}
-
-bool HeapAllocator::Adjacent(const Block* first, const Block* second)
-{
-    return reinterpret_cast<const uint8_t*>(first) + first->size ==
-           reinterpret_cast<const uint8_t*>(second);
+    for (size_t word = (first + 1) / 64; block == nullptr && word < BitmapWords; ++word)
+    {
+        uint64_t bits = bitmap[word];
+        if (word == (first + 1) / 64 && (first + 1) % 64 != 0)
+        {
+            bits &= ~uint64_t{0} << ((first + 1) % 64);
+        }
+        if (bits != 0)
+        {
+            block = bins[word * 64 + static_cast<size_t>(__builtin_ctzll(bits))];
+        }
+    }
+    if (block == nullptr)
+    {
+        return nullptr;
+    }
+    Remove(block);
+    After(block)->prev_units = 0;
+    Split(block, needed);
+    return block;
 }
 
 void HeapAllocator::Insert(Block* block)
 {
-    block->magic = FreeMagic;
-    Block* previous = nullptr;
-    Block* next = free_list;
-    while (next != nullptr && next < block)
+    Block* next = After(block);
+    if (next->magic == FreeMagic)
     {
-        previous = next;
-        next = next->next;
-    }
-    block->next = next;
-    if (next != nullptr && Adjacent(block, next))
-    {
+        UnlinkFromBin(next);
         block->size += next->size;
-        block->next = next->next;
         next->magic = 0;
     }
-    if (previous != nullptr && Adjacent(previous, block))
+    if (block->prev_units != 0)
     {
+        auto* previous = reinterpret_cast<Block*>(
+            reinterpret_cast<uint8_t*>(block) - static_cast<size_t>(block->prev_units) * Alignment);
+        UnlinkFromBin(previous);
         previous->size += block->size;
-        previous->next = block->next;
         block->magic = 0;
-        return;
+        block = previous;
     }
-    if (previous == nullptr)
-    {
-        free_list = block;
-    }
-    else
-    {
-        previous->next = block;
-    }
+    block->magic = FreeMagic;
+    After(block)->prev_units = static_cast<uint32_t>(block->size / Alignment);
+    AddToBin(block);
 }
 
 HeapAllocator::Block* HeapAllocator::TailFreeBlock() const
 {
-    Block* last = free_list;
-    while (last != nullptr && last->next != nullptr)
+    if (last_marker == nullptr || last_marker->prev_units == 0)
     {
-        last = last->next;
+        return nullptr;
     }
-    return last != nullptr && last_marker != nullptr && Adjacent(last, last_marker) ? last
-                                                                                    : nullptr;
+    return reinterpret_cast<Block*>(reinterpret_cast<uint8_t*>(last_marker) -
+                                    static_cast<size_t>(last_marker->prev_units) * Alignment);
 }
 
 size_t HeapAllocator::TailFreeBytes() const
@@ -312,12 +375,15 @@ void HeapAllocator::ReleaseTail()
     {
         return;
     }
+    UnlinkFromBin(tail);
     tail->size -= release;
     grown -= release;
-    auto* marker = reinterpret_cast<Block*>(reinterpret_cast<uint8_t*>(tail) + tail->size);
+    auto* marker = After(tail);
     marker->size = EndMarkerSize;
     marker->magic = UsedMagic;
+    marker->prev_units = static_cast<uint32_t>(tail->size / Alignment);
     last_marker = marker;
+    AddToBin(tail);
 }
 
 bool HeapAllocator::Extend(size_t needed)
@@ -343,9 +409,11 @@ bool HeapAllocator::Extend(size_t needed)
     }
     auto* region = reinterpret_cast<Block*>(memory);
     region->size = bytes - EndMarkerSize;
+    region->prev_units = 0;
     auto* marker = reinterpret_cast<Block*>(memory + region->size);
     marker->size = EndMarkerSize;
     marker->magic = UsedMagic;
+    marker->prev_units = 0;
     if (last_marker != nullptr && reinterpret_cast<uint8_t*>(last_marker) + EndMarkerSize == memory)
     {
         region = last_marker;
