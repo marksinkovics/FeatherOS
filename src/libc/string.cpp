@@ -7,6 +7,10 @@
 #include <string.h>
 #include <strings.h>
 
+#if defined(__x86_64__)
+#include <emmintrin.h>
+#endif
+
 // With optimization, GCC turns the loops in memset and memcpy back into calls to themselves unless
 // loop distribution into library calls is off.
 #if defined(__GNUC__) && !defined(__clang__)
@@ -65,6 +69,25 @@ void* memset(void* destination, int value, size_t count)
     auto* to = static_cast<unsigned char*>(destination);
     const auto byte = static_cast<unsigned char>(value);
     size_t index = 0;
+#if defined(__x86_64__)
+    if (count >= 16)
+    {
+        const __m128i pattern = _mm_set1_epi8(static_cast<char>(byte));
+        for (; index + 64 <= count; index += 64)
+        {
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(to + index), pattern);
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(to + index + 16), pattern);
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(to + index + 32), pattern);
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(to + index + 48), pattern);
+        }
+        for (; index + 16 <= count; index += 16)
+        {
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(to + index), pattern);
+        }
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(to + count - 16), pattern);
+        return destination;
+    }
+#endif
     while (index < count && (reinterpret_cast<uintptr_t>(to + index) & 7) != 0)
     {
         to[index++] = byte;
@@ -122,11 +145,53 @@ void* memchr(const void* bytes, int value, size_t count)
 size_t strlen(const char* text)
 {
     size_t length = 0;
+#if defined(__x86_64__)
+    // Aligned 16-byte reads never cross a page, so they cannot fault past the terminator.
+    while ((reinterpret_cast<uintptr_t>(text + length) & 15) != 0)
+    {
+        if (text[length] == '\0')
+        {
+            return length;
+        }
+        ++length;
+    }
+    const __m128i zero = _mm_setzero_si128();
+    for (;; length += 16)
+    {
+        const __m128i chunk = _mm_load_si128(reinterpret_cast<const __m128i*>(text + length));
+        const int mask = _mm_movemask_epi8(_mm_cmpeq_epi8(chunk, zero));
+        if (mask != 0)
+        {
+            return length + static_cast<size_t>(__builtin_ctz(static_cast<unsigned>(mask)));
+        }
+    }
+#else
+    while ((reinterpret_cast<uintptr_t>(text + length) & 7) != 0)
+    {
+        if (text[length] == '\0')
+        {
+            return length;
+        }
+        ++length;
+    }
+    // An aligned 8-byte read never crosses a page, so it cannot fault past the terminator.
+    typedef uint64_t Aliased __attribute__((may_alias));
+    constexpr uint64_t Ones = 0x0101010101010101ULL;
+    constexpr uint64_t Highs = 0x8080808080808080ULL;
+    for (;; length += 8)
+    {
+        const uint64_t word = *reinterpret_cast<const Aliased*>(text + length);
+        if (((word - Ones) & ~word & Highs) != 0)
+        {
+            break;
+        }
+    }
     while (text[length] != '\0')
     {
         ++length;
     }
     return length;
+#endif
 }
 
 size_t strnlen(const char* text, size_t maximum)

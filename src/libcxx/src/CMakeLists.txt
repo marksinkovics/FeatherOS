@@ -27,7 +27,8 @@ add_library(featheros_cxx STATIC
     thread.cpp
     tree.cpp
 )
-target_compile_options(featheros_cxx PRIVATE ${FEATHEROS_USER_FLAGS} -fasynchronous-unwind-tables)
+target_compile_options(featheros_cxx PRIVATE ${FEATHEROS_USER_FLAGS} ${FEATHEROS_LIBRARY_OPTIMIZATION}
+    -fasynchronous-unwind-tables)
 # The stream classes are polymorphic: their typeinfo must exist for programs built with -frtti.
 set_source_files_properties(iostream.cpp system_error.cpp PROPERTIES COMPILE_OPTIONS -frtti)
 target_include_directories(featheros_cxx PRIVATE ${PROJECT_SOURCE_DIR}/src)

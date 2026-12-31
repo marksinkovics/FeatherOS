@@ -22,11 +22,16 @@ public:
     using Shrink = bool (*)(void* end, size_t bytes, void* context);
     static constexpr size_t Alignment = 16;
     // Requests the heap in steps of at least this much, so small allocations rarely need a
-    // syscall.
+    // syscall. A heap that has grown steps by a quarter of its size, up to MaximumGrowthStep.
     static constexpr size_t GrowthStep = 64 * 1024;
+    static constexpr size_t MaximumGrowthStep = 4 * 1024 * 1024;
+    // Heaps below this size keep the plain step and release policy.
+    static constexpr size_t LargeHeap = 2 * 1024 * 1024;
     // When the free block at the end of the heap reaches this size, it is cut back to
     // ReleaseCushion and the rest is returned, in whole growth steps. The cushion keeps a
-    // program that frees and allocates in a loop from making a syscall each time.
+    // program that frees and allocates in a loop from making a syscall each time. The
+    // threshold is a minimum: with a larger step, the end must hold more than a step plus the
+    // cushion, so memory grown for one allocation does not go back when it is freed.
     static constexpr size_t ReleaseThreshold = 256 * 1024;
     static constexpr size_t ReleaseCushion = GrowthStep;
 
@@ -87,11 +92,16 @@ private:
     void ReleaseTail();
 
     bool Extend(size_t needed);
+    size_t CurrentStep() const;
     Grow grow;
     Shrink shrink;
     void* context;
     Block* free_list;
     Block* last_marker;
+    // Bytes obtained from Grow and not given back.
+    size_t grown;
+    // The largest growth step so far.
+    size_t step;
 };
 
 } // namespace FeatherOS::LibC

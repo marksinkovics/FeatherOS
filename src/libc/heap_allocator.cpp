@@ -13,6 +13,8 @@ void HeapAllocator::Initialize(Grow grow_function, void* grow_context, Shrink sh
     context = grow_context;
     free_list = nullptr;
     last_marker = nullptr;
+    grown = 0;
+    step = GrowthStep;
 }
 
 void* HeapAllocator::Allocate(size_t size)
@@ -298,7 +300,9 @@ size_t HeapAllocator::TailFreeBytes() const
 void HeapAllocator::ReleaseTail()
 {
     Block* tail = TailFreeBlock();
-    if (shrink == nullptr || tail == nullptr || tail->size < ReleaseThreshold)
+    const size_t threshold =
+        step + ReleaseCushion > ReleaseThreshold ? step + ReleaseCushion : ReleaseThreshold;
+    if (shrink == nullptr || tail == nullptr || tail->size < threshold)
     {
         return;
     }
@@ -309,6 +313,7 @@ void HeapAllocator::ReleaseTail()
         return;
     }
     tail->size -= release;
+    grown -= release;
     auto* marker = reinterpret_cast<Block*>(reinterpret_cast<uint8_t*>(tail) + tail->size);
     marker->size = EndMarkerSize;
     marker->magic = UsedMagic;
@@ -321,6 +326,16 @@ bool HeapAllocator::Extend(size_t needed)
     // of the free block.
     size_t bytes = needed + EndMarkerSize;
     bytes = bytes < GrowthStep ? GrowthStep : (bytes + GrowthStep - 1) & ~(GrowthStep - 1);
+    // The step never shrinks with the heap: a heap that went back to a smaller size would
+    // otherwise release its cushion again at the next free.
+    if (CurrentStep() > step)
+    {
+        step = CurrentStep();
+    }
+    if (bytes < step)
+    {
+        bytes = step;
+    }
     auto* memory = static_cast<uint8_t*>(grow == nullptr ? nullptr : grow(bytes, context));
     if (memory == nullptr || reinterpret_cast<uintptr_t>(memory) % Alignment != 0)
     {
@@ -337,8 +352,23 @@ bool HeapAllocator::Extend(size_t needed)
         region->size = bytes;
     }
     last_marker = marker;
+    grown += bytes;
     Insert(region);
     return true;
+}
+
+size_t HeapAllocator::CurrentStep() const
+{
+    if (grown < LargeHeap)
+    {
+        return GrowthStep;
+    }
+    size_t wanted = (grown / 4) & ~(GrowthStep - 1);
+    if (wanted > MaximumGrowthStep)
+    {
+        wanted = MaximumGrowthStep;
+    }
+    return wanted < GrowthStep ? GrowthStep : wanted;
 }
 
 } // namespace FeatherOS::LibC

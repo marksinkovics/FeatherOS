@@ -100,8 +100,13 @@ add_library(featheros_crt0 OBJECT start.cpp)
 set_source_files_properties(exit.cpp heap_sort.cpp pthread.cpp stdlib.cpp thread_keys.cpp
     PROPERTIES COMPILE_OPTIONS -fasynchronous-unwind-tables)
 
+# The C library is optimised in every build type: a debug build of a program still runs memcpy,
+# malloc and printf for the whole run. -g stays, and frame pointers stay so fdb and fprof can walk
+# through libc frames.
+set(FEATHEROS_LIBRARY_OPTIMIZATION -O2 -g -fno-omit-frame-pointer)
+
 foreach (target featheros_c featheros_crt0)
-    target_compile_options(${target} PRIVATE ${FEATHEROS_USER_FLAGS})
+    target_compile_options(${target} PRIVATE ${FEATHEROS_USER_FLAGS} ${FEATHEROS_LIBRARY_OPTIMIZATION})
     target_include_directories(${target} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
     target_include_directories(${target} PRIVATE ${PROJECT_SOURCE_DIR}/src)
     target_link_libraries(${target} PUBLIC featheros_cxx_headers)

@@ -19,22 +19,23 @@ constinit FeatherOS::LibC::Lock heap_lock;
 HeapAllocator allocator GUARDED_BY(heap_lock);
 bool initialized GUARDED_BY(heap_lock) = false;
 
-// Grows the program break, first padding it to the allocator's alignment.
+// The break stays 16-byte aligned once the first call has padded it, since every step is a
+// multiple of 64 KiB, so one syscall is enough unless a program moved it by an odd amount.
 void* GrowHeap(size_t bytes, void*)
 {
-    const uint64_t current = FeatherOS::User::ExtendHeap(0);
-    if (FeatherOS::User::IsSyscallError(current))
-    {
-        return nullptr;
-    }
-    const uint64_t padding =
-        (HeapAllocator::Alignment - current % HeapAllocator::Alignment) % HeapAllocator::Alignment;
-    if (bytes > SIZE_MAX - padding)
-    {
-        return nullptr;
-    }
-    const uint64_t previous = FeatherOS::User::ExtendHeap(padding + bytes);
+    const uint64_t previous = FeatherOS::User::ExtendHeap(bytes);
     if (FeatherOS::User::IsSyscallError(previous))
+    {
+        return nullptr;
+    }
+    const uint64_t misalignment = previous % HeapAllocator::Alignment;
+    if (misalignment == 0)
+    {
+        return reinterpret_cast<void*>(previous);
+    }
+    const uint64_t padding = HeapAllocator::Alignment - misalignment;
+    const uint64_t extra = FeatherOS::User::ExtendHeap(padding);
+    if (FeatherOS::User::IsSyscallError(extra) || extra != previous + bytes)
     {
         return nullptr;
     }

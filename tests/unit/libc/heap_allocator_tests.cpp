@@ -17,7 +17,7 @@ using FeatherOS::LibC::HeapAllocator;
 // before each new region so that regions are not contiguous.
 struct Arena
 {
-    static constexpr size_t Capacity = 4 * 1024 * 1024;
+    static constexpr size_t Capacity = 32 * 1024 * 1024;
     alignas(16) uint8_t bytes[Capacity];
     size_t used = 0;
     size_t limit = Capacity;
@@ -232,6 +232,32 @@ TEST_CASE("the heap grows by as much as a large request needs")
     REQUIRE(heap.allocator.Free(large));
 }
 
+TEST_CASE("a heap that has grown asks for bigger steps, up to a cap")
+{
+    Heap heap;
+    std::vector<void*> blocks;
+    size_t previous = 0;
+    size_t largest_step = 0;
+    for (int index = 0; index < 400; ++index)
+    {
+        blocks.push_back(heap.allocator.Allocate(60 * 1024));
+        REQUIRE(blocks.back() != nullptr);
+        if (heap.arena->used != previous)
+        {
+            const size_t step = heap.arena->used - previous;
+            largest_step = step > largest_step ? step : largest_step;
+            previous = heap.arena->used;
+        }
+    }
+    REQUIRE(largest_step > 4 * HeapAllocator::GrowthStep);
+    REQUIRE(largest_step <= HeapAllocator::MaximumGrowthStep);
+    for (void* block : blocks)
+    {
+        REQUIRE(heap.allocator.Free(block));
+    }
+    REQUIRE(heap.allocator.FreeBlockCount() == 1);
+}
+
 TEST_CASE("growth only adds what the free block at the end of the heap lacks")
 {
     Heap heap;
@@ -412,5 +438,5 @@ TEST_CASE("random allocations survive the heap shrinking under them")
     Heap heap(true);
     RunRandomAllocations(heap, 60000);
     REQUIRE(heap.arena->shrink_calls > 0);
-    REQUIRE(heap.arena->used <= HeapAllocator::ReleaseThreshold + HeapAllocator::GrowthStep);
+    REQUIRE(heap.arena->used <= 1024 * 1024);
 }
