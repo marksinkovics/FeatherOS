@@ -1,5 +1,5 @@
 #!/bin/sh
-# usage: profile [project dir] [pages]   (default /opt/work/hello-ui-swift, 65536 pages)
+# usage: profile [project dir] [pages]   (default /opt/work/hello-ui-swift, 98304 pages)
 # Runs the project's swift-frontend compile twice under `fprof record --stacks`: cold (module cache emptied), then warm.
 # Files written to /opt/work and copied to logs/ on the FEATHERLOG partition:
 #   profile-report-N.txt  counters (/proc/perf, stat, diskstats, battery) before and after, wall time, fprof output
@@ -8,7 +8,7 @@
 # N is 1 (cold) or 2 (warm). Symbolize on the host (the on-device symbolizer stops at 100k symbols):
 #   tools/profile_symbolize.py profile-stacks-1.txt build/x86_64/swift-frontend.unstripped
 PROJECT=${1:-}
-PAGES=${2:-65536}
+PAGES=${2:-98304}
 if [ "$(id -u)" != 0 ]; then
     echo "profile needs uid 0 (tracing and the log partition copy): running it through sudo"
     exec sudo "$0" "$@"
