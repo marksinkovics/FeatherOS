@@ -1,0 +1,128 @@
+#!/bin/sh
+# usage: profile [project dir] [pages]   (default /opt/work/hello-ui-swift, 65536 pages)
+# Runs the project's swift-frontend compile twice under `fprof record --stacks`: cold (module cache emptied), then warm.
+# Files written to /opt/work and copied to logs/ on the FEATHERLOG partition:
+#   profile-report-N.txt  counters (/proc/perf, stat, diskstats, battery) before and after, wall time, fprof output
+#   profile-N.raw         the samples (fprof report file, image base in its header)
+#   profile-stacks-N.txt  the same samples as fprof-base/fprof-stack lines, for the host symbolizer
+# N is 1 (cold) or 2 (warm). Symbolize on the host (the on-device symbolizer stops at 100k symbols):
+#   tools/profile_symbolize.py profile-stacks-1.txt build/x86_64/swift-frontend.unstripped
+PROJECT=${1:-}
+PAGES=${2:-65536}
+if [ "$(id -u)" != 0 ]; then
+    echo "profile needs uid 0 (tracing and the log partition copy): running it through sudo"
+    exec sudo "$0" "$@"
+fi
+# sudo starts programs with PATH=/bin:/sbin:/system only; the stick's tools live in /opt.
+case ":$PATH:" in
+    *:/opt/bin:*) ;;
+    *) PATH=$PATH:/opt/dev:/opt/bin ;;
+esac
+export PATH
+WORK=/opt/work
+if [ -z "$PROJECT" ]; then
+    PROJECT=$WORK/hello-ui-swift
+fi
+if [ ! -f "$PROJECT/compile.rsp" ]; then
+    echo "profile: no compile.rsp in '$PROJECT' (give a Swift project directory)"
+    exit 2
+fi
+if [ -w /tmp ]; then
+    TMPDIR=/tmp
+else
+    TMPDIR=$WORK/tmp
+    mkdir -p "$TMPDIR"
+fi
+CACHE=$WORK/.swift-module-cache
+FILES=
+
+now() {
+    u=$(uptime)
+    u=${u#uptime: }
+    h=${u%%:*}
+    r=${u#*:}
+    m=${r%%:*}
+    s=${r#*:}
+    m=${m#0}
+    s=${s#0}
+    echo $((h * 3600 + ${m:-0} * 60 + ${s:-0}))
+}
+
+counters() {
+    for name in perf stat diskstats battery; do
+        echo "--- /proc/$name"
+        cat "/proc/$name" 2>&1
+    done
+}
+
+run() {
+    n=$1
+    report=$WORK/profile-report-$n.txt
+    raw=$WORK/profile-$n.raw
+    stacks=$WORK/profile-stacks-$n.txt
+    err=$TMPDIR/profile-err-$n.txt
+    {
+        echo "profile run $n ($2): $(date), project $PROJECT, $PAGES pages"
+        echo "=== counters before"
+        counters
+    } >"$report"
+    echo "run $n ($2): fprof record swift-frontend @compile.rsp ..."
+    cd "$PROJECT" || exit 2
+    mkdir -p build
+    start=$(now)
+    fprof record --stacks -o "$raw" -p "$PAGES" /opt/bin/swift-frontend @compile.rsp >"$stacks" 2>"$err"
+    status=$?
+    secs=$(($(now) - start))
+    {
+        echo "=== wall ${secs}s, fprof exit $status"
+        cat "$err"
+        echo "=== counters after"
+        counters
+        echo "=== top self and inclusive (addresses; symbolize on the host)"
+        fprof report -n 40 "$raw" 2>&1
+    } >>"$report"
+    cat "$err"
+    echo "run $n: ${secs}s, exit $status"
+    FILES="$FILES profile-report-$n.txt profile-stacks-$n.txt"
+    [ -f "$raw" ] && FILES="$FILES profile-$n.raw"
+}
+
+rm -rf "$CACHE"
+run 1 cold
+run 2 warm
+
+copy_files() {
+    # shellcheck disable=SC2013
+    for part in $(awk '$4 == "fat16" {print $1}' /proc/partitions); do
+        dir=/tmp/featherlog
+        mkdir -p "$dir"
+        mount -r -t fat16 "$part" "$dir" >/dev/null 2>&1 || continue
+        if [ -f "$dir/featheros-log" ]; then
+            umount "$dir" >/dev/null 2>&1
+            mount -t fat16 "$part" "$dir" >/dev/null 2>&1 || continue
+            mkdir -p "$dir/logs" 2>/dev/null
+            ok=1
+            for file in $FILES; do
+                cp "$WORK/$file" "$dir/logs/$file" >/dev/null 2>&1 || ok=0
+            done
+            sync
+            umount "$dir" >/dev/null 2>&1
+            if [ "$ok" = 1 ]; then
+                echo "$part:logs/"
+                return 0
+            fi
+        else
+            umount "$dir" >/dev/null 2>&1
+        fi
+    done
+    return 1
+}
+
+copied=$(copy_files)
+echo "files in $WORK:$FILES"
+if [ -n "$copied" ]; then
+    echo "copied to the log partition: $copied"
+else
+    echo "no log partition (fat16 with featheros-log) writable here: run 'sudo hwreport --save', or copy the files above"
+fi
+echo "host: tools/profile_symbolize.py profile-stacks-1.txt build/x86_64/swift-frontend.unstripped"

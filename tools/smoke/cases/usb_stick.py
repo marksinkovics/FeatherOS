@@ -800,6 +800,7 @@ class UsbStickCrash(UsbStick):
 
 def UsbStickPart(args):
     from smoke.cases.dev_perf import UsbStickDevPerf
+    from smoke.cases.profile_stick import UsbStickProfile
     from smoke.cases.validate_quick import UsbStickValidateQuick
 
     part = os.environ.get("USB_STICK_PART") or "text"
@@ -813,12 +814,13 @@ def UsbStickPart(args):
         "devclangd": UsbStickDevClangd,
         "devperf": UsbStickDevPerf,
         "validatequick": UsbStickValidateQuick,
+        "profile": UsbStickProfile,
         "crash": UsbStickCrash,
     }
     if part not in parts:
         raise ValueError(
             "USB_STICK_PART must be text, desktop, tools, clang, dev, "
-            "devdesktop, devclangd, devperf, validatequick or crash, "
+            "devdesktop, devclangd, devperf, validatequick, profile or crash, "
             f"not {part}"
         )
     return parts[part](args)

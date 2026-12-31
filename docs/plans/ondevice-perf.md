@@ -124,6 +124,10 @@ Syscall stub samples by caller (share of all samples): `stat` 20.1% (194), `Exte
 4. `ExtendHeap` in larger steps (618 calls, 860 ms, 5%): small effort.
 5. Run `fprof record` and the `/proc/perf` dumps on the T480 or the laptop to find out why that machine is 5 times slower than QEMU: likely disk (`disk_read` ticks) or page-fault cost on real hardware.
 
+### Profile on the laptop
+
+On the dev stick: `sudo /opt/work/profile [project dir] [pages]` (`tools/usb_projects/profile`; default `/opt/work/hello-ui-swift`, 65536 pages). It empties the module cache, then runs `fprof record --stacks swift-frontend @compile.rsp` twice (cold, warm), writes `profile-report-N.txt` (`/proc/perf`, `/proc/stat`, `/proc/diskstats`, `/proc/battery` before and after, wall time, top lists), `profile-N.raw` and `profile-stacks-N.txt` to `/opt/work` and copies them to `logs/` on the FEATHERLOG partition. fprof profiles the spawned process only, so the compile is run directly (what ninja's `compile` rule runs), not through ninja. Host symbolization: `tools/profile_symbolize.py profile-stacks-1.txt build/x86_64/swift-frontend.unstripped`. QEMU check: `USB_STICK_TEST=ON USB_STICK_PART=profile X86_UEFI=ON PERF_STICK_IMAGE=<dev stick> ./build.sh --arch x86_64 test`.
+
 ### The profiler as a permanent tool
 
 Kernel side: `Process::SampleUser` (called from the user-mode interrupt path) writes a `ProfileRecord` (`src/user/profile_abi.h`: sequence, ticks, process, thread, depth, up to 24 frame-pointer frames, 224 bytes) into a 4096-entry seqlock ring for one target process. It reads user stack words with `TryLock` on the process memory lock and no page faults; if the lock is busy only the PC is recorded. Cost when off: one atomic load per tick. Trace requests 12-14 (`ProfileStart` returns the image load bias, `ProfileStop`, `ProfileRead` from a sequence number) are gated by the existing `MayTrace` right (a new right bit was not added), and a single owner at a time. A sample taken on a function's first instruction misses its caller (frame pointer not pushed yet).

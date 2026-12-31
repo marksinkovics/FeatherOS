@@ -28,6 +28,42 @@ RESULT = re.compile(
 )
 
 
+def WriteWorkScript(image, name):
+    """Writes this tree's tools/usb_projects/<name> (a script, or the files of
+    a project) into /work of a reused stick image, which carries older ones."""
+    with open(image, "rb") as file:
+        file.seek(1024)
+        entries = file.read(128 * 3)
+    first_lba = struct.unpack_from("<Q", entries, 128 * 2 + 32)[0]
+    script = Path(__file__).resolve().parents[2] / "usb_projects" / name
+    if script.is_dir():
+        commands = f"mkdir /work/{name}\n"
+        for path in sorted(script.iterdir()):
+            if path.is_file():
+                commands += f"rm /work/{name}/{path.name}\n"
+                commands += f"write {path} /work/{name}/{path.name}\n"
+    else:
+        commands = (
+            f"rm /work/{name}\n"
+            f"write {script} /work/{name}\n"
+            f"sif /work/{name} mode 0100755\n"
+        )
+    with tempfile.NamedTemporaryFile("w", suffix=".cmd") as file:
+        file.write(commands)
+        file.flush()
+        subprocess.run(
+            [
+                FindE2fsprogs("debugfs"),
+                "-w",
+                "-f",
+                file.name,
+                f"{image}?offset={first_lba * 512}",
+            ],
+            check=True,
+            capture_output=True,
+        )
+
+
 class UsbStickValidateQuick(UsbStickDevPerf):
     """`/opt/work/validate quick` on the dev stick (throttled USB drive when
     PERF_STICK_IMAGE is set): every step prints its start line, the report
@@ -42,35 +78,8 @@ class UsbStickValidateQuick(UsbStickDevPerf):
 
     def Start(self):
         super().Start()
-        if not os.environ.get("PERF_STICK_IMAGE"):
-            return
-        # A reused stick image carries an older script: write this tree's.
-        with open(self.image, "rb") as image:
-            image.seek(1024)
-            entries = image.read(128 * 3)
-        first_lba = struct.unpack_from("<Q", entries, 128 * 2 + 32)[0]
-        script = (
-            Path(__file__).resolve().parents[2] / "usb_projects" / "validate"
-        )
-        commands = (
-            "rm /work/validate\n"
-            f"write {script} /work/validate\n"
-            "sif /work/validate mode 0100755\n"
-        )
-        with tempfile.NamedTemporaryFile("w", suffix=".cmd") as file:
-            file.write(commands)
-            file.flush()
-            subprocess.run(
-                [
-                    FindE2fsprogs("debugfs"),
-                    "-w",
-                    "-f",
-                    file.name,
-                    f"{self.image}?offset={first_lba * 512}",
-                ],
-                check=True,
-                capture_output=True,
-            )
+        if os.environ.get("PERF_STICK_IMAGE"):
+            WriteWorkScript(self.image, "validate")
 
     def Script(self, session):
         lines = [

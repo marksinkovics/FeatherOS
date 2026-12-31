@@ -271,7 +271,7 @@ if [ "$TOOLS_MIB" -ne 0 ]; then
         dev_staging="$scale_dir/dev-staging"
         mkdir -p "$dev_staging/work"
         cp -R "$SCRIPT_DIR"/usb_projects/. "$dev_staging/work/"
-        chmod 755 "$dev_staging/work/validate"
+        chmod 755 "$dev_staging/work/validate" "$dev_staging/work/profile"
         [ -d "$BUILD_DIR/cmake-share" ] && cp -R "$BUILD_DIR/cmake-share" "$dev_staging/share"
         mkdir -p "$dev_staging/share/samples"
         for sample in "$SCRIPT_DIR"/usb_projects/hello-*; do
