@@ -34,6 +34,17 @@ std::string IndentUnit(int tab_width, bool use_spaces);
 std::string NextLineIndent(std::string_view line, Language language, int tab_width,
                            bool use_spaces);
 
+struct NewlineText
+{
+    std::string text;
+    size_t caret = 0;
+};
+
+// What Enter inserts at column `column` of `line`. Between an empty bracket pair the closing
+// bracket moves to its own line at the opening line's indent.
+NewlineText NewlineInsert(std::string_view line, size_t column, Language language, int tab_width,
+                          bool use_spaces);
+
 // The leading blanks of a line.
 size_t IndentLength(std::string_view line);
 

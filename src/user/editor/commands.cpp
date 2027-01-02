@@ -135,6 +135,25 @@ std::string NextLineIndent(std::string_view line, Language language, int tab_wid
     return indent;
 }
 
+NewlineText NewlineInsert(std::string_view line, size_t column, Language language, int tab_width,
+                          bool use_spaces)
+{
+    column = std::min(column, line.size());
+    const std::string_view prefix = line.substr(0, column);
+    NewlineText result;
+    result.text = "\n" + NextLineIndent(prefix, language, tab_width, use_spaces);
+    result.caret = result.text.size();
+    const char open = prefix.empty() ? '\0' : prefix.back();
+    const char close = column < line.size() ? line[column] : '\0';
+    if ((open == '{' && close == '}') || (open == '(' && close == ')') ||
+        (open == '[' && close == ']'))
+    {
+        result.text += '\n';
+        result.text += prefix.substr(0, IndentLength(prefix));
+    }
+    return result;
+}
+
 LineEdit ToggleLineComment(Document& document, size_t first, size_t last, Language language)
 {
     LineEdit result;

@@ -262,27 +262,44 @@ void TerminalView::Arrange(const UI::Rectangle& bounds)
 }
 
 App::App(UI::Window& window, Session& session, Emulator& emulator, Services& services,
-         std::function<void()> finish)
+         std::function<void()> finish, Mode mode)
     : m_window(window), m_session(session), m_emulator(emulator), m_services(services),
-      m_finish(std::move(finish))
+      m_finish(std::move(finish)), m_mode(mode)
 {
     auto view = std::make_unique<TerminalView>(emulator, *this);
     m_view = view.get();
     m_view->SetSelection(&m_selection);
-    m_window.GetRoot().SetContent(std::move(view));
-    BuildMenus();
-    m_window.AddShortcut(KeyC, Super, [this] { Copy(); });
-    m_window.AddShortcut(KeyV, Super, [this] { Paste(); });
-    m_window.AddShortcut(KeyA, Super, [this] { SelectAll(); });
-    m_window.AddShortcut(KeyK, Super, [this] { ClearScrollback(); });
-    m_window.AddShortcut(KeyN, Super, [this] { NewWindow(); });
-    m_window.AddShortcut(KeyW, Super, [this] { RequestClose(); });
+    if (m_mode == Mode::Window)
+    {
+        m_window.GetRoot().SetContent(std::move(view));
+        BuildMenus();
+        m_window.AddShortcut(KeyC, Super, [this] { Copy(); });
+        m_window.AddShortcut(KeyV, Super, [this] { Paste(); });
+        m_window.AddShortcut(KeyA, Super, [this] { SelectAll(); });
+        m_window.AddShortcut(KeyK, Super, [this] { ClearScrollback(); });
+        m_window.AddShortcut(KeyN, Super, [this] { NewWindow(); });
+        m_window.AddShortcut(KeyW, Super, [this] { RequestClose(); });
+    }
+    else
+    {
+        m_owned_view = std::move(view);
+    }
     m_timer = m_window.AddRepeating(TickMs, [this] { Tick(); });
 }
 
 App::~App()
 {
+    m_window.CancelTimer(m_timer);
+    if (m_resize_timer != 0)
+    {
+        m_window.CancelTimer(m_resize_timer);
+    }
     UI::Clipboard::Cancel(this);
+}
+
+std::unique_ptr<TerminalView> App::TakeView()
+{
+    return std::move(m_owned_view);
 }
 
 void App::BuildMenus()
@@ -312,7 +329,7 @@ void App::Start(std::string_view note)
     m_started = true;
     m_session.Start();
     m_session.TypeNote(note);
-    m_focused = m_window.SetFocus(m_view);
+    m_focused = m_mode == Mode::Embedded || m_window.SetFocus(m_view);
     Changed();
 }
 

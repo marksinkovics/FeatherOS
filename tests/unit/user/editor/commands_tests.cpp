@@ -18,6 +18,32 @@ TEST_CASE("commands: a new line keeps the indent and opens one after a bracket",
     CHECK(NextLineIndent("", Language::C, 4, true).empty());
 }
 
+TEST_CASE("commands: Enter between brackets puts the closer on its own line",
+          "[editor][commands]")
+{
+    NewlineText n = NewlineInsert("    if (a) {}", 12, Language::C, 4, true);
+    CHECK(n.text == "\n        \n    ");
+    CHECK(n.caret == 9);
+    n = NewlineInsert("f()", 2, Language::C, 4, true);
+    CHECK(n.text == "\n    \n");
+    n = NewlineInsert("\tx[]", 3, Language::C, 4, false);
+    CHECK(n.text == "\n\t\t\n\t");
+    n = NewlineInsert("{ }", 1, Language::C, 4, true);
+    CHECK(n.text == "\n    ");
+    n = NewlineInsert("a = (b)", 6, Language::C, 4, true);
+    CHECK(n.text == "\n");
+
+    Document document;
+    document.Load("{}");
+    n = NewlineInsert("{}", 1, Language::C, 4, true);
+    document.BeginGroup();
+    document.Insert(1, n.text);
+    document.EndGroup();
+    CHECK(document.Text() == "{\n    \n}");
+    document.Undo();
+    CHECK(document.Text() == "{}");
+}
+
 TEST_CASE("commands: line comment toggles on and off", "[editor][commands]")
 {
     Document document;

@@ -714,6 +714,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/apps/terminal/emulator.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/terminal/grid_view.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/terminal/palette.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/terminal/pane.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/terminal/session.cpp"
     "${FEATHEROS_ROOT}/src/user/boot_picture/frame_file.cpp"
     "${FEATHEROS_ROOT}/src/user/boot_picture/layout.cpp"

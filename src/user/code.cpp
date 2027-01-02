@@ -1,5 +1,6 @@
 #include "user/apps/code/view.h"
 #include "user/apps/code/windows.h"
+#include "user/apps/terminal/system_pty.h"
 #include "user/command_line.h"
 #include "user/desktop/client/connection.h"
 #include "user/desktop/client/socket_peer.h"
@@ -29,6 +30,7 @@ namespace D = FeatherOS::Desktop;
 namespace UI = FeatherOS::UI;
 namespace Code = FeatherOS::CodeApp;
 namespace Editor = FeatherOS::Editor;
+namespace Terminal = FeatherOS::Apps::Terminal;
 
 constexpr char Usage[] = "usage: code [--home DIR] [FILE|FOLDER]...\n";
 constexpr char Help[] =
@@ -118,6 +120,17 @@ public:
         raw->SetDebugBackend(
             [](const std::vector<std::string>& argv, const std::string& folder)
             { return std::make_unique<Editor::SystemDebugBackend>(argv, folder); });
+        raw->SetTerminalFactory(
+            [](const std::string& folder) -> std::unique_ptr<Terminal::Pty>
+            {
+                auto pty = std::make_unique<Terminal::SystemPty>();
+                if (!pty->Start(Terminal::Pane::InitialRows, Terminal::Pane::InitialColumns,
+                                folder.empty() ? nullptr : folder.c_str()))
+                {
+                    return nullptr;
+                }
+                return pty;
+            });
         raw->SetSessionDir(m_projects);
         raw->SetReopenLast(m_set.Reopen());
         raw->SetRestoreAlways(restore);

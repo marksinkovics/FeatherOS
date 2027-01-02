@@ -5,6 +5,7 @@
 #include "model.h"
 #include "tree.h"
 #include "tree_view.h"
+#include "user/apps/terminal/pane.h"
 #include "user/editor/background_command.h"
 #include "user/editor/bookmarks.h"
 #include "user/editor/build_history.h"
@@ -60,6 +61,7 @@ class View
 public:
     View(UI::Window& window, std::function<void()> finish,
          std::function<void(const std::string&)> set_title);
+    ~View();
     View(const View&) = delete;
     View& operator=(const View&) = delete;
 
@@ -200,6 +202,13 @@ public:
     void DebugRunToCursor();
     void ToggleCaretBreakpoint();
     void SetDebugBackend(DebugPanel::BackendFactory factory);
+    // Makes the pseudo-terminal and its shell in `folder` (empty: the home folder) for the
+    // Terminal tab; without it the tab stays disabled.
+    using TerminalFactory =
+        std::function<std::unique_ptr<Apps::Terminal::Pty>(const std::string& folder)>;
+    void SetTerminalFactory(TerminalFactory factory);
+    // Null until the Terminal tab was first shown.
+    Apps::Terminal::Pane* Terminal();
     DebugPanel& Debugger();
     // The path of a file the debug information names, as the editor can open it.
     std::string ResolveSource(const std::string& file) const;
@@ -359,6 +368,8 @@ private:
     UI::ProgressBar* m_activity_bar = nullptr;
     UI::TabBar* m_build_tabs = nullptr;
     size_t m_build_tab = 0;
+    bool ShowTerminal();
+    void DropTerminal();
     UI::Label* m_backend_chip = nullptr;
     UI::Label* m_state_chip = nullptr;
     UI::Label* m_error_chip = nullptr;
@@ -439,6 +450,11 @@ private:
     UI::PushButton* m_debug_button = nullptr;
     std::unique_ptr<DebugPanel> m_debug;
     UI::Box* m_debug_body = nullptr;
+    UI::Box* m_terminal_body = nullptr;
+    TerminalFactory m_terminal_factory;
+    std::unique_ptr<Apps::Terminal::Pane> m_terminal;
+    uint32_t m_terminal_timer = 0;
+    bool m_terminal_finished = false;
     bool m_debug_pending = false;
     bool m_debug_running = false;
     std::string m_debug_hint;

@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 
@@ -66,8 +67,16 @@ public:
     static constexpr uint32_t TickMs = 100;
     static constexpr uint32_t WheelLines = 3;
 
+    enum class Mode : uint8_t
+    {
+        // The view is the window's content; the app has its menus, shortcuts and focus.
+        Window,
+        // The host takes the view (TakeView) and keeps the keys, the menus and the focus.
+        Embedded,
+    };
+
     App(UI::Window& window, Session& session, Emulator& emulator, Services& services,
-        std::function<void()> finish);
+        std::function<void()> finish, Mode mode = Mode::Window);
     ~App();
     App(const App&) = delete;
     App& operator=(const App&) = delete;
@@ -76,6 +85,7 @@ public:
     void Start(std::string_view note);
     const UI::MenuBarModel& Menus() const;
     TerminalView& View();
+    std::unique_ptr<TerminalView> TakeView();
 
     // One round of the master's: read, feed, answer, paint; the interest for the next wait.
     void Serve();
@@ -109,6 +119,8 @@ private:
     std::function<void(uint32_t)> m_on_interest;
     UI::MenuBarModel m_menus;
     Vt::Selection m_selection;
+    Mode m_mode;
+    std::unique_ptr<TerminalView> m_owned_view;
     TerminalView* m_view = nullptr;
     std::string m_title;
     uint32_t m_timer = 0;

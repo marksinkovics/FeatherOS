@@ -79,6 +79,7 @@ void BuildSession::Annotate(const std::string& line, LineKind kind)
 void BuildSession::Reset(uint64_t now_ms)
 {
     ++m_generation;
+    m_clean_run = false;
     m_output.clear();
     m_partial.clear();
     m_kinds.clear();
@@ -190,6 +191,7 @@ bool BuildSession::Clean(uint64_t now_ms)
     m_plan = DetectBackend(m_folder, m_exists, m_newer, m_read, m_config);
     Reset(now_ms);
     m_then_run = false;
+    m_clean_run = true;
     if (m_plan.clean_path.empty() && !m_plan.clean_argv.empty())
     {
         std::string command;
@@ -197,6 +199,7 @@ bool BuildSession::Clean(uint64_t now_ms)
         {
             command += (command.empty() ? "" : " ") + word;
         }
+        Say("Cleaning " + m_folder + "...", LineKind::Plain);
         Say("$ " + command, LineKind::Plain);
         std::string error;
         if (!m_process.Start(m_plan.clean_argv, m_folder, ToolEnvironment(), &error))
@@ -215,13 +218,14 @@ bool BuildSession::Clean(uint64_t now_ms)
         m_state = State::Failed;
         return false;
     }
+    Say("Cleaning " + m_folder + "...", LineKind::Plain);
     Say("$ rm -r " + m_plan.clean_path, LineKind::Plain);
     if (!RemoveTree(m_plan.clean_path))
     {
         Finish(State::Failed, "Clean failed: " + m_plan.clean_path, now_ms);
         return false;
     }
-    Finish(State::Succeeded, "Cleaned " + m_plan.clean_path, now_ms);
+    Finish(State::Succeeded, "Clean succeeded: " + m_plan.clean_path, now_ms);
     return true;
 }
 
@@ -385,11 +389,13 @@ bool BuildSession::Tick(uint64_t now_ms)
         m_cleaning = false;
         if (status == 0)
         {
-            Finish(State::Succeeded, "Cleaned " + m_folder, now_ms);
+            Finish(State::Succeeded, "Clean succeeded: " + m_folder, now_ms);
         }
         else
         {
-            Finish(State::Failed, "Clean failed (exit " + std::to_string(status) + ")", now_ms);
+            Finish(State::Failed,
+                   "Clean failed in " + m_folder + " (exit " + std::to_string(status) + ")",
+                   now_ms);
         }
         return true;
     }
@@ -576,14 +582,18 @@ std::string BuildSession::StatusText() const
     case State::Idle:
         return "";
     case State::Building:
+        if (m_cleaning)
+        {
+            return "Cleaning...";
+        }
         return m_total != 0 ? "Building " + std::to_string(m_done) + "/" + std::to_string(m_total)
                             : "Building";
     case State::Running:
         return m_run_label.empty() ? "Running" : "Running " + m_run_label;
     case State::Succeeded:
-        return "Done";
+        return m_clean_run ? "Clean succeeded" : "Done";
     case State::Failed:
-        return "Failed";
+        return m_clean_run ? "Clean failed" : "Failed";
     case State::Stopped:
         return "Stopped";
     }

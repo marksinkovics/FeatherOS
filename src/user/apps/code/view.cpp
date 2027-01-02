@@ -63,6 +63,7 @@ constexpr uint16_t KeySlash = 53;
 constexpr int TabWidth = 4;
 constexpr size_t SessionTabLimit = 32;
 constexpr uint32_t PollMs = 100;
+constexpr uint32_t TerminalPollMs = 30;
 constexpr uint16_t KeyF2 = 60;
 constexpr uint16_t KeyF5 = 63;
 constexpr uint64_t CheckTimeoutMs = 600000;
@@ -579,7 +580,7 @@ void View::Build()
     build_tabs->SetOnChanged(
         [this](size_t tab)
         {
-            if (tab == 1)
+            if (tab == 1 && !m_terminal_factory)
             {
                 m_build_tabs->SetSelected(m_build_tab);
                 return;
@@ -701,6 +702,11 @@ void View::Build()
     debug_body->SetVisible(false);
     m_debug_body = debug_body.get();
     build_body->Add(std::move(debug_body));
+    auto terminal_body = std::make_unique<UI::Box>(Direction::Column);
+    terminal_body->SetLayout(grows);
+    terminal_body->SetVisible(false);
+    m_terminal_body = terminal_body.get();
+    build_body->Add(std::move(terminal_body));
     build->Add(std::move(build_body));
     m_build_panel = build.get();
     column->Add(std::move(build));
@@ -2106,19 +2112,98 @@ size_t View::MarkedErrors() const
     return count;
 }
 
+void View::SetTerminalFactory(TerminalFactory factory)
+{
+    m_terminal_factory = std::move(factory);
+}
+
+Apps::Terminal::Pane* View::Terminal()
+{
+    return m_terminal.get();
+}
+
+View::~View()
+{
+    DropTerminal();
+}
+
+void View::DropTerminal()
+{
+    if (m_terminal_timer != 0)
+    {
+        m_window.CancelTimer(m_terminal_timer);
+        m_terminal_timer = 0;
+    }
+    if (m_terminal != nullptr)
+    {
+        m_terminal_body->Remove(m_terminal->View());
+        m_terminal.reset();
+    }
+}
+
+bool View::ShowTerminal()
+{
+    if (m_terminal != nullptr)
+    {
+        return true;
+    }
+    std::unique_ptr<Apps::Terminal::Pty> pty = m_terminal_factory(m_folder);
+    if (pty == nullptr)
+    {
+        Fail("The terminal was not started", "The shell could not be started");
+        return false;
+    }
+    m_terminal_finished = false;
+    m_terminal =
+        std::make_unique<Apps::Terminal::Pane>(m_window, std::move(pty),
+                                               [this]
+                                               {
+                                                   m_terminal_finished = true;
+                                                   m_window.AddTimer(0,
+                                                                     [this]
+                                                                     {
+                                                                         if (m_terminal_finished)
+                                                                         {
+                                                                             DropTerminal();
+                                                                             ShowBuildTab(0);
+                                                                         }
+                                                                     });
+                                               });
+    m_terminal_body->Add(m_terminal->TakeView());
+    m_terminal_timer = m_window.AddRepeating(TerminalPollMs,
+                                             [this]
+                                             {
+                                                 if (m_terminal != nullptr)
+                                                 {
+                                                     m_terminal->Serve();
+                                                 }
+                                             });
+    return true;
+}
+
 void View::ShowBuildTab(size_t tab)
 {
-    if (tab == 1)
+    if (tab == 1 && !m_terminal_factory)
     {
+        return;
+    }
+    if (tab == 1 && !ShowTerminal())
+    {
+        m_build_tabs->SetSelected(m_build_tab);
         return;
     }
     m_build_tab = tab;
     m_build_tabs->SetSelected(tab);
     m_build_page->SetVisible(tab == 0);
+    m_terminal_body->SetVisible(tab == 1);
     m_problems_scroll->SetVisible(tab == 2);
     m_debug_body->SetVisible(tab == 3);
     ApplyPanelHeight();
     m_build_panel->SetVisible(true);
+    if (tab == 1 && m_terminal != nullptr)
+    {
+        m_window.SetFocus(&m_terminal->View());
+    }
 }
 
 void View::SaveForBuild()

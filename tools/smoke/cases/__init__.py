@@ -27,6 +27,7 @@ from smoke.cases.code_debug import (
 from smoke.cases.code_editor import CodeEditor
 from smoke.cases.code_lsp import CodeLsp
 from smoke.cases.code_swift_ui import CodeSwiftUi
+from smoke.cases.code_terminal import CodeTerminal
 from smoke.cases.code_windows import CodeWindows
 from smoke.cases.code_windows_restart import CodeWindowsRestart
 from smoke.cases.code_workspace import CodeWorkspace
@@ -563,6 +564,11 @@ SWITCHES = {
         CodeEditor,
         "Edit, find, save and reopen a C file in the code editor "
         "under the compositor",
+    ),
+    "code-terminal": (
+        CodeTerminal,
+        "Open the Terminal tab of the code editor and run a command in the "
+        "project folder",
     ),
     "docs-viewer": (
         DocsViewer,

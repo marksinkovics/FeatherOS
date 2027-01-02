@@ -306,6 +306,9 @@ TEST_CASE("build session: cmake configures, builds, reports and cleans", "[edito
     REQUIRE(session.Clean(0));
     CHECK_FALSE(Exists(folder + "/build"));
     CHECK(session.GetState() == BuildSession::State::Succeeded);
+    CHECK(session.StatusText() == "Clean succeeded");
+    CHECK(session.Output().find("Cleaning " + folder + "...") != std::string::npos);
+    CHECK(session.Output().find("Clean succeeded: " + folder + "/build") != std::string::npos);
     CHECK_FALSE(session.Clean(0));
 
     setenv("PATH", path.c_str(), 1);
@@ -330,8 +333,11 @@ TEST_CASE("build session: clean runs the tool's own clean for make and ninja", "
     BuildSession session(Exists, Read);
     session.SetFolder(folder);
     REQUIRE(session.Clean(0));
+    CHECK(session.StatusText() == "Cleaning...");
     Pump(session);
     CHECK(session.GetState() == BuildSession::State::Succeeded);
+    CHECK(session.StatusText() == "Clean succeeded");
+    CHECK(session.Output().find("Clean succeeded: " + folder) != std::string::npos);
     CHECK(session.Output().find("$ make -C " + folder + " clean") != std::string::npos);
     CHECK(Exists(folder + "/cleaned"));
     unlink((folder + "/cleaned").c_str());

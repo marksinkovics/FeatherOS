@@ -114,6 +114,7 @@ private:
     std::vector<std::string> m_run_prefix;
     bool m_preparing = false;
     bool m_cleaning = false;
+    bool m_clean_run = false;
     std::string m_output;
     std::string m_partial;
     std::string m_run_label;

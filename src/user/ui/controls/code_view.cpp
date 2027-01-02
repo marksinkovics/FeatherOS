@@ -923,20 +923,10 @@ void CodeView::Newline()
     const size_t line = m_document->LineOf(m_caret);
     const size_t start = m_document->LineStart(line);
     const std::string text = m_document->LineText(line);
-    const std::string prefix = text.substr(0, m_caret - start);
-    const std::string indent =
-        Editor::NextLineIndent(prefix, m_highlighter.GetLanguage(), m_tab_width, m_use_spaces);
-    std::string insert = "\n" + indent;
-    size_t caret_extra = insert.size();
-    const char before_char = prefix.empty() ? '\0' : prefix.back();
-    const char after_char = m_caret - start < text.size() ? text[m_caret - start] : '\0';
-    if ((before_char == '{' && after_char == '}') || (before_char == '(' && after_char == ')') ||
-        (before_char == '[' && after_char == ']'))
-    {
-        insert += "\n" + prefix.substr(0, Editor::IndentLength(prefix));
-    }
-    Edit(m_caret, 0, insert);
-    m_caret = m_anchor = m_caret + caret_extra;
+    const Editor::NewlineText newline = Editor::NewlineInsert(
+        text, m_caret - start, m_highlighter.GetLanguage(), m_tab_width, m_use_spaces);
+    Edit(m_caret, 0, newline.text);
+    m_caret = m_anchor = m_caret + newline.caret;
     m_document->EndGroup();
     Touched(before, true);
 }

@@ -92,6 +92,7 @@ TOGGLES = (
     "DEV_UX_TEST",
     "BINTOOLS_TEST",
     "CODE_EDITOR_TEST",
+    "CODE_TERMINAL_TEST",
     "DOCS_TEST",
     "MIGRATION_TEST",
     "TRACE_TEST",
@@ -1003,6 +1004,7 @@ CASES = [
     # The LLVM binary utilities on the device (nm, objdump, strip, symbolizer).
     *Both(830, "bintools", BINTOOLS_TEST=ON),
     *Both(800, "code_editor", CODE_EDITOR_TEST=ON),
+    *Both(956, "code_terminal", CODE_TERMINAL_TEST=ON),
     *Both(1000, "docs_viewer", DOCS_TEST=ON),
     *Both(802, "code_build", CODE_BUILD_TEST=ON),
     # code editor: several folders in one workspace (multi-root).

@@ -2,6 +2,7 @@
 
 #include "user/apps/terminal/app.h"
 #include "user/apps/terminal/emulator.h"
+#include "user/apps/terminal/pane.h"
 #include "user/apps/terminal/session.h"
 #include "user/ui/clipboard.h"
 #include "user/ui/keymap.h"
@@ -635,4 +636,91 @@ TEST_CASE("terminal session: a dropped line break cannot hide behind what the fi
     const std::string cut(Session::PasteBytes - 1, 'x');
     CHECK(DroppedText(cut + "\nmore", false) == cut);
     CHECK(DroppedText("cmd\n", true) == "cmd\n");
+}
+
+namespace
+{
+
+struct PaneLog
+{
+    std::string pending;
+    std::string written;
+    bool exited = false;
+    int status = 0;
+};
+
+class PanePty final : public Pty
+{
+public:
+    explicit PanePty(PaneLog& log) : m_log(log) {}
+
+    Io Read(char* buffer, size_t capacity, size_t* count) override
+    {
+        if (m_log.pending.empty())
+        {
+            return Io::WouldBlock;
+        }
+        const size_t taken = std::min(capacity, m_log.pending.size());
+        m_log.pending.copy(buffer, taken);
+        m_log.pending.erase(0, taken);
+        *count = taken;
+        return Io::Done;
+    }
+
+    Io Write(const char* bytes, size_t length, size_t* count) override
+    {
+        m_log.written.append(bytes, length);
+        *count = length;
+        return Io::Done;
+    }
+
+    void SetSize(uint32_t, uint32_t) override {}
+    int64_t ForegroundGroup() override { return 5; }
+    int64_t ShellGroup() override { return 5; }
+    std::string ForegroundName() override { return "sh"; }
+
+    bool Poll(int* result) override
+    {
+        *result = m_log.status;
+        return m_log.exited;
+    }
+
+private:
+    PaneLog& m_log;
+};
+
+} // namespace
+
+TEST_CASE("terminal pane: an embedded terminal takes keys when focused and shows output",
+          "[terminal][ui]")
+{
+    UI::OffscreenHost host(GridView::SizeFor(24, 80));
+    UI::Window window(host);
+    UITest::Driver driver(host, window);
+    UITest::UseSystemFonts();
+    window.SetTextSource(&UI::KeyToCodePoint);
+    window.SetReduceMotion(true);
+    window.SetTheme(UI::BaseTheme(UI::ThemeId::Dusk));
+    PaneLog log;
+    int finished = 0;
+    {
+        Pane pane(window, std::make_unique<PanePty>(log), [&finished] { ++finished; });
+        std::unique_ptr<TerminalView> view = pane.TakeView();
+        REQUIRE(view != nullptr);
+        CHECK(pane.TakeView() == nullptr);
+        TerminalView* grid = view.get();
+        window.GetRoot().SetContent(std::move(view));
+        driver.Settle();
+        CHECK(window.SetFocus(grid));
+        driver.KeyFocus(true);
+        driver.Type("ls");
+        CHECK(log.written == "ls");
+        log.pending = "hello\r\n";
+        pane.Serve();
+        CHECK(pane.ScreenText().find("hello") != std::string::npos);
+        log.exited = true;
+        driver.Run(200, 50);
+        CHECK(finished == 1);
+    }
+    driver.Run(200, 50);
 }

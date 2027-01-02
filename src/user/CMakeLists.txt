@@ -222,7 +222,9 @@ add_library(featheros_user_support STATIC
     apps/terminal/emulator.cpp
     apps/terminal/grid_view.cpp
     apps/terminal/palette.cpp
+    apps/terminal/pane.cpp
     apps/terminal/session.cpp
+    apps/terminal/system_pty.cpp
     calculator.cpp
     command_line.cpp
     compile_split.cpp
