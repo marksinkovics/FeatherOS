@@ -1,4 +1,5 @@
 #include "copy_bytes.h"
+#include "string_scan.h"
 
 #include <errno.h>
 #include <stdint.h>
@@ -9,6 +10,8 @@
 
 #if defined(__x86_64__)
 #include <emmintrin.h>
+#elif defined(__aarch64__)
+#include <arm_neon.h>
 #endif
 
 // With optimization, GCC turns the loops in memset and memcpy back into calls to themselves unless
@@ -88,6 +91,28 @@ void* memset(void* destination, int value, size_t count)
         return destination;
     }
 #endif
+#if defined(__aarch64__)
+    if (count >= 32)
+    {
+        // Aligned stores only: the destination may be device memory.
+        while ((reinterpret_cast<uintptr_t>(to + index) & 15) != 0)
+        {
+            to[index++] = byte;
+        }
+        const uint8x16_t pattern = vdupq_n_u8(byte);
+        for (; index + 64 <= count; index += 64)
+        {
+            vst1q_u8(to + index, pattern);
+            vst1q_u8(to + index + 16, pattern);
+            vst1q_u8(to + index + 32, pattern);
+            vst1q_u8(to + index + 48, pattern);
+        }
+        for (; index + 16 <= count; index += 16)
+        {
+            vst1q_u8(to + index, pattern);
+        }
+    }
+#endif
     while (index < count && (reinterpret_cast<uintptr_t>(to + index) & 7) != 0)
     {
         to[index++] = byte;
@@ -107,101 +132,23 @@ void* memset(void* destination, int value, size_t count)
 
 int memcmp(const void* left, const void* right, size_t count)
 {
-    const auto* first = static_cast<const unsigned char*>(left);
-    const auto* second = static_cast<const unsigned char*>(right);
-    typedef uint64_t Aliased __attribute__((may_alias));
-    size_t index = 0;
-    if (((reinterpret_cast<uintptr_t>(first) | reinterpret_cast<uintptr_t>(second)) & 7) == 0)
-    {
-        while (index + 8 <= count && *reinterpret_cast<const Aliased*>(first + index) ==
-                                         *reinterpret_cast<const Aliased*>(second + index))
-        {
-            index += 8;
-        }
-    }
-    for (; index < count; ++index)
-    {
-        if (first[index] != second[index])
-        {
-            return first[index] < second[index] ? -1 : 1;
-        }
-    }
-    return 0;
+    return FeatherOS::LibC::CompareBytes(left, right, count);
 }
 
 void* memchr(const void* bytes, int value, size_t count)
 {
-    const auto* cursor = static_cast<const unsigned char*>(bytes);
-    for (size_t index = 0; index < count; ++index)
-    {
-        if (cursor[index] == static_cast<unsigned char>(value))
-        {
-            return const_cast<unsigned char*>(cursor + index);
-        }
-    }
-    return nullptr;
+    return const_cast<void*>(
+        FeatherOS::LibC::FindByte(bytes, static_cast<unsigned char>(value), count));
 }
 
 size_t strlen(const char* text)
 {
-    size_t length = 0;
-#if defined(__x86_64__)
-    // Aligned 16-byte reads never cross a page, so they cannot fault past the terminator.
-    while ((reinterpret_cast<uintptr_t>(text + length) & 15) != 0)
-    {
-        if (text[length] == '\0')
-        {
-            return length;
-        }
-        ++length;
-    }
-    const __m128i zero = _mm_setzero_si128();
-    for (;; length += 16)
-    {
-        const __m128i chunk = _mm_load_si128(reinterpret_cast<const __m128i*>(text + length));
-        const int mask = _mm_movemask_epi8(_mm_cmpeq_epi8(chunk, zero));
-        if (mask != 0)
-        {
-            return length + static_cast<size_t>(__builtin_ctz(static_cast<unsigned>(mask)));
-        }
-    }
-#else
-    while ((reinterpret_cast<uintptr_t>(text + length) & 7) != 0)
-    {
-        if (text[length] == '\0')
-        {
-            return length;
-        }
-        ++length;
-    }
-    // An aligned 8-byte read never crosses a page, so it cannot fault past the terminator.
-    typedef uint64_t Aliased __attribute__((may_alias));
-    constexpr uint64_t Ones = 0x0101010101010101ULL;
-    constexpr uint64_t Highs = 0x8080808080808080ULL;
-    for (;; length += 8)
-    {
-        const uint64_t word = *reinterpret_cast<const Aliased*>(text + length);
-        if (((word - Ones) & ~word & Highs) != 0)
-        {
-            break;
-        }
-    }
-    while (text[length] != '\0')
-    {
-        ++length;
-    }
-    return length;
-#endif
+    return FeatherOS::LibC::BoundedLength(text, SIZE_MAX);
 }
 
 size_t strnlen(const char* text, size_t maximum)
 {
-    size_t length = 0;
-    while (length < maximum && text[length] != '\0')
-    {
-        ++length;
-    }
-    return length;
+    return FeatherOS::LibC::BoundedLength(text, maximum);
 }
 
 char* strcpy(char* destination, const char* source)
@@ -250,39 +197,20 @@ char* strncat(char* destination, const char* source, size_t count)
 
 int strcmp(const char* left, const char* right)
 {
-    for (; *left != '\0' && *left == *right; ++left, ++right)
-    {
-    }
-    return static_cast<unsigned char>(*left) - static_cast<unsigned char>(*right);
+    return FeatherOS::LibC::CompareStrings(left, right, SIZE_MAX);
 }
 
 int strncmp(const char* left, const char* right, size_t count)
 {
-    for (size_t index = 0; index < count; ++index)
-    {
-        if (left[index] != right[index] || left[index] == '\0')
-        {
-            return static_cast<unsigned char>(left[index]) -
-                   static_cast<unsigned char>(right[index]);
-        }
-    }
-    return 0;
+    return FeatherOS::LibC::CompareStrings(left, right, count);
 }
 
 // The terminator counts as part of the string, so strchr(text, '\0') finds the end.
 char* strchr(const char* text, int character)
 {
-    for (;; ++text)
-    {
-        if (*text == static_cast<char>(character))
-        {
-            return const_cast<char*>(text);
-        }
-        if (*text == '\0')
-        {
-            return nullptr;
-        }
-    }
+    const size_t length = strlen(text);
+    return static_cast<char*>(const_cast<void*>(
+        FeatherOS::LibC::FindByte(text, static_cast<unsigned char>(character), length + 1)));
 }
 
 char* strrchr(const char* text, int character)

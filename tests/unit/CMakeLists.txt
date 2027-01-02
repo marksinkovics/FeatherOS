@@ -483,6 +483,7 @@ add_executable(featheros_unit_tests
     libc/local_address_tests.cpp
     libc/message_control_tests.cpp
     libc/copy_bytes_tests.cpp
+    libc/string_scan_tests.cpp
     libc/directory_stream_tests.cpp
     libc/dns_message_tests.cpp
     libc/environment_table_tests.cpp
@@ -619,6 +620,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/libc/alloc_limits.cpp"
     "${FEATHEROS_ROOT}/src/libc/fsstat_table.cpp"
     "${FEATHEROS_ROOT}/src/libc/copy_bytes.cpp"
+    "${FEATHEROS_ROOT}/src/libc/string_scan.cpp"
     "${FEATHEROS_ROOT}/src/libc/directory_stream.cpp"
     "${FEATHEROS_ROOT}/src/libc/float_bits.cpp"
     "${FEATHEROS_ROOT}/src/libc/float_format.cpp"

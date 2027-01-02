@@ -12,6 +12,7 @@ add_library(featheros_c STATIC
     bit_count.cpp
     compiler_runtime.cpp
     copy_bytes.cpp
+    string_scan.cpp
     cxx_runtime.cpp
     cxx_throw_fallback.cpp
     dirent.cpp

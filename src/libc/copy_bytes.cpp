@@ -2,6 +2,10 @@
 
 #include <stdint.h>
 
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
+
 #if defined(__x86_64__)
 #define FEATHEROS_COPY_SSE2 1
 #endif
@@ -140,6 +144,34 @@ void CopyBytes(void* destination, const void* source, size_t count)
     auto* to = static_cast<unsigned char*>(destination);
     const auto* from = static_cast<const unsigned char*>(source);
     size_t index = 0;
+#if defined(__aarch64__)
+    if (count >= 64)
+    {
+        // Aligned stores only: the destination may be device memory. Loads come before stores in
+        // each block, so a forward overlap (destination below source) stays correct.
+        while ((reinterpret_cast<uintptr_t>(to + index) & 15) != 0)
+        {
+            to[index] = from[index];
+            ++index;
+        }
+        for (; index + 64 <= count; index += 64)
+        {
+            const uint8x16_t a = vld1q_u8(from + index);
+            const uint8x16_t b = vld1q_u8(from + index + 16);
+            const uint8x16_t c = vld1q_u8(from + index + 32);
+            const uint8x16_t d = vld1q_u8(from + index + 48);
+            vst1q_u8(to + index, a);
+            vst1q_u8(to + index + 16, b);
+            vst1q_u8(to + index + 32, c);
+            vst1q_u8(to + index + 48, d);
+        }
+        for (; index < count; ++index)
+        {
+            to[index] = from[index];
+        }
+        return;
+    }
+#endif
     // Pixel rows are 4-aligned, so copies between rows of different x still go by 4 bytes.
     const uintptr_t offset = reinterpret_cast<uintptr_t>(to) ^ reinterpret_cast<uintptr_t>(from);
     if ((offset & (sizeof(uint64_t) - 1)) == 0)
