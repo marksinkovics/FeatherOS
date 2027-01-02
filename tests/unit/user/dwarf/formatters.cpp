@@ -1,4 +1,5 @@
 // Fixture for the value formatter tests: one global of each type, laid out by our libcxx.
+#include <array>
 #include <map>
 #include <memory>
 #include <optional>
@@ -53,6 +54,45 @@ struct Holder
     int Point::*member;
 };
 
+struct Node
+{
+    int value;
+    Node* next;
+};
+struct Named
+{
+    std::string name;
+    std::vector<int> items;
+    Point where;
+    Node* head;
+};
+struct Shape
+{
+    virtual ~Shape() {}
+    virtual int Sides() const { return 0; }
+    int id = 0;
+};
+struct Square : Shape
+{
+    int side = 4;
+};
+struct VBase
+{
+    int v = 1;
+};
+struct VLeft : virtual VBase
+{
+    int left = 2;
+};
+struct VRight : virtual VBase
+{
+    int right = 3;
+};
+struct Diamond : VLeft, VRight
+{
+    int top = 4;
+};
+
 int g_target = 7;
 Point g_point;
 Derived g_derived;
@@ -69,6 +109,24 @@ std::optional<int> g_optional;
 std::map<int, int> g_map;
 std::unordered_map<int, int> g_hash;
 std::string g_string;
+Node g_tail{2, nullptr};
+Node g_head{1, &g_tail};
+Node* g_node = &g_head;
+Point& g_point_ref = g_point;
+const Point& g_const_ref = g_point;
+Named g_named;
+Named* g_named_ptr = &g_named;
+Square g_square;
+Shape* g_shape = &g_square;
+Diamond g_diamond;
+std::array<int, 3> g_array;
+std::pair<int, std::string> g_pair;
+std::vector<std::string> g_strings;
+std::vector<Named> g_nameds;
+std::map<std::string, Point> g_named_map;
+char g_chars[8] = "hello";
+const char* g_cstr = "world";
+std::unique_ptr<Node> g_unique_node;
 
 int main()
 {

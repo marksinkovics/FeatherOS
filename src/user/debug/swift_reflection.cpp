@@ -159,6 +159,7 @@ struct SwiftReflection::Parser
     std::vector<uint64_t> refs;
     size_t at = 0;
     size_t next_ref = 0;
+    bool probing = false;
     const std::vector<Resolved>* bindings = nullptr;
     // Mangling substitutions: identifiers and entities, in the order the mangler added them.
     struct Sub
@@ -475,18 +476,26 @@ SwiftReflection::Resolved SwiftReflection::Generic(const DwarfInfo& dwarf, Parse
         resolved.issue = "unsupported: " + Readable(parser->text);
         return resolved;
     }
+    resolved = Collection(dwarf, kind, args);
+    Parser::Sub bound;
+    bound.bound = true;
+    bound.resolved = resolved;
+    parser->subs.push_back(bound);
+    return resolved;
+}
+
+SwiftReflection::Resolved SwiftReflection::Collection(const DwarfInfo& dwarf, const char* kind,
+                                                      const std::vector<Resolved>& args)
+{
+    Resolved resolved;
     resolved.text = std::string(kind) + "y";
     for (const Resolved& arg : args)
     {
         resolved.text += arg.text;
     }
     resolved.text += 'G';
-    Parser::Sub bound;
-    bound.bound = true;
     if (auto found = shells_.find(resolved.text); found != shells_.end())
     {
-        bound.resolved = found->second;
-        parser->subs.push_back(bound);
         return found->second;
     }
     resolved.size = 8;
@@ -512,8 +521,6 @@ SwiftReflection::Resolved SwiftReflection::Generic(const DwarfInfo& dwarf, Parse
     }
     resolved.id = Add(dwarf, std::move(type), &resolved.issue);
     shells_[resolved.text] = resolved;
-    bound.resolved = resolved;
-    parser->subs.push_back(bound);
     return resolved;
 }
 
@@ -698,6 +705,35 @@ SwiftReflection::Resolved SwiftReflection::Single(const DwarfInfo& dwarf, Parser
         bound.bound = true;
         bound.resolved = resolved;
         parser->subs.push_back(bound);
+    }
+    // Reflection keeps the sugar: `SiXSa` is [Int], `SiXSq` Int?, `SSSiXSD` [String: Int].
+    while (resolved.issue.empty() && parser->Peek() == 'X' && parser->Peek(1) == 'S' &&
+           (parser->Peek(2) == 'a' || parser->Peek(2) == 'q'))
+    {
+        const bool array = parser->Peek(2) == 'a';
+        parser->at += 3;
+        resolved = array ? Collection(dwarf, "Sa", {resolved}) : Wrap(dwarf, resolved);
+    }
+    if (resolved.issue.empty() && !parser->probing && parser->More() &&
+        strchr("G_tX", parser->Peek()) == nullptr &&
+        !(parser->Peek() == 'S' && parser->Peek(1) == 'g'))
+    {
+        // `KVXSD`: a dictionary is the key, the value, then the marker.
+        const size_t at = parser->at;
+        const size_t next_ref = parser->next_ref;
+        const size_t subs = parser->subs.size();
+        parser->probing = true;
+        const Resolved value = Single(dwarf, parser, depth + 1);
+        parser->probing = false;
+        if (value.issue.empty() && parser->Peek() == 'X' && parser->Peek(1) == 'S' &&
+            parser->Peek(2) == 'D')
+        {
+            parser->at += 3;
+            return Collection(dwarf, "SD", {resolved, value});
+        }
+        parser->at = at;
+        parser->next_ref = next_ref;
+        parser->subs.resize(subs);
     }
     if (resolved.issue.empty() && parser->Peek() == 'X' &&
         (parser->Peek(1) == 'w' || parser->Peek(1) == 'o' || parser->Peek(1) == 'u'))

@@ -127,7 +127,7 @@ SCRIPT_MAIN = (
 # SWIFT_PROBE_SET=types: type probes (spare-bit enums, existentials).
 # Their rows stay, since a row with an address cannot be removed by text.
 PROBE_SET = os.environ.get("SWIFT_PROBE_SET")
-TYPES = PROBE_SET in ("types", "gaps", "closures")
+TYPES = PROBE_SET in ("types", "gaps", "closures", "generics")
 SCRIPT_GAPS = (
     *SCRIPT_MAIN[: SCRIPT_MAIN.index("click Tab Debug --window code") + 2],
     *_batch("probeOptSub", "probeRefs", "probeResC", "probeResS", "probeResE"),
@@ -135,6 +135,33 @@ SCRIPT_GAPS = (
     "dump --window code",
     "advance 40000",
     "dump --window code",
+)
+SCRIPT_GENERICS = (
+    *SCRIPT_MAIN[: SCRIPT_MAIN.index("click Tab Debug --window code") + 2],
+    *_batch(
+        "probeGHeld", "probeGOpt", "probeGMode", "probeGNested", "probeGBoxes"
+    ),
+    "advance 3000",
+    "dump --window code",
+    "advance 40000",
+    "dump --window code",
+)
+GENERICS_SOURCE = (
+    "struct Couple<T> { var item: T; var tag: Int8 }; "
+    "final class Crate<T> { var value: T; var count = 2; "
+    "init(_ value: T) { self.value = value } }; "
+    "enum ProbeGMode { case on, off, idle }; "
+    "let probeGPair = Couple(item: [4, 5], tag: 1); "
+    "let probeGList = [Couple(item: 7, tag: 2)]; "
+    "let probeGHeld = Crate([Couple(item: 1, tag: 3)]); "
+    "let probeGNest = Couple<Couple<Int?>>"
+    "(item: Couple(item: 6, tag: 4), tag: 5); "
+    "let probeGOpt: Crate<Int>? = Crate(9); "
+    "let probeGMode: ProbeGMode? = .off; "
+    "let probeGNested: ProbeBase?? = probeBase; "
+    "let probeGBoxes: [ProbeBase?] = [probeBase, nil]; "
+    'print("generics \\(probeGPair.tag) \\(probeGList.count) '
+    '\\(probeGHeld.count) \\(probeGNest.tag) \\(probeGOpt!.count)"); '
 )
 SCRIPT_CLOSURES = (
     *SCRIPT_MAIN[: SCRIPT_MAIN.index("click Tab Debug --window code") + 2],
@@ -186,7 +213,9 @@ TYPES_SOURCE = (
     'print("types a \\(tA) wide \\(tS) n \\(tN) ref \\(probeBase.id)"); '
 )
 SCRIPT = (
-    SCRIPT_GAPS
+    SCRIPT_GENERICS
+    if PROBE_SET == "generics"
+    else SCRIPT_GAPS
     if PROBE_SET == "gaps"
     else SCRIPT_CLOSURES
     if PROBE_SET == "closures"
@@ -286,6 +315,7 @@ class CodeSwiftUi(Case):
                 'let probeChar: Character = "z"; '
                 "let probeSlice = probeNumbers[1...]; "
                 + (TYPES_SOURCE if TYPES else "")
+                + (GENERICS_SOURCE if PROBE_SET == "generics" else "")
                 + 'print("probe pair \\(probePair.a) \\(probePair.b) '
                 "id \\(probeBase.id) fn \\(probeFn(1)) "
                 'words \\(probeWords.a)\\(probeWords.b)"); '
@@ -381,6 +411,23 @@ class CodeSwiftUi(Case):
             return None
         if len(rows) < 5:
             return f"fewer than five type rows{result.limit_note}"
+        if PROBE_SET == "generics":
+            wanted = {
+                "a generic class": "probeGHeld = Crate 0x",
+                "an optional generic class": "probeGOpt = some {Crate 0x",
+                "an optional enum": "probeGMode = some {off}",
+                "a nested optional reference": (
+                    "probeGNested = some {some {0x"
+                ),
+                "an array of optionals": "probeGBoxes = count=2 {some {0x",
+            }
+            lacking = [
+                n for n, t in wanted.items() if not any(t in r for r in rows)
+            ]
+            bad = [r for r in rows if "unsupported" in r or "<invalid>" in r]
+            if lacking or bad:
+                return f"generic rows lack {lacking} or are bad {bad}"
+            return None
         if PROBE_SET == "gaps":
             gaps = {
                 "an optional Substring": "probeOptSub = some {",

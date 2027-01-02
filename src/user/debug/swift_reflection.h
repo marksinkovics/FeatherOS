@@ -136,6 +136,8 @@ private:
     Resolved Opaque(const DwarfInfo& dwarf, const std::string& text, uint64_t size);
     Resolved Existential(const DwarfInfo& dwarf, uint64_t protocol);
     Resolved Wrap(const DwarfInfo& dwarf, const Resolved& payload);
+    Resolved Collection(const DwarfInfo& dwarf, const char* kind,
+                        const std::vector<Resolved>& args);
     Resolved Builtin(const DwarfInfo& dwarf, const std::string& text);
     Resolved Weak(const DwarfInfo& dwarf, const Resolved& referent);
     uint64_t Add(const DwarfInfo& dwarf, TypeInfo type, std::string* issue);

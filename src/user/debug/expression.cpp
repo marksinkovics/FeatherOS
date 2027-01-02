@@ -1496,6 +1496,19 @@ std::string FormatAt(const Scope& scope, uint64_t type_id, const uint8_t* data, 
         {
             return text;
         }
+        if (type->kind == Kind::Reference && target != nullptr && address != 0 &&
+            target->kind != Kind::Function)
+        {
+            const uint64_t width = scope.dwarf->SizeOf(type->target);
+            std::vector<uint8_t> bytes(width);
+            if (width != 0 && width <= MaximumPreviewBytes &&
+                scope.context->ReadMemory(address, bytes.data(), width))
+            {
+                text += ": " + FormatAt(scope, type->target, bytes.data(), width, format, false,
+                                        depth + 1);
+            }
+            return top_level ? "(" + TypeName(*scope.dwarf, type_id) + ") @" + text : "@" + text;
+        }
         if (character)
         {
             std::string content;
@@ -1540,6 +1553,12 @@ std::string FormatAt(const Scope& scope, uint64_t type_id, const uint8_t* data, 
             {
                 return "<Swift String: unsupported>";
             }
+        }
+        if (format == 0 && type->members.size() == 1 && type->members[0].name == "__elements" &&
+            type->members[0].offset + scope.dwarf->SizeOf(type->members[0].type) <= size)
+        {
+            return FormatAt(scope, type->members[0].type, data + type->members[0].offset,
+                            scope.dwarf->SizeOf(type->members[0].type), format, false, depth + 1);
         }
         std::string text = "{";
         bool first = true;

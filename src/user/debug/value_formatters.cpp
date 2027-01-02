@@ -429,6 +429,10 @@ SwiftType ClassifySwift(const Scope& scope, const TypeInfo& type)
     }
     const std::string core = link.substr(2, link.size() - 3);
     result.nominal = core.empty() ? 0 : core.back();
+    if (result.nominal == 'G' && result.info->object != 0)
+    {
+        result.nominal = 'C';
+    }
     result.core = core;
     if (core.size() > 2 && core.compare(core.size() - 2, 2, "Xw") == 0)
     {
@@ -509,9 +513,14 @@ SwiftType ClassifySwift(const Scope& scope, const TypeInfo& type)
         result.kind = SwiftKind::Range;
         result.form = form;
     }
-    else if (core.rfind("Say", 0) == 0)
+    else if (core.rfind("Say", 0) == 0 ||
+             (core.size() > 3 && core.compare(core.size() - 3, 3, "XSa") == 0))
     {
         result.kind = SwiftKind::Array;
+    }
+    else if (core.size() > 3 && core.compare(core.size() - 3, 3, "XSD") == 0)
+    {
+        result.kind = SwiftKind::Dictionary;
     }
     else if (core.rfind("SDy", 0) == 0)
     {
@@ -821,6 +830,24 @@ bool ExistentialIsNil(const uint8_t* data, size_t size)
 Described DescribeExistential(const Scope& scope, const SwiftType& swift, const uint8_t* data,
                               size_t size);
 
+bool IsPlainEnum(const SwiftType& type)
+{
+    if (type.info == nullptr || !type.info->swift_enum || type.info->cases.empty() ||
+        type.info->cases.size() > 200 || type.info->swift_tag_bytes != 0 ||
+        !type.info->swift_spare.empty())
+    {
+        return false;
+    }
+    for (const SwiftCase& one : type.info->cases)
+    {
+        if (one.payload != 0)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 Described DescribeSwiftOptional(const Scope& scope, const SwiftType& swift, const uint8_t* data,
                                 size_t size)
 {
@@ -850,6 +877,29 @@ Described DescribeSwiftOptional(const Scope& scope, const SwiftType& swift, cons
     if (swift.info->template_args.empty())
     {
         Described unknown;
+        // The DIE of an optional of an optional of a class has no arguments; the word is enough.
+        size_t layers = 0;
+        std::string text = swift.core;
+        while (text.size() > 2 && text.compare(text.size() - 2, 2, "Sg") == 0)
+        {
+            text.resize(text.size() - 2);
+            ++layers;
+        }
+        if (size == 8 && layers > 0 && !text.empty() && text.back() == 'C')
+        {
+            const uint64_t word = Load(data, size, 0);
+            const size_t wraps = word < layers ? layers - 1 - word : layers;
+            char hex[24];
+            snprintf(hex, sizeof hex, "0x%llx", static_cast<unsigned long long>(word));
+            std::string shown = word < layers ? "nil" : hex;
+            for (size_t wrap = 0; wrap < wraps; ++wrap)
+            {
+                shown.insert(0, "some {");
+                shown += '}';
+            }
+            unknown.value.summary = shown;
+            return unknown;
+        }
         unknown.value.summary = "unsupported: Optional of a closure or tuple";
         return unknown;
     }
@@ -883,6 +933,46 @@ Described DescribeSwiftOptional(const Scope& scope, const SwiftType& swift, cons
             Load(data, size, 0) == 0 ? "nil" : "some {" + DescribeClosure(scope, data, size) + "}";
         return closure;
     }
+    uint64_t layers = 0;
+    SwiftType base = inner;
+    while (base.kind == SwiftKind::Optional && base.info != nullptr && layers < 8)
+    {
+        const TypeInfo* deeper = base.info->template_args.empty()
+                                     ? nullptr
+                                     : StructOf(scope, base.info->template_args[0]);
+        ++layers;
+        if (deeper != nullptr)
+        {
+            base = ClassifySwift(scope, *deeper);
+            continue;
+        }
+        // The payload has no DIE of its own: read its shape from the mangled name.
+        const std::string text = base.core.substr(0, base.core.size() - 2);
+        base = SwiftType{};
+        base.nominal = text.empty() ? 0 : text.back();
+        if (text.rfind("Say", 0) == 0 ||
+            (text.size() > 3 && text.compare(text.size() - 3, 3, "XSa") == 0))
+        {
+            base.kind = SwiftKind::Array;
+        }
+        else if (text.rfind("SDy", 0) == 0 ||
+                 (text.size() > 3 && text.compare(text.size() - 3, 3, "XSD") == 0))
+        {
+            base.kind = SwiftKind::Dictionary;
+        }
+        else if (text.size() > 2 && text.compare(text.size() - 2, 2, "Sg") == 0)
+        {
+            base.kind = SwiftKind::Optional;
+            base.core = text;
+            base.info = inner.info;
+        }
+    }
+    if (payload == 0 && layers > 0 &&
+        (base.kind == SwiftKind::Array || base.kind == SwiftKind::Dictionary ||
+         base.kind == SwiftKind::Set || base.nominal == 'C'))
+    {
+        payload = 8;
+    }
     bool none = false;
     if (payload == 0 || payload > size)
     {
@@ -908,6 +998,17 @@ Described DescribeSwiftOptional(const Scope& scope, const SwiftType& swift, cons
               inner.nominal == 'C' || plain_pointer))
     {
         none = Load(data, size, 0) == 0;
+    }
+    else if (size == payload && (layers > 0 || IsPlainEnum(inner)) &&
+             (base.nominal == 'C' || base.kind == SwiftKind::Array ||
+              base.kind == SwiftKind::Dictionary || base.kind == SwiftKind::Set ||
+              IsPlainEnum(base)))
+    {
+        // Each optional layer takes the next extra inhabitant: a reference word 0, 1, ... or the
+        // byte values after the last case of a payload-free enum.
+        const bool plain = IsPlainEnum(base);
+        none = plain ? size == 1 && Load(data, size, 0, 1) == base.info->cases.size() + layers
+                     : Load(data, size, 0) == layers;
     }
     else if (size == payload &&
              (inner.kind == SwiftKind::String || inner.kind == SwiftKind::Character))

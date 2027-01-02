@@ -1190,3 +1190,139 @@ TEST_CASE("formatters: swift pointer to a struct expands one nested level",
     rig.memory.Poke(Heap + 8, 0);
     CHECK(rig.Print("gPtrNode.__child_0.leaf") == "nil");
 }
+
+TEST_CASE("formatters: swift generic arguments that are themselves generic", "[formatters][swift]")
+{
+    Rig rig("swift_formatters_x86_64.fixture");
+
+    const uint64_t array = Heap + 0x100;
+    rig.memory.Poke(rig.Address("gPairArray"), array);
+    rig.memory.Poke(array + 16, 2);
+    rig.memory.Poke(array + 32, 1);
+    rig.memory.Poke(array + 40, 2);
+    CHECK(rig.Print("gPairArray") == "{item = count=2 {1, 2}}");
+    CHECK(rig.Print("gPairArray.item.__child_1") == "2");
+
+    const uint64_t points = Heap + 0x200;
+    rig.memory.Poke(rig.Address("gPairArrayPoint"), points);
+    rig.memory.Poke(points + 16, 1);
+    rig.memory.Poke(points + 32, 3);
+    CHECK(rig.Print("gPairArrayPoint") == "{item = count=1 {{x = 3, y = 0.0}}}");
+
+    CHECK(rig.Print("gPairOptInt") == "{item = some {0}}");
+    rig.memory.Poke(rig.Address("gPairOptInt") + 8, 1, 1);
+    CHECK(rig.Print("gPairOptInt") == "{item = nil}");
+    CHECK(rig.Print("gPairOptBox") == "{item = nil}");
+    rig.memory.Poke(rig.Address("gPairOptBox"), Heap);
+    CHECK(rig.Print("gPairOptBox") == "{item = some {Box 0x500000}}");
+
+    CHECK(rig.Print("gPairDict") == "{item = count=0}");
+    CHECK(rig.Print("gPairSet") == "{item = count=0}");
+    CHECK(rig.Print("gArrayPoint") == "count=0");
+    CHECK(rig.Print("gArrayBox") == "count=0");
+
+    const uint64_t pairs = Heap + 0x300;
+    rig.memory.Poke(rig.Address("gArrayPairInt"), pairs);
+    rig.memory.Poke(pairs + 16, 2);
+    rig.memory.Poke(pairs + 32, 7);
+    rig.memory.Poke(pairs + 40, 8);
+    CHECK(rig.Print("gArrayPairInt") == "count=2 {{item = 7}, {item = 8}}");
+
+    CHECK(rig.Print("gOptHolder") == "nil");
+    const uint64_t holder = Heap + 0x400;
+    rig.memory.Poke(rig.Address("gOptHolder"), holder);
+    rig.memory.Poke(holder + 16, 21);
+    rig.memory.Poke(holder + 24, 2);
+    CHECK(rig.Print("gOptHolder") == "some {Holder 0x500400}");
+
+    rig.memory.Poke(rig.Address("gHolderArray"), holder);
+    rig.memory.Poke(holder + 16, array);
+    const std::string held = rig.Print("gHolderArray");
+    INFO(held);
+    CHECK(held.find("value = count=2 {1, 2}") != std::string::npos);
+    CHECK(rig.Print("gHolderArray.value") == "count=2 {1, 2}");
+
+    rig.memory.Poke(rig.Address("gHolderPoint"), holder);
+    rig.memory.Poke(holder + 16, 1);
+    rig.memory.Poke(holder + 24, 0);
+    CHECK(rig.Print("gHolderPoint.value") == "{x = 1, y = 0.0}");
+    const uint64_t other = Heap + 0x500;
+    for (const char* name : {"gHolderPair", "gHolderDict", "gHolderOptHolder"})
+        rig.memory.Poke(rig.Address(name), other);
+    rig.memory.Poke(other + 16, 1);
+    CHECK(rig.Print("gHolderPair.value") == "{item = 1}");
+    rig.memory.Poke(other + 16, 0);
+    CHECK(rig.Print("gHolderDict.value") == "count=0");
+    CHECK(rig.Print("gHolderOptHolder.value") == "nil");
+}
+
+TEST_CASE("formatters: swift optional of an enum and nested optionals of references",
+          "[formatters][swift]")
+{
+    Rig rig("swift_formatters_x86_64.fixture");
+    const uint64_t mode = rig.Address("gOptMode");
+    rig.memory.Poke(mode, 1, 1);
+    CHECK(rig.Print("gOptMode") == "some {off}");
+    rig.memory.Poke(mode, 2, 1);
+    CHECK(rig.Print("gOptMode") == "nil");
+
+    const uint64_t box = rig.Address("gNestedOptBox");
+    rig.memory.Poke(box, 0);
+    CHECK(rig.Print("gNestedOptBox") == "some {nil}");
+    rig.memory.Poke(box, 1);
+    CHECK(rig.Print("gNestedOptBox") == "nil");
+    rig.memory.Poke(box, Heap);
+    CHECK(rig.Print("gNestedOptBox") == "some {some {Box 0x500000}}");
+
+    const uint64_t array = rig.Address("gOptArrayOpt");
+    rig.memory.Poke(array, 1);
+    CHECK(rig.Print("gOptArrayOpt") == "nil");
+    rig.memory.Poke(array, 0);
+    CHECK(rig.Print("gOptArrayOpt") == "some");
+}
+
+TEST_CASE("formatters: custom classes, pointers, references and members", "[formatters]")
+{
+    Rig rig;
+    const uint64_t head = rig.Address("g_head");
+    const uint64_t tail = rig.Address("g_tail");
+    rig.memory.Poke(head, 1, 4);
+    rig.memory.Poke(head + 8, tail);
+    rig.memory.Poke(tail, 2, 4);
+    rig.memory.Poke(rig.Address("g_node"), head);
+    char expected[64];
+    std::snprintf(expected, sizeof expected, "{value = 1, next = 0x%llx}",
+                  static_cast<unsigned long long>(tail));
+    CHECK(rig.Print("*g_node") == expected);
+    CHECK(rig.Print("g_node->next->value") == "2");
+    CHECK(rig.Print("*g_node->next") == "{value = 2, next = 0x0}");
+    CHECK(rig.Expandable("g_node"));
+
+    const uint64_t point = rig.Address("g_point");
+    rig.memory.Poke(point, 3, 4);
+    rig.memory.Poke(rig.Address("g_point_ref"), point);
+    std::snprintf(expected, sizeof expected, "@0x%llx: {x = 3, y = 0}",
+                  static_cast<unsigned long long>(point));
+    CHECK(rig.Print("g_point_ref") == expected);
+    CHECK(rig.Print("g_point_ref.x") == "3");
+    rig.memory.Poke(rig.Address("g_point_ref"), 0);
+    CHECK(rig.Print("g_point_ref") == "0x0");
+
+    const uint64_t named = rig.Address("g_named");
+    rig.memory.Poke(named, 0x636261, 3);
+    rig.memory.Poke(named + 16, 3);
+    rig.memory.Poke(named + 24, 15);
+    CHECK(rig.Print("g_named.name") == "\"abc\"");
+    CHECK(rig.Print("g_named").find("name = \"abc\", items = size=0, where = {x = 0, y = 0}") !=
+          std::string::npos);
+
+    CHECK(rig.Print("g_square") == "{<Shape> = {_vptr.Shape = 0x0, id = 0}, side = 0}");
+    const std::string diamond = rig.Print("g_diamond");
+    CHECK(diamond.find("<VLeft> = {<VBase> = {v = 0}") != std::string::npos);
+    CHECK(diamond.find("top = 0}") != std::string::npos);
+
+    CHECK(rig.Print("g_array") == "{0, 0, 0}");
+    rig.memory.Poke(rig.Address("g_cstr"), Heap);
+    rig.memory.Poke(Heap, 0x646c726f77ULL);
+    CHECK(rig.Print("g_cstr") == "0x500000 \"world\"");
+}
