@@ -126,6 +126,7 @@ add_library(featheros_user_support STATIC
     editor/process_run.cpp
     editor/build_session.cpp
     editor/build_timing.cpp
+    editor/build_history.cpp
     editor/background_command.cpp
     editor/checker.cpp
     editor/project_search.cpp

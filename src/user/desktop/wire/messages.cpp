@@ -85,6 +85,7 @@ constexpr Layout Layouts[] = {
     {Opcode::ModesGet, Request, None, 0, 0, NoString},
     {Opcode::ModeSet, Request, None, sizeof(ModeSet), 0, NoString},
     {Opcode::ModeAnswer, Request, None, sizeof(ModeAnswer), 0, NoString},
+    {Opcode::RaiseWindow, Request, None, sizeof(RaiseWindow), 0, NoString},
 
     {Opcode::Welcome, Event, None, sizeof(Welcome), 0, NoString},
     {Opcode::Output, Event, None, sizeof(Output), 0, NoString},

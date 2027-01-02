@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -29,15 +30,16 @@ namespace UI = FeatherOS::UI;
 namespace Code = FeatherOS::CodeApp;
 namespace Editor = FeatherOS::Editor;
 
-constexpr char Usage[] = "usage: code [FILE|FOLDER]...\n";
+constexpr char Usage[] = "usage: code [--home DIR] [FILE|FOLDER]...\n";
 constexpr char Help[] =
-    "usage: code [FILE|FOLDER]...\n"
+    "usage: code [--home DIR] [FILE|FOLDER]...\n"
     "A code editor in a window of the compositor: tabs, line numbers, syntax colours, find and\n"
     "replace (Super+F), go to line (Super+L), a folder list at the left and the last projects\n"
     "back from ~/.config/code. Folder arguments set the folder list of one window; files open\n"
     "as tabs. File > New Window (Super+N) and Open Folder in New Window make a window of the\n"
     "same process for another project, up to 8; the process ends with its last window. The\n"
     "open projects are listed in ~/.config/code/windows, each with its own state in projects/.\n"
+    "--home DIR uses DIR as the home folder, for a session started without one.\n"
     "Files that are not UTF-8, have NUL bytes or are larger than 4 MiB are not opened.\n";
 
 constexpr int ConnectTimeoutMs = 2000;
@@ -137,6 +139,7 @@ public:
             [this, raw]
             {
                 m_current = raw;
+                RefreshWindowMenus();
                 m_application.SetMenus(raw->Menus());
             });
         m_sheets.push_back({window, std::move(view), ""});
@@ -144,12 +147,12 @@ public:
         raw->Start(paths, read_file);
         Changed(window, raw->ProjectKey());
         ShowProjects();
+        RefreshWindowMenus();
         m_application.SetMenus(raw->Menus());
         return true;
     }
 
-    // A project that is open is not opened twice. The compositor has no request for an
-    // application to raise one of its windows, so the open one stays where it is.
+    // A project that is open is not opened twice: its window is raised instead.
     bool OpenFolder(const std::string& given)
     {
         m_quitting = false;
@@ -160,6 +163,13 @@ public:
         const std::string folder = Editor::NormalizeRoot(given);
         if (m_set.Contains(folder))
         {
+            for (size_t index = 0; index < m_sheets.size(); ++index)
+            {
+                if (m_sheets[index].key == folder)
+                {
+                    Raise(index);
+                }
+            }
             return true;
         }
         const std::string state = Code::ProjectSessionFile(m_projects, folder);
@@ -210,6 +220,7 @@ public:
         }
         m_sheets.erase(at);
         ShowProjects();
+        RefreshWindowMenus();
         if (Code::View* view = Current())
         {
             m_application.SetMenus(view->Menus());
@@ -241,8 +252,12 @@ public:
             bool any = false;
             for (const std::string& project : projects)
             {
-                if (IsFolder(project) &&
-                    Open({}, Code::ProjectSessionFile(m_projects, project), true))
+                if (!IsFolder(project))
+                {
+                    continue;
+                }
+                const std::string state = Code::ProjectSessionFile(m_projects, project);
+                if (Exists(state) ? Open({}, state, true) : Open({project}, "", false))
                 {
                     any = true;
                 }
@@ -272,6 +287,48 @@ private:
         std::string key;
     };
 
+    void Raise(size_t index)
+    {
+        if (index >= m_sheets.size() || m_sheets[index].view.get() == Current())
+        {
+            return;
+        }
+        UI::WindowHost* from = Current() == nullptr ? nullptr : HostOfView(Current());
+        UI::WindowHost* to = m_application.HostOf(m_sheets[index].window);
+        if (from != nullptr && to != nullptr)
+        {
+            from->RaiseWindow(*to);
+        }
+    }
+
+    UI::WindowHost* HostOfView(const Code::View* view) const
+    {
+        for (const Sheet& sheet : m_sheets)
+        {
+            if (sheet.view.get() == view)
+            {
+                return m_application.HostOf(sheet.window);
+            }
+        }
+        return nullptr;
+    }
+
+    void RefreshWindowMenus()
+    {
+        const Code::View* current = Current();
+        std::vector<Code::View::WindowRow> rows;
+        for (const Sheet& sheet : m_sheets)
+        {
+            const size_t slash = sheet.key.rfind('/');
+            std::string name = slash == std::string::npos ? sheet.key : sheet.key.substr(slash + 1);
+            rows.push_back({name.empty() ? "Code" : name, sheet.view.get() == current});
+        }
+        for (Sheet& sheet : m_sheets)
+        {
+            sheet.view->SetWindowList(rows, [this](size_t index) { Raise(index); });
+        }
+    }
+
     void ShowProjects()
     {
         for (Sheet& sheet : m_sheets)
@@ -294,6 +351,11 @@ private:
             if (held)
             {
                 sheet.key = key;
+                RefreshWindowMenus();
+                if (m_current != nullptr)
+                {
+                    m_application.SetMenus(m_current->Menus());
+                }
                 Save();
             }
         }
@@ -348,6 +410,11 @@ int main(int argc, char** argv)
     std::vector<std::string> paths;
     for (int index = 1; index < argc; ++index)
     {
+        if (strcmp(argv[index], "--home") == 0 && index + 1 < argc)
+        {
+            setenv("HOME", argv[++index], 1);
+            continue;
+        }
         if (argv[index][0] == '-')
         {
             fputs(Usage, stderr);

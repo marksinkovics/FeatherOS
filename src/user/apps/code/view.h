@@ -7,6 +7,7 @@
 #include "tree_view.h"
 #include "user/editor/background_command.h"
 #include "user/editor/bookmarks.h"
+#include "user/editor/build_history.h"
 #include "user/editor/build_session.h"
 #include "user/editor/checker.h"
 #include "user/editor/git_status.h"
@@ -69,6 +70,19 @@ public:
     void Adopt(std::unique_ptr<UI::Document> document);
     bool OpenPath(const std::string& path);
     const UI::MenuBarModel& Menus() const;
+    // The Window menu: one row per window of the process, `current` checked; choosing a row calls
+    // `raise` with its index.
+    struct WindowRow
+    {
+        std::string name;
+        bool current;
+    };
+    void SetWindowList(const std::vector<WindowRow>& rows,
+                       const std::function<void(size_t)>& raise);
+    // Adds a finished build to the active root's history, which is saved beside the session files.
+    void RecordBuild(const Editor::BuildReport& report);
+    // The rows of the build history shown for the active root, newest first.
+    std::vector<std::string> HistoryRows() const;
 
     // Several windows of one process (design d3-editor, multi-window). Each View is one project:
     // its state is kept in `dir`, one file per project, so that windows never share a file.
@@ -245,6 +259,9 @@ private:
     void BuildMenus();
     void PollBuild();
     void UpdateBuildPanel();
+    std::string HistoryFile(const std::string& root) const;
+    Editor::BuildHistory& HistoryOf(const std::string& root);
+    void ShowHistory();
     void FillProblems();
     void SetMarks();
     void SetMarksFrom(const std::vector<Editor::Diagnostic>& found);
@@ -349,7 +366,12 @@ private:
     UI::Label* m_elapsed_chip = nullptr;
     UI::Label* m_built_chip = nullptr;
     UI::Label* m_problem_count = nullptr;
+    UI::Box* m_build_page = nullptr;
     UI::ScrollView* m_output_scroll = nullptr;
+    UI::ListView* m_history = nullptr;
+    std::map<std::string, Editor::BuildHistory> m_histories;
+    std::string m_history_shown_root;
+    bool m_history_dirty = true;
     UI::ScrollView* m_problems_scroll = nullptr;
     UI::CodeView* m_output = nullptr;
     UI::ListView* m_problems = nullptr;
@@ -400,6 +422,7 @@ private:
     bool m_check_on_save = true;
     bool m_reopen_last = true;
     size_t m_reopen_row = 0;
+    size_t m_window_menu = 0;
     bool m_saving_for_build = false;
     UI::CheckBox* m_check_box = nullptr;
     std::function<Editor::CheckPlan(const Tab&)> m_check_planner;

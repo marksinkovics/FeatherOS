@@ -254,6 +254,11 @@ bool Connection::ModeAnswer(bool keep)
     return SendNow(0, Wire::ModeAnswer{keep ? 1U : 0U});
 }
 
+bool Connection::RaiseWindow(uint32_t window)
+{
+    return SendNow(0, Wire::RaiseWindow{window, 0});
+}
+
 bool Connection::RegisterShortcut(uint32_t id, uint32_t code, uint32_t modifiers, uint32_t flags)
 {
     return SendNow(0, Wire::RegisterShortcut{id, code, modifiers, flags});

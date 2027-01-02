@@ -169,6 +169,11 @@ public:
     }
     void WindowCommitted(SurfaceId, uint32_t, uint32_t, uint32_t) override {}
     void WindowChanged(SurfaceId) override {}
+    void WindowRaiseRequested(SurfaceId surface) override
+    {
+        raised.push_back(surface);
+    }
+    std::vector<SurfaceId> raised;
     void WindowUnmapping(SurfaceId) override {}
     void WindowUnmapped(SurfaceId surface) override
     {
@@ -2214,7 +2219,8 @@ TEST_CASE("server: every request of M42 and Y2 is NotPermitted or BadMessage", "
                             static_cast<uint16_t>(8 + layout->body_size), object,
                             Bytes(layout->body_size, 0)));
             const bool stranger =
-                layout->opcode == W::Opcode::DragAccept || layout->opcode == W::Opcode::DragTypes;
+                layout->opcode == W::Opcode::DragAccept || layout->opcode == W::Opcode::DragTypes ||
+                layout->opcode == W::Opcode::RaiseWindow;
             ExpectDisconnected(rig, A,
                                needs_role ? W::ErrorCode::NotPermitted
                                : stranger ? W::ErrorCode::BadObject
@@ -2222,8 +2228,8 @@ TEST_CASE("server: every request of M42 and Y2 is NotPermitted or BadMessage", "
             ExpectNothingLeft(rig);
         }
     }
-    // 16 to 20, 21 to 32, 33, 34, 35, 36, 37 to 39, 42, 43, 44, 45 to 47 and 56 to 66, 67 to 69.
-    CHECK(covered == 5 + 9 + 3 + 2 + 1 + 3 + 2 + 3 + 11 + 2 + 1 + 1 + 3);
+    // 16 to 20, 21 to 32, 33, 34, 35, 36, 37 to 39, 42, 43, 44, 45 to 47 and 56 to 66, 67 to 69, 70.
+    CHECK(covered == 5 + 9 + 3 + 2 + 1 + 3 + 2 + 3 + 11 + 2 + 1 + 1 + 3 + 1);
     CHECK(privileged.size() == 23);
 
     SECTION("a descriptor with a privileged request is a bad descriptor, and is closed once")
@@ -5357,6 +5363,49 @@ TEST_CASE("popup opens only while its parent has the focus, else PopupDone at on
     CHECK(Done(p.rig.New(A), 3) == 1);
     CHECK(!p.rig.server.IsMapped(p.Id(A, 3)));
     CHECK(p.rig.server.FocusedSurface() == p.Id(B, 1));
+}
+
+TEST_CASE("server RaiseWindow: only a client that has the focus raises its own mapped window",
+          "[server][raise]")
+{
+    PopupRig p;
+    p.rig.Connect(A);
+    p.rig.Connect(B);
+    p.rig.Window(A, 1, 1, 300, 200);
+    p.rig.Window(A, 2, 2, 300, 200);
+    p.rig.Window(B, 1, 1, 200, 200);
+    p.Settle();
+    const auto raise = [&](ClientId client, uint32_t window, uint32_t reserved = 0)
+    { p.rig.Req(client, 0, W::RaiseWindow{window, reserved}); };
+
+    SECTION("a client without the focus is ignored")
+    {
+        p.seat.SetFocus(p.rig.Id(B, 1));
+        p.Settle();
+        raise(A, 2);
+        CHECK(p.rig.policy.raised.empty());
+        CHECK(p.rig.server.HasClient(A));
+    }
+    SECTION("the focused client raises its other window")
+    {
+        p.FocusA();
+        raise(A, 2);
+        REQUIRE(p.rig.policy.raised.size() == 1);
+        CHECK(p.rig.policy.raised[0] == p.rig.Id(A, 2));
+    }
+    SECTION("another client's window number is a bad object, not a window of the asker")
+    {
+        p.FocusA();
+        raise(A, 7);
+        ExpectDisconnected(p.rig, A, W::ErrorCode::BadObject);
+        CHECK(p.rig.policy.raised.empty());
+    }
+    SECTION("a reserved word that is not 0 is a bad message")
+    {
+        p.FocusA();
+        raise(A, 2, 1);
+        ExpectDisconnected(p.rig, A, W::ErrorCode::BadMessage);
+    }
 }
 
 TEST_CASE("popup a refused first commit leaves no pending state, no frame and a reusable buffer",

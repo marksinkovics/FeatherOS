@@ -72,6 +72,8 @@ public:
     // Wire::StateFullscreen) or gives it up; honoured while the window has the focus. False for any
     // role but a window.
     bool SetFullscreen(bool on);
+    // Asks the compositor to raise and focus `other`, a window of this connection.
+    bool RaiseWindow(const Window& other);
     // The portal's Full Disk Access dialog (folder-grants.md D8); for any other client the
     // compositor ends the connection. It cannot be taken back.
     bool SetGuarded();

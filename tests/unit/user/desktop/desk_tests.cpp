@@ -11952,6 +11952,31 @@ TEST_CASE("desk T8: with a shell a new window of another app opens below the foc
     }
 }
 
+TEST_CASE("desk: RaiseWindow from the focused app raises and focuses its other window, and only then",
+          "[desk][shell][raise]")
+{
+    Rig rig;
+    AttachShell(rig);
+    rig.Connect(A, "one");
+    rig.Window(A, 1, 1, 200, 150);
+    rig.Window(A, 2, 2, 100, 100);
+    rig.Connect(B, "two");
+    rig.Window(B, 1, 1, 200, 150);
+    REQUIRE(FocusedWindow(rig) == rig.Id(A, 2));
+
+    SECTION("the asker has the focus")
+    {
+        rig.Req(A, 0, W::RaiseWindow{1, 0});
+        CHECK(FocusedWindow(rig) == rig.Id(A, 1));
+        CHECK(Stack(rig).front() == rig.Id(A, 1));
+    }
+    SECTION("an app without the focus cannot move it")
+    {
+        rig.Req(B, 0, W::RaiseWindow{1, 0});
+        CHECK(FocusedWindow(rig) == rig.Id(A, 2));
+    }
+}
+
 TEST_CASE("desk T8: the first window of an app the user started takes the focus for 60 s",
           "[desk][shell]")
 {

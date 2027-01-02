@@ -125,7 +125,8 @@ _usage() {
     printf 'CODE_DEBUG_WATCH_TEST=ON debugs hello-cpp in the code editor with a watch expression, an expanded local, a breakpoint set while the program runs and a hover value.\n'
     printf 'CODE_DEBUG_RELEASE_TEST=ON selects Release in the code editor, builds into build-release/ and checks that Debug still builds the Debug configuration and stops at a gutter breakpoint.\n'
     printf 'CODE_WORKSPACE_TEST=ON opens two folders and a loose file in one code editor workspace on the device, builds the folder of the focused file, switches the active root with the tab and closes a folder with Close Folder.\n'
-    printf 'CODE_WINDOWS_TEST=ON opens two projects in two windows of one code process (File > Open Folder in New Window), adds a blank window with Super+N, closes it, and starts code again to see both projects come back.\n'
+    printf 'CODE_WINDOWS_TEST=ON opens two projects in two windows of one code process (File > Open Folder in New Window), adds a blank window with Super+N and closes it.\n'
+    printf 'CODE_WINDOWS_RESTART_TEST=ON opens two projects in two windows, ends the session and starts code again with the same HOME to see both windows come back.\n'
     printf 'CODE_DEBUG_TEST=ON debugs a C project inside the code editor on the device: a breakpoint from .code/breakpoints, the Debug tab with call stack and locals, step over, continue to the exit status.\n'
     printf 'CODE_CHECK_TEST=ON runs the code editor'"'"'s check on save, project search, bookmarks and git panel on the device (cc -fsyntax-only, git status).\n'
     printf 'LSP_PROBE_TEST=ON runs the lsp_probe program on the device: clangd (the clangd action) on the FEATHERTOOLS disk, diagnostics of a broken C++ file, then hover and definition, and the peak pages (docs/plans/d3-editor.md).\n'
@@ -1737,6 +1738,9 @@ smoke_test() {
     fi
     if _is_on "${CODE_WINDOWS_TEST:-OFF}"; then
         smoke_args+=(--expect-code-windows)
+    fi
+    if _is_on "${CODE_WINDOWS_RESTART_TEST:-OFF}"; then
+        smoke_args+=(--expect-code-windows-restart)
     fi
     if _is_on "${CODE_CMAKE_TEST:-OFF}"; then
         smoke_args+=(--expect-code-cmake)

@@ -142,6 +142,9 @@ enum class Opcode : uint16_t
     ModeSet = 68,
     ModeAnswer = 69,
 
+    // A window asks for the raise and focus of another window of its own client.
+    RaiseWindow = 70,
+
     Welcome = 101,
     Output = 102,
     Theme = 103,
@@ -396,6 +399,17 @@ struct SetFullscreen
 };
 static_assert(sizeof(SetFullscreen) == 4 && offsetof(SetFullscreen, on) == 0);
 
+// Raises and focuses the client's own mapped window `window` (a surface number). Only a client
+// that holds the focus may ask; any other request is ignored.
+struct RaiseWindow
+{
+    static constexpr Opcode Op = Opcode::RaiseWindow;
+    uint32_t window;
+    uint32_t reserved;
+};
+static_assert(sizeof(RaiseWindow) == 8 && offsetof(RaiseWindow, window) == 0 &&
+              offsetof(RaiseWindow, reserved) == 4);
+
 struct Pong
 {
     static constexpr Opcode Op = Opcode::Pong;
@@ -621,6 +635,7 @@ union Body
     Commit commit;
     SetPointer set_pointer;
     SetFullscreen set_fullscreen;
+    RaiseWindow raise_window;
     Pong pong;
     PlacePopup place_popup;
     Welcome welcome;

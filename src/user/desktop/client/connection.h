@@ -288,6 +288,8 @@ public:
     bool ModesGet();
     bool ModeSet(uint32_t width, uint32_t height);
     bool ModeAnswer(bool keep);
+    // Asks for the raise and focus of the window with surface number `window` of this connection.
+    bool RaiseWindow(uint32_t window);
     // A notification (M42 1.9, any client): `text` is the title, a newline and the body. Sent as it
     // is; the toolkit's Notify cleans what a program passes. More than a burst of 8 and then 4 a
     // second are dropped by the compositor, silently.

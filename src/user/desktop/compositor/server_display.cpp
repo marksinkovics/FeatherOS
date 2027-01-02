@@ -29,6 +29,26 @@ Server::Fault Server::OnModesGet(Client* client)
     return Fault();
 }
 
+Server::Fault Server::OnRaiseWindow(Client* client, const Wire::RaiseWindow& request)
+{
+    if (request.reserved != 0)
+    {
+        return Failure(ErrorCode::BadMessage, "bad raise request");
+    }
+    const Surf* target = FindSurf(*client, request.window);
+    if (target == nullptr || target->role != Wire::RoleWindow)
+    {
+        return Failure(ErrorCode::BadObject, "no such window");
+    }
+    // Focus stealing: only a client that has the focus may move it, and only between its own.
+    if (!target->mapped || m_observer == nullptr || ClientOf(m_focused) != client->id)
+    {
+        return Fault();
+    }
+    m_observer->WindowRaiseRequested(target->id);
+    return Fault();
+}
+
 Server::Fault Server::OnModeSet(Client* client, const Wire::ModeSet& set)
 {
     if (!Wire::ValidModeSet(set))

@@ -25,8 +25,8 @@ namespace
 {
 
 // The requests come first, then the events. M42's and Y2's follow the window protocol's own.
-constexpr size_t RequestCount = 15 + 16 + 11 + 2 + 2 + 1 + 2 + 2 + 3 + 1 + 1 + 1 + 3;
-constexpr std::array<Opcode, 125> AllOpcodes = {
+constexpr size_t RequestCount = 15 + 16 + 11 + 2 + 2 + 1 + 2 + 2 + 3 + 1 + 1 + 1 + 3 + 1;
+constexpr std::array<Opcode, 126> AllOpcodes = {
     Opcode::Hello,
     Opcode::CreateSurface,
     Opcode::DestroySurface,
@@ -88,6 +88,7 @@ constexpr std::array<Opcode, 125> AllOpcodes = {
     Opcode::ModesGet,
     Opcode::ModeSet,
     Opcode::ModeAnswer,
+    Opcode::RaiseWindow,
     Opcode::Welcome,
     Opcode::Output,
     Opcode::Theme,
@@ -301,7 +302,7 @@ TEST_CASE("wire.layouts: sizes, offsets and the limits", "[wire]")
     }
     CHECK(FindLayout(0) == nullptr);
     // What M42 and typing leave free, and the numbers between the requests and the events.
-    for (uint16_t opcode : {48, 55, 70, 100, 140, 148, 155, 174})
+    for (uint16_t opcode : {48, 55, 71, 100, 140, 148, 155, 174})
     {
         CHECK(FindLayout(opcode) == nullptr);
     }
@@ -1155,6 +1156,7 @@ constexpr NumberedRow NewRows[] = {
     {Opcode::ModesGet, 67, Direction::Requests, ObjectRule::None, 0},
     {Opcode::ModeSet, 68, Direction::Requests, ObjectRule::None, 8},
     {Opcode::ModeAnswer, 69, Direction::Requests, ObjectRule::None, 4},
+    {Opcode::RaiseWindow, 70, Direction::Requests, ObjectRule::None, 8},
     {Opcode::Modes, 172, Direction::Events, ObjectRule::None, 144},
     {Opcode::ModeResult, 173, Direction::Events, ObjectRule::None, 16},
 };
@@ -1180,7 +1182,7 @@ template <typename Body> Body Random(std::mt19937& random)
 TEST_CASE("wire.numbers: every message of M42 and Y2 at its number, direction, object and size",
           "[wire]")
 {
-    CHECK(std::size(NewRows) == 90);
+    CHECK(std::size(NewRows) == 91);
     for (const NumberedRow& row : NewRows)
     {
         INFO(row.number);
@@ -1201,7 +1203,7 @@ TEST_CASE("wire.numbers: every message of M42 and Y2 at its number, direction, o
         const bool access =
             (row.number >= 56 && row.number <= 66) || (row.number >= 156 && row.number <= 166);
         const bool drag = row.number >= 167 && row.number <= 171;
-        const bool display = (row.number >= 67 && row.number <= 69) || row.number >= 172;
+        const bool display = (row.number >= 67 && row.number <= 70) || row.number >= 172;
         CHECK((menus || access || drag || display));
     }
     // Typing's numbers are untouched.

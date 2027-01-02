@@ -67,6 +67,8 @@ public:
     void AcceptDrag(uint32_t drag, uint32_t action) override;
     void SetDropTypes(const std::string& extensions) override;
     void SetTitle(const char* title) override;
+    // Asks the compositor to raise and focus `other`, a window of the same connection.
+    bool RaiseWindow(const WindowHost& other);
     std::unique_ptr<SurfaceHost> OpenPopup(const PopupPlacement& placement, Size size,
                                            PopupKind kind) override;
     // The compositor's output, 0x0 until it has said.

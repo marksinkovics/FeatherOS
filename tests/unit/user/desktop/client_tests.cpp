@@ -1538,6 +1538,30 @@ TEST_CASE("client: SetFullscreen and the pointer shape None go out as sent (T29)
     CHECK(rig.peer.violations.empty());
 }
 
+TEST_CASE("client: RaiseWindow names the other window's number and nothing else", "[desktop][client]")
+{
+    Rig rig;
+    Window first;
+    Window second;
+    REQUIRE(rig.Make(&first));
+    REQUIRE(rig.Make(&second));
+    CHECK(first.RaiseWindow(second));
+    Window none;
+    CHECK_FALSE(first.RaiseWindow(none));
+    std::vector<uint32_t> asked;
+    for (const W::Message& message : rig.peer.requests)
+    {
+        if (message.opcode == W::Opcode::RaiseWindow)
+        {
+            asked.push_back(message.body.raise_window.window);
+            CHECK(message.body.raise_window.reserved == 0);
+        }
+    }
+    REQUIRE(asked.size() == 1);
+    CHECK(asked[0] != 0);
+    CHECK(rig.peer.violations.empty());
+}
+
 TEST_CASE("client: more than the server's damage limit becomes the bounding box", "[desktop][client]")
 {
     Rig rig;

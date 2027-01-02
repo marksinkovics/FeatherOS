@@ -54,6 +54,7 @@ public:
     MenuModel& AddSubmenu(std::string_view text);
     void AddSeparator();
     void AddHeader(std::string_view text);
+    void Clear();
 
     size_t Count() const;
     const MenuItem& At(size_t index) const;

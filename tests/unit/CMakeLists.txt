@@ -458,6 +458,7 @@ add_executable(featheros_unit_tests
     user/editor/diagnostics_tests.cpp
     user/editor/build_session_tests.cpp
     user/editor/build_timing_tests.cpp
+    user/editor/build_history_tests.cpp
     user/editor/debug_session_tests.cpp
     user/editor/value_tree_tests.cpp
     user/editor/project_root_tests.cpp
@@ -936,6 +937,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/editor/process_run.cpp"
     "${FEATHEROS_ROOT}/src/user/editor/build_session.cpp"
     "${FEATHEROS_ROOT}/src/user/editor/build_timing.cpp"
+    "${FEATHEROS_ROOT}/src/user/editor/build_history.cpp"
     "${FEATHEROS_ROOT}/src/user/editor/debug_session.cpp"
     "${FEATHEROS_ROOT}/src/user/editor/value_tree.cpp"
     "${FEATHEROS_ROOT}/src/user/editor/background_command.cpp"

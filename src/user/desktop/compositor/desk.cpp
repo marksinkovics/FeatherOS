@@ -1954,6 +1954,13 @@ bool Desk::TakeLook(Wire::SetLook* look)
     return true;
 }
 
+void Desk::WindowRaiseRequested(SurfaceId surface)
+{
+    Event event{Event::Kind::ShellAction, surface};
+    event.action = Wire::ActionActivate;
+    Queue(event);
+}
+
 void Desk::ShellActed(const Wire::ShellAction& action)
 {
     Event event{Event::Kind::ShellAction, action.window};

@@ -1686,6 +1686,8 @@ Server::Fault Server::Handle(Client* client, const Wire::Message& message)
         return OnSettingSet(client, body.setting_set);
     case Opcode::ModesGet:
         return OnModesGet(client);
+    case Opcode::RaiseWindow:
+        return OnRaiseWindow(client, body.raise_window);
     case Opcode::ModeSet:
         return OnModeSet(client, body.mode_set);
     case Opcode::ModeAnswer:

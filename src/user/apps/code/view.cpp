@@ -32,6 +32,7 @@ constexpr int32_t TitleHeight = 40;
 constexpr int32_t SideWidth = 280;
 constexpr int32_t ActivityWidth = 44;
 constexpr int32_t BuildPanelHeight = 176;
+constexpr int32_t HistoryWidth = 260;
 constexpr int32_t DebugPanelHeight = 240;
 constexpr uint16_t KeyF9 = 67;
 constexpr uint16_t KeyF10 = 68;
@@ -250,7 +251,12 @@ View::View(UI::Window& window, std::function<void()> finish,
       m_git_command(Editor::GitStatusCommand())
 {
     m_builds.SetSampler(SampleSystem);
-    m_builds.SetReporter([this](const Editor::BuildReport& report) { LogBuild(m_folder, report); });
+    m_builds.SetReporter(
+        [this](const Editor::BuildReport& report)
+        {
+            LogBuild(m_folder, report);
+            RecordBuild(report);
+        });
     m_lsp.SetDiagnosticsHandler(
         [this](const std::string& path, const std::vector<Lsp::Diagnostic>& found)
         { OnLspDiagnostics(path, found); });
@@ -642,7 +648,23 @@ void View::Build()
     m_output = output.get();
     output_scroll->SetContent(std::move(output));
     m_output_scroll = output_scroll.get();
-    build_body->Add(std::move(output_scroll));
+    auto build_page = std::make_unique<UI::Box>(Direction::Row);
+    build_page->SetLayout(grows);
+    build_page->Add(std::move(output_scroll));
+    auto history_scroll = std::make_unique<UI::ScrollView>();
+    history_scroll->SetLabel("Build history");
+    history_scroll->SetLayout(grows);
+    auto history_list = std::make_unique<UI::ListView>(m_window);
+    history_list->SetLabel("Build history");
+    m_history = history_list.get();
+    history_scroll->SetContent(std::move(history_list));
+    auto history_panel = std::make_unique<UI::Panel>(Direction::Column, UI::Panel::Fill::Sunken);
+    history_panel->SetFixedWidth(HistoryWidth);
+    history_panel->SetEdge(UI::Panel::Edge::Left);
+    history_panel->Add(std::move(history_scroll));
+    build_page->Add(std::move(history_panel));
+    m_build_page = build_page.get();
+    build_body->Add(std::move(build_page));
     auto problems_scroll = std::make_unique<UI::ScrollView>();
     problems_scroll->SetLabel("Problems");
     problems_scroll->SetLayout(grows);
@@ -846,6 +868,8 @@ void View::BuildMenus()
     debug->AddItem("Debug in Terminal", [this] { StartDebugInTerminal(); });
     UI::MenuModel* view = m_menus.AddMenu("View");
     view->AddItem("Toggle Build Panel", [this] { ToggleBuildPanel(); }).shortcut = "Super+J";
+    m_window_menu = m_menus.MenuCount();
+    m_menus.AddMenu("Window");
     UI::MenuModel* help = m_menus.AddMenu("Help");
     help->AddItem("Developer Documentation", [this] { OpenDocumentation(); });
 }
@@ -858,6 +882,104 @@ void View::OpenDocumentation()
         answer.status != Desktop::Session::LaunchStatus::Started)
     {
         Fail("The documentation was not opened", "Documentation could not be started.");
+    }
+}
+
+void View::SetWindowList(const std::vector<WindowRow>& rows,
+                         const std::function<void(size_t)>& raise)
+{
+    UI::MenuModel& menu = m_menus.MenuAt(m_window_menu);
+    menu.Clear();
+    for (size_t index = 0; index < rows.size(); ++index)
+    {
+        menu.AddCheckItem(rows[index].name, rows[index].current, [raise, index] { raise(index); });
+    }
+}
+
+std::string View::HistoryFile(const std::string& root) const
+{
+    return m_session_dir.empty() ? std::string()
+                                 : ProjectSessionFile(m_session_dir, root) + ".builds";
+}
+
+Editor::BuildHistory& View::HistoryOf(const std::string& root)
+{
+    auto found = m_histories.find(root);
+    if (found == m_histories.end())
+    {
+        Editor::BuildHistory history;
+        const std::string path = HistoryFile(root);
+        std::string text;
+        if (!path.empty() && ReadAll(path, &text))
+        {
+            history = Editor::BuildHistory::Parse(text);
+        }
+        found = m_histories.emplace(root, std::move(history)).first;
+    }
+    return found->second;
+}
+
+void View::RecordBuild(const Editor::BuildReport& report)
+{
+    Editor::BuildHistory& history = HistoryOf(m_folder);
+    history.Add({static_cast<int64_t>(time(nullptr)), report.total_ms, report.ok, report.config});
+    m_history_dirty = true;
+    const std::string path = HistoryFile(m_folder);
+    if (path.empty())
+    {
+        return;
+    }
+    for (size_t slash = path.find('/', 1); slash != std::string::npos;
+         slash = path.find('/', slash + 1))
+    {
+        mkdir(path.substr(0, slash).c_str(), 0755);
+    }
+    if (FILE* file = fopen(path.c_str(), "w"))
+    {
+        const std::string text = history.Serialize();
+        fwrite(text.data(), 1, text.size(), file);
+        fclose(file);
+    }
+}
+
+std::vector<std::string> View::HistoryRows() const
+{
+    std::vector<std::string> rows;
+    const auto found = m_histories.find(m_folder);
+    if (found == m_histories.end())
+    {
+        return rows;
+    }
+    for (const Editor::BuildRecord& record : found->second.Records())
+    {
+        char when[24] = "";
+        const time_t seconds = static_cast<time_t>(record.when);
+        struct tm local;
+        if (localtime_r(&seconds, &local) != nullptr)
+        {
+            strftime(when, sizeof(when), "%m-%d %H:%M", &local);
+        }
+        rows.push_back(Editor::FormatRecord(record, when));
+    }
+    return rows;
+}
+
+void View::ShowHistory()
+{
+    if (!m_history_dirty && m_history_shown_root == m_folder)
+    {
+        return;
+    }
+    if (m_histories.find(m_folder) == m_histories.end())
+    {
+        HistoryOf(m_folder);
+    }
+    m_history_dirty = false;
+    m_history_shown_root = m_folder;
+    m_history->Clear();
+    for (const std::string& row : HistoryRows())
+    {
+        m_history->AddItem(row);
     }
 }
 
@@ -1992,7 +2114,7 @@ void View::ShowBuildTab(size_t tab)
     }
     m_build_tab = tab;
     m_build_tabs->SetSelected(tab);
-    m_output_scroll->SetVisible(tab == 0);
+    m_build_page->SetVisible(tab == 0);
     m_problems_scroll->SetVisible(tab == 2);
     m_debug_body->SetVisible(tab == 3);
     ApplyPanelHeight();
@@ -2159,6 +2281,7 @@ void View::UpdateBuildPanel()
     ShowOutput(true);
     const uint64_t now = NowMs();
     ShowRootChip();
+    ShowHistory();
     m_state_chip->SetText(m_builds.StatusText());
     m_error_chip->SetText(Plural(m_builds.Errors(), "error"));
     m_error_chip->SetVisible(m_builds.Errors() != 0);

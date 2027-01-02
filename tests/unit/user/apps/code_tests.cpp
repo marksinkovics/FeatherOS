@@ -866,6 +866,74 @@ TEST_CASE("code: two windows keep their own project and state", "[code]")
     Cleanup(second);
 }
 
+TEST_CASE("code: the build history is kept per root, newest first, and comes back", "[code]")
+{
+    const std::string state = Folder();
+    const std::string first = Folder();
+    const std::string second = Folder();
+    Write(first + "/a.c", "x\n");
+    Write(second + "/b.c", "x\n");
+    Editor::BuildReport report;
+    {
+        Rig rig;
+        rig.view->SetSessionDir(state);
+        rig.Start({first + "/a.c"});
+        CHECK(rig.view->HistoryRows().empty());
+        report.config = "Debug";
+        report.total_ms = 4200;
+        rig.view->RecordBuild(report);
+        report.config = "Release";
+        report.ok = false;
+        rig.view->RecordBuild(report);
+        const std::vector<std::string> rows = rig.view->HistoryRows();
+        REQUIRE(rows.size() == 2);
+        CHECK(rows[0].find("failed  Release") != std::string::npos);
+        CHECK(rows[1].find("4.2 s  ok  Debug") != std::string::npos);
+    }
+    {
+        Rig again;
+        again.view->SetSessionDir(state);
+        again.Start({first + "/a.c"});
+        again.view->RecordBuild(report);
+        CHECK(again.view->HistoryRows().size() == 3);
+    }
+    {
+        Rig other;
+        other.view->SetSessionDir(state);
+        other.Start({second + "/b.c"});
+        CHECK(other.view->HistoryRows().empty());
+    }
+    Cleanup(state);
+    Cleanup(first);
+    Cleanup(second);
+}
+
+TEST_CASE("code: the Window menu lists the windows, checks the current and raises by index", "[code]")
+{
+    Rig rig;
+    rig.Start({});
+    std::vector<size_t> raised;
+    rig.view->SetWindowList({{"a", false}, {"b", true}}, [&raised](size_t i) { raised.push_back(i); });
+    const UI::MenuBarModel& bar = rig.view->Menus();
+    size_t menu = bar.MenuCount();
+    for (size_t index = 0; index < bar.MenuCount(); ++index)
+    {
+        if (bar.Title(index) == "Window")
+        {
+            menu = index;
+        }
+    }
+    REQUIRE(menu < bar.MenuCount());
+    const UI::MenuModel& window = bar.MenuAt(menu);
+    REQUIRE(window.Count() == 2);
+    CHECK_FALSE(window.At(0).checked);
+    CHECK(window.At(1).checked);
+    window.At(0).action();
+    CHECK(raised == std::vector<size_t>{0});
+    rig.view->SetWindowList({{"c", true}}, [](size_t) {});
+    CHECK(rig.view->Menus().MenuAt(menu).Count() == 1);
+}
+
 TEST_CASE("code: a project held by another window is not opened twice", "[code]")
 {
     const std::string state = Folder();

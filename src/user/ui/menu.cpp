@@ -60,6 +60,11 @@ void MenuModel::AddHeader(std::string_view text)
     m_items.push_back(std::move(item));
 }
 
+void MenuModel::Clear()
+{
+    m_items.clear();
+}
+
 size_t MenuModel::Count() const
 {
     return m_items.size();

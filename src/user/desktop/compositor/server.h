@@ -177,6 +177,12 @@ public:
     // (the mapping is tried once more). Not called from inside the observer's own calls.
     virtual void MemoryTight() {}
 
+    // A client with the focus asked to raise and focus its own mapped window (RaiseWindow).
+    virtual void WindowRaiseRequested(SurfaceId surface)
+    {
+        (void)surface;
+    }
+
     // A window's first buffer was committed; its size is the buffer's.
     virtual void WindowMapped(SurfaceId surface, uint32_t width, uint32_t height) = 0;
     // A commit of a mapped window that stays mapped, with the serial the client named and the
@@ -1102,6 +1108,7 @@ private:
     Fault OnNotify(Client* client, const Wire::Notify& notify);
     Fault OnSettingSet(Client* client, const Wire::SettingSet& set);
     Fault OnModesGet(Client* client);
+    Fault OnRaiseWindow(Client* client, const Wire::RaiseWindow& request);
     Fault OnModeSet(Client* client, const Wire::ModeSet& set);
     Fault OnModeAnswer(Client* client, const Wire::ModeAnswer& answer);
     void SendModeResult(const ModeSwitch::Outcome& outcome);

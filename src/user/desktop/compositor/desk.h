@@ -335,6 +335,7 @@ public:
     void WindowCommitted(SurfaceId surface, uint32_t serial, uint32_t width,
                          uint32_t height) override;
     void WindowChanged(SurfaceId surface) override;
+    void WindowRaiseRequested(SurfaceId surface) override;
     void WindowUnmapping(SurfaceId surface) override;
     void WindowUnmapped(SurfaceId surface) override;
     void PopupMapped(SurfaceId surface, int32_t x, int32_t y, uint32_t width,

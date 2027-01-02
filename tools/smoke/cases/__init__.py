@@ -28,6 +28,7 @@ from smoke.cases.code_editor import CodeEditor
 from smoke.cases.code_lsp import CodeLsp
 from smoke.cases.code_swift_ui import CodeSwiftUi
 from smoke.cases.code_windows import CodeWindows
+from smoke.cases.code_windows_restart import CodeWindowsRestart
 from smoke.cases.code_workspace import CodeWorkspace
 from smoke.cases.compositor import Compositor
 from smoke.cases.compositor_hostile import CompositorHostile
@@ -496,6 +497,11 @@ SWITCHES = {
         CodeWindows,
         "Open two projects in two windows of one code process, add and "
         "close a blank window, start code again and see both come back",
+    ),
+    "code-windows-restart": (
+        CodeWindowsRestart,
+        "Open two projects in two windows, end the compositor session and "
+        "start code again with the same HOME: both windows come back",
     ),
     "code-debug": (
         CodeDebug,

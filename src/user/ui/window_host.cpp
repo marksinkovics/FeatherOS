@@ -344,6 +344,11 @@ void WindowHost::SetTitle(const char* title)
     m_surface->SetTitle(title);
 }
 
+bool WindowHost::RaiseWindow(const WindowHost& other)
+{
+    return m_surface->RaiseWindow(*other.m_surface);
+}
+
 std::unique_ptr<SurfaceHost> WindowHost::OpenPopup(const PopupPlacement& placement, Size size,
                                                    PopupKind kind)
 {

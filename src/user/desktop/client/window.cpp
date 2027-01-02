@@ -159,6 +159,16 @@ bool Window::SetFullscreen(bool on)
     return Usable() && Finish(m_connection->Send(m_number, Wire::SetFullscreen{on ? 1U : 0U}));
 }
 
+bool Window::RaiseWindow(const Window& other)
+{
+    if (m_connection == nullptr || other.m_connection != m_connection ||
+        other.m_role != Wire::RoleWindow)
+    {
+        return false;
+    }
+    return Usable() && Finish(m_connection->RaiseWindow(other.m_number));
+}
+
 bool Window::SetGuarded()
 {
     if (m_connection == nullptr || m_role != Wire::RoleWindow)
