@@ -88,9 +88,23 @@ run() {
     [ -f "$raw" ] && FILES="$FILES profile-$n.raw"
 }
 
+# Everything the runs create is owned by root, and the desktop user (the Code app's build, Clean
+# Build Folder) could neither read the 0750 cache nor remove build/hello.o: leave no root-owned
+# build state behind.
+CREATED_BUILD=0
+[ -d "$PROJECT/build" ] || CREATED_BUILD=1
+release_build_state() {
+    rm -rf "$CACHE"
+    rm -f "$PROJECT/build/hello" "$PROJECT/build/hello.o"
+    [ "$CREATED_BUILD" = 1 ] && rmdir "$PROJECT/build" 2>/dev/null
+    return 0
+}
+trap release_build_state EXIT
 rm -rf "$CACHE"
 run 1 cold
 run 2 warm
+release_build_state
+echo "profile: module cache and build outputs removed (the next build by the desktop user is cold)"
 
 cpp_compare() {
     dir=$WORK/hello-cpp

@@ -1,0 +1,15 @@
+#!/bin/sh
+# usage: cachecheck   (after `sudo /opt/work/profile`)
+# The profile runs as root: it must leave no root-owned module cache or build output that the
+# desktop user's build and Clean Build Folder could not use or remove.
+status=0
+if ls -a /opt/work | grep -q '^\.swift-module-cache$'; then
+    echo "cachecheck: FAIL the module cache is left behind"
+    status=1
+fi
+if [ -e /opt/work/hello-ui-swift/build/hello.o ]; then
+    echo "cachecheck: FAIL build/hello.o is left behind"
+    status=1
+fi
+[ "$status" = 0 ] && echo "cachecheck: ok"
+exit $status

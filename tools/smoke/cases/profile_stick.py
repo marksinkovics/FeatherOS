@@ -22,11 +22,13 @@ class UsbStickProfile(UsbStickDevPerf):
         if os.environ.get("PERF_STICK_IMAGE"):
             WriteWorkScript(self.image, "profile")
             WriteWorkScript(self.image, "hello-ui-swift")
+            WriteWorkScript(self.image, "cachecheck")
 
     def Script(self, session):
         lines = [
             "sleep 2",
             os.environ.get("PROFILE_COMMAND", "sudo /opt/work/profile"),
+            "/opt/work/cachecheck",
             "ls -l /opt/work",
             "cat /opt/work/profile-report-2.txt",
             f"echo {DEV_DONE}",
@@ -60,4 +62,6 @@ class UsbStickProfile(UsbStickDevPerf):
             return f"the report lacks the counters{result.limit_note}"
         if "copied to the log partition" not in output:
             return "the files were not copied to the log partition"
+        if "cachecheck: ok" not in output:
+            return "the profile left a root-owned module cache or build output"
         return None
