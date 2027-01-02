@@ -95,6 +95,8 @@ public:
     size_t CaretLine() const;
     size_t CaretColumn() const;
     void GoToLine(size_t line);
+    size_t WordOffset() const;
+    Point CaretRootPoint() const;
 
     // The matches the find bar highlights, sorted; they are the caller's to keep current.
     void SetMatches(std::vector<Editor::Match> matches);
@@ -217,6 +219,7 @@ private:
     std::function<void(const std::string&)> m_on_word_hover;
     std::function<bool(const std::string&)> m_on_word_click;
     size_t m_hover_word = SIZE_MAX;
+    size_t m_word_offset = SIZE_MAX;
     std::function<void()> m_on_changed;
     std::function<void()> m_on_caret;
 };

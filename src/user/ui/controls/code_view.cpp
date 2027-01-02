@@ -496,6 +496,19 @@ int32_t CodeView::ColumnX(size_t line, size_t byte) const
     return Saturate(int64_t{TextLeft()} + static_cast<int64_t>(column) * CellWidth());
 }
 
+size_t CodeView::WordOffset() const
+{
+    return m_word_offset;
+}
+
+Point CodeView::CaretRootPoint() const
+{
+    const Point origin = RootOrigin();
+    const Rectangle caret = CaretRectangle();
+    return {Saturate(int64_t{origin.x} + caret.x),
+            Saturate(int64_t{origin.y} + caret.y + caret.height)};
+}
+
 Rectangle CodeView::CaretRectangle() const
 {
     const size_t line = CaretLine();
@@ -737,6 +750,7 @@ bool CodeView::OnPointer(const PointerEvent& event)
         {
             size_t start = 0;
             const std::string word = WordAtPoint(event.position, &start);
+            m_word_offset = start;
             if (!word.empty() && m_on_word_click(word))
             {
                 return true;
@@ -798,6 +812,7 @@ bool CodeView::OnPointer(const PointerEvent& event)
                 if (start != m_hover_word)
                 {
                     m_hover_word = start;
+                    m_word_offset = start;
                     m_on_word_hover(word);
                     m_window.RestartTooltip();
                 }

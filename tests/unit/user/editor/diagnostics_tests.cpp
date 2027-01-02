@@ -192,7 +192,8 @@ TEST_CASE("builder: backend detection order", "[editor][builder]")
                                    "-DCMAKE_BUILD_TYPE=Debug",
                                    "-DCMAKE_C_FLAGS_DEBUG=-O0 -g -fno-omit-frame-pointer",
                                    "-DCMAKE_CXX_FLAGS_DEBUG=-O0 -g "
-                                   "-fno-omit-frame-pointer"});
+                                   "-fno-omit-frame-pointer",
+                                   "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"});
     CHECK(p.argv == std::vector<std::string>{"ninja", "-C", "/p/build"});
     CHECK(p.directory == "/p/build");
     CHECK(p.clean_path == "/p/build");

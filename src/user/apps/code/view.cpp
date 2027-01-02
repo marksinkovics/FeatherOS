@@ -5,6 +5,7 @@
 #include "user/desktop/session/session_client.h"
 #include "user/editor/build_timing.h"
 #include "user/editor/project_root.h"
+#include "user/lsp/diagnostic_map.h"
 #include "user/ui/controls/divider.h"
 #include "user/ui/directory_lister.h"
 #include "user/ui/event.h"
@@ -35,6 +36,7 @@ constexpr int32_t DebugPanelHeight = 240;
 constexpr uint16_t KeyF9 = 67;
 constexpr uint16_t KeyF10 = 68;
 constexpr uint16_t KeyF11 = 69;
+constexpr uint16_t KeyF12 = 88;
 constexpr int32_t StatusHeight = 30;
 constexpr uint64_t TreeRefreshMs = 1500;
 constexpr int32_t FindCardWidth = 430;
@@ -64,6 +66,9 @@ constexpr uint16_t KeyF2 = 60;
 constexpr uint16_t KeyF5 = 63;
 constexpr uint64_t CheckTimeoutMs = 600000;
 constexpr uint64_t LspDebounceMs = 300;
+constexpr size_t MaxCompletions = 40;
+constexpr size_t CompletionDetailBytes = 40;
+constexpr size_t HoverTipBytes = 600;
 constexpr uint64_t GitTimeoutMs = 120000;
 constexpr size_t SearchSliceBytes = 128 * 1024;
 
@@ -108,6 +113,17 @@ bool ReadAll(const std::string& path, std::string* text)
     }
     close(file);
     return got >= 0;
+}
+
+bool WriteAll(const std::string& path, const std::string& text)
+{
+    FILE* file = fopen(path.c_str(), "w");
+    if (file == nullptr)
+    {
+        return false;
+    }
+    const bool ok = fwrite(text.data(), 1, text.size(), file) == text.size();
+    return fclose(file) == 0 && ok;
 }
 
 Editor::SystemSample SampleSystem()
@@ -229,14 +245,15 @@ std::string DefaultSessionFile()
 View::View(UI::Window& window, std::function<void()> finish,
            std::function<void(const std::string&)> set_title)
     : m_window(window), m_finish(std::move(finish)), m_set_title(std::move(set_title)),
-      m_tree(ListFolder), m_builds(PathExists, ReadAll, IsNewer), m_lsp(ReadAll, PathExists),
-      m_search(ListEntries, ReadAll), m_git_command(Editor::GitStatusCommand())
+      m_tree(ListFolder), m_builds(PathExists, ReadAll, IsNewer),
+      m_lsp(ReadAll, PathExists, WriteAll), m_search(ListEntries, ReadAll),
+      m_git_command(Editor::GitStatusCommand())
 {
     m_builds.SetSampler(SampleSystem);
     m_builds.SetReporter([this](const Editor::BuildReport& report) { LogBuild(m_folder, report); });
     m_lsp.SetDiagnosticsHandler(
-        [this](const std::string& path, std::vector<Editor::Diagnostic> found)
-        { OnLspDiagnostics(path, std::move(found)); });
+        [this](const std::string& path, const std::vector<Lsp::Diagnostic>& found)
+        { OnLspDiagnostics(path, found); });
     m_check_planner = [this](const Tab& tab)
     { return Editor::PlanCheck(tab.language, tab.path, m_folder, ReadAll, PathExists); };
     Build();
@@ -745,6 +762,8 @@ void View::Build()
         m_window.AddShortcut(KeyR, command, [this] { StartBuild(true); });
         m_window.AddShortcut(KeyPeriod, command, [this] { StopBuild(); });
     }
+    m_window.AddShortcut(KeyF12, 0, [this] { FindDefinition(m_code->Caret()); });
+    m_window.AddShortcut(UI::KeySpace, Mod(UI::Modifier::Control), [this] { Complete(); });
     m_window.AddShortcut(KeyF5, 0, [this] { StartDebug(); });
     m_window.AddShortcut(KeyF5, Mod(UI::Modifier::Shift), [this] { DebugStop(); });
     m_window.AddShortcut(KeyF10, 0, [this] { DebugStepOver(); });
@@ -793,6 +812,9 @@ void View::BuildMenus()
     edit->AddSeparator();
     edit->AddItem("Toggle Comment", [this, control] { Send(KeySlash, control); }).shortcut =
         "Super+/";
+    edit->AddSeparator();
+    edit->AddItem("Complete", [this] { Complete(); }).shortcut = "Ctrl+Space";
+    edit->AddItem("Go to Definition", [this] { FindDefinition(m_code->Caret()); }).shortcut = "F12";
     UI::MenuModel* find = m_menus.AddMenu("Find");
     find->AddItem("Find...", [this] { ShowFind(); }).shortcut = "Super+F";
     find->AddItem("Find Next", [this] { FindStep(true); }).shortcut = "Super+G";
@@ -990,8 +1012,7 @@ void View::SetFolder(const std::string& given)
 void View::ActivateRoot(const std::string& path)
 {
     m_folder = path;
-    m_lsp.SetFolder(path, NowMs());
-    m_lsp_found.clear();
+    LspRestart(path);
     m_builds.SetFolder(path);
     {
         std::string text;
@@ -1226,10 +1247,13 @@ void View::AfterSave()
     if (saved != nullptr && !saved->path.empty())
     {
         LspOpen(*saved);
-        m_lsp.Change(saved->path, saved->text.Text());
-        m_lsp.Save(saved->path);
+        if (LspServes(*saved))
+        {
+            m_lsp.Change(saved->path, saved->text.Text());
+            m_lsp.Save(saved->path);
+        }
     }
-    if (m_check_on_save && (saved == nullptr || !m_lsp.Covers(saved->path)))
+    if (m_check_on_save && (saved == nullptr || !LspCovers(saved->path)))
     {
         StartCheck();
     }
@@ -1407,7 +1431,7 @@ void View::CloseTab(size_t index)
 void View::Edited()
 {
     const Tab* tab = Active();
-    if (tab != nullptr && m_lsp.Serves(tab->language) && !tab->path.empty())
+    if (tab != nullptr && LspServes(*tab))
     {
         m_lsp_pending = tab->path;
         m_lsp_edit_ms = NowMs();
@@ -2587,7 +2611,7 @@ void View::PollBackground()
         ShowSearchStatus();
     }
     if (m_background_timer != 0 && !m_check.Running() && !m_git.Running() && !m_search.Active() &&
-        !m_lsp.Busy() && !m_debug_running)
+        !LspBusy() && !m_debug_running)
     {
         m_window.CancelTimer(m_background_timer);
         m_background_timer = 0;
@@ -2667,12 +2691,57 @@ void View::ShowCheckDiagnostics(const std::string& label)
     }
 }
 
+bool View::LspServes(const Tab& tab) const
+{
+    return !tab.path.empty() && !m_folder.empty() &&
+           (tab.language == Editor::Language::C || tab.language == Editor::Language::Cpp) &&
+           m_lsp.Available();
+}
+
+bool View::LspCovers(const std::string& path) const
+{
+    const Tab* tab = Active();
+    return tab != nullptr && tab->path == path && LspServes(*tab) &&
+           m_lsp.State() == Lsp::ServiceState::Ready;
+}
+
+bool View::LspBusy() const
+{
+    const Lsp::ServiceState state = m_lsp.State();
+    return state == Lsp::ServiceState::Starting || state == Lsp::ServiceState::Ready ||
+           state == Lsp::ServiceState::Restarting;
+}
+
 void View::LspOpen(const Tab& tab)
 {
-    if (!tab.path.empty() && m_lsp.Serves(tab.language))
+    if (!LspServes(tab))
     {
-        m_lsp.Open(tab.path, tab.language, tab.text.Text(), NowMs());
-        StartBackgroundTimer();
+        return;
+    }
+    if (!m_lsp_started)
+    {
+        m_lsp_started = true;
+        m_lsp.Start(m_folder, NowMs());
+    }
+    m_lsp.Open(tab.path, tab.language == Editor::Language::C ? "c" : "cpp", tab.text.Text());
+    StartBackgroundTimer();
+}
+
+void View::LspRestart(const std::string& folder)
+{
+    if (m_lsp_started)
+    {
+        m_lsp.Stop(NowMs());
+        m_lsp_started = false;
+    }
+    m_lsp_found.clear();
+    const std::string prefix = folder + "/";
+    for (const std::unique_ptr<Tab>& tab : m_tabs)
+    {
+        if (tab->path.compare(0, prefix.size(), prefix) == 0)
+        {
+            LspOpen(*tab);
+        }
     }
 }
 
@@ -2701,9 +2770,10 @@ void View::LspTick(uint64_t now)
     }
 }
 
-void View::OnLspDiagnostics(const std::string& path, std::vector<Editor::Diagnostic> found)
+void View::OnLspDiagnostics(const std::string& path, const std::vector<Lsp::Diagnostic>& found)
 {
-    m_lsp_found[path] = std::move(found);
+    std::vector<Editor::Diagnostic> mapped = Lsp::ToEditorDiagnostics(path, found);
+    m_lsp_found[path] = std::move(mapped);
     m_check_diagnostics.clear();
     for (const auto& entry : m_lsp_found)
     {
@@ -2711,6 +2781,131 @@ void View::OnLspDiagnostics(const std::string& path, std::vector<Editor::Diagnos
                                    entry.second.end());
     }
     ShowCheckDiagnostics("Checked " + BaseName(path) + " (clangd)");
+}
+
+bool View::LspPosition(size_t offset, int* line, int* column) const
+{
+    const Tab* tab = Active();
+    if (tab == nullptr || !LspServes(*tab) || m_lsp.State() != Lsp::ServiceState::Ready ||
+        offset > tab->text.Size())
+    {
+        return false;
+    }
+    const size_t row = tab->text.LineOf(offset);
+    *line = static_cast<int>(row) + 1;
+    *column = static_cast<int>(offset - tab->text.LineStart(row)) + 1;
+    return true;
+}
+
+void View::Complete()
+{
+    int line = 0;
+    int column = 0;
+    if (!LspPosition(m_code->Caret(), &line, &column))
+    {
+        return;
+    }
+    const Tab* tab = Active();
+    m_lsp.Change(tab->path, tab->text.Text());
+    m_lsp.Cancel(m_lsp_complete);
+    m_lsp_complete = m_lsp.Complete(
+        tab->path, line, column,
+        [this](Lsp::RequestStatus status, const std::vector<Lsp::CompletionItem>& items)
+        { FinishComplete(status, items); });
+}
+
+void View::FinishComplete(Lsp::RequestStatus status, const std::vector<Lsp::CompletionItem>& items)
+{
+    m_lsp_complete = 0;
+    if (status != Lsp::RequestStatus::Ok || items.empty())
+    {
+        return;
+    }
+    const Editor::Document* document = m_code->GetDocument();
+    if (document == nullptr)
+    {
+        return;
+    }
+    const Editor::Document& text = *document;
+    const size_t caret = m_code->Caret();
+    const size_t line_start = text.LineStart(text.LineOf(caret));
+    const std::string before = text.LineText(text.LineOf(caret)).substr(0, caret - line_start);
+    const size_t word = Editor::WordStart(before, before.size());
+    const size_t start = line_start + word;
+    const std::string typed = before.substr(word);
+    UI::MenuModel menu;
+    size_t shown = 0;
+    for (const Lsp::CompletionItem& item : items)
+    {
+        if (shown == MaxCompletions)
+        {
+            break;
+        }
+        const std::string insert = item.insert_text.empty() ? item.label : item.insert_text;
+        if (insert.compare(0, typed.size(), typed) != 0)
+        {
+            continue;
+        }
+        ++shown;
+        UI::MenuItem& row = menu.AddItem(item.label,
+                                         [this, start, insert]
+                                         {
+                                             m_code->SetSelection(start, m_code->Caret());
+                                             m_code->ReplaceSelection(insert);
+                                         });
+        row.shortcut = item.detail.substr(0, CompletionDetailBytes);
+    }
+    if (shown != 0)
+    {
+        m_window.OpenMenuAt(std::move(menu), m_code->CaretRootPoint());
+    }
+}
+
+void View::HoverWord(size_t offset)
+{
+    m_lsp.Cancel(m_lsp_hover);
+    m_lsp_hover = 0;
+    int line = 0;
+    int column = 0;
+    if (!LspPosition(offset, &line, &column))
+    {
+        return;
+    }
+    m_lsp_hover = m_lsp.Hover(Active()->path, line, column,
+                              [this](Lsp::RequestStatus status, const std::string& text)
+                              {
+                                  m_lsp_hover = 0;
+                                  if (status == Lsp::RequestStatus::Ok && !text.empty())
+                                  {
+                                      m_code->SetTip(text.substr(0, HoverTipBytes));
+                                      m_window.RestartTooltip();
+                                  }
+                              });
+}
+
+void View::FindDefinition(size_t offset)
+{
+    int line = 0;
+    int column = 0;
+    if (!LspPosition(offset, &line, &column))
+    {
+        return;
+    }
+    m_lsp.Cancel(m_lsp_definition);
+    m_lsp_definition =
+        m_lsp.Definition(Active()->path, line, column,
+                         [this](Lsp::RequestStatus status, const std::vector<Lsp::Location>& found)
+                         { ShowDefinition(status, found); });
+}
+
+void View::ShowDefinition(Lsp::RequestStatus status, const std::vector<Lsp::Location>& found)
+{
+    m_lsp_definition = 0;
+    if (status == Lsp::RequestStatus::Ok && !found.empty())
+    {
+        JumpToLocation(found.front().path, static_cast<size_t>(found.front().line),
+                       static_cast<size_t>(found.front().column));
+    }
 }
 
 bool View::CheckActive() const
@@ -2955,6 +3150,10 @@ void View::ShowValueTip(const std::string& word)
         }
     }
     m_code->SetTip(tip);
+    if (tip.empty() && !word.empty())
+    {
+        HoverWord(m_code->WordOffset());
+    }
 }
 
 bool View::GoToDefinition(const std::string& word)
@@ -2963,6 +3162,13 @@ bool View::GoToDefinition(const std::string& word)
     size_t line = 0;
     if (!m_debug->Session().Definition(word, &file, &line))
     {
+        int lsp_line = 0;
+        int lsp_column = 0;
+        if (LspPosition(m_code->WordOffset(), &lsp_line, &lsp_column))
+        {
+            FindDefinition(m_code->WordOffset());
+            return true;
+        }
         return false;
     }
     const std::string path = ResolveSource(file);

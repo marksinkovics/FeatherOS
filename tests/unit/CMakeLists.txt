@@ -472,6 +472,7 @@ add_executable(featheros_unit_tests
     user/editor/lsp_tests.cpp
     user/lsp/clang_flags_tests.cpp
     user/lsp/clangd_service_tests.cpp
+    user/lsp/diagnostic_map_tests.cpp
     user/swiftdiag/swift_tokens_tests.cpp
     user/swiftdiag/swift_index_tests.cpp
     user/swiftdiag/swift_diagnostics_tests.cpp
@@ -950,6 +951,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/editor/lsp/lsp_session.cpp"
     "${FEATHEROS_ROOT}/src/user/lsp/clang_flags.cpp"
     "${FEATHEROS_ROOT}/src/user/lsp/clangd_service.cpp"
+    "${FEATHEROS_ROOT}/src/user/lsp/diagnostic_map.cpp"
     "${FEATHEROS_ROOT}/src/user/swiftdiag/swift_tokens.cpp"
     "${FEATHEROS_ROOT}/src/user/swiftdiag/swift_symbols.cpp"
     "${FEATHEROS_ROOT}/src/user/swiftdiag/swift_index.cpp"

@@ -141,6 +141,7 @@ add_library(featheros_user_support STATIC
     editor/lsp/lsp_session.cpp
     lsp/clang_flags.cpp
     lsp/clangd_service.cpp
+    lsp/diagnostic_map.cpp
     swiftdiag/swift_tokens.cpp
     swiftdiag/swift_symbols.cpp
     swiftdiag/swift_index.cpp

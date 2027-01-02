@@ -2,6 +2,8 @@
 
 #include "diagnostics.h"
 
+#include "user/lsp/clang_flags.h"
+
 #include <ctype.h>
 
 namespace FeatherOS::Editor
@@ -260,6 +262,7 @@ BuildPlan DetectBackend(const std::string& folder, const ExistsFn& exists, const
                 plan.prepare.push_back(std::string("-DCMAKE_C_FLAGS_") + suffix + flags);
                 plan.prepare.push_back(std::string("-DCMAKE_CXX_FLAGS_") + suffix + flags);
             }
+            Lsp::AddCompileDbFlag(&plan.prepare);
         }
     }
     else

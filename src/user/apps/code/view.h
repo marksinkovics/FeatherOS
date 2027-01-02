@@ -10,7 +10,7 @@
 #include "user/editor/build_session.h"
 #include "user/editor/checker.h"
 #include "user/editor/git_status.h"
-#include "user/editor/lsp/lsp_session.h"
+#include "user/lsp/clangd_service.h"
 #include "user/editor/project_search.h"
 #include "user/editor/search.h"
 #include "user/editor/workspace.h"
@@ -217,9 +217,19 @@ private:
     void StartBackgroundTimer();
     void FinishCheck();
     void ShowCheckDiagnostics(const std::string& label);
+    bool LspServes(const Tab& tab) const;
+    bool LspCovers(const std::string& path) const;
+    bool LspBusy() const;
     void LspOpen(const Tab& tab);
     void LspTick(uint64_t now);
-    void OnLspDiagnostics(const std::string& path, std::vector<Editor::Diagnostic> found);
+    void LspRestart(const std::string& folder);
+    void OnLspDiagnostics(const std::string& path, const std::vector<Lsp::Diagnostic>& found);
+    void Complete();
+    void FinishComplete(Lsp::RequestStatus status, const std::vector<Lsp::CompletionItem>& items);
+    void HoverWord(size_t offset);
+    void FindDefinition(size_t offset);
+    void ShowDefinition(Lsp::RequestStatus status, const std::vector<Lsp::Location>& found);
+    bool LspPosition(size_t offset, int* line, int* column) const;
     void FinishGit();
     void ShowSearchStatus();
     void FillBookmarks();
@@ -368,7 +378,11 @@ private:
     std::vector<UI::ActivityButton*> m_activity;
     UI::Box* m_pane_boxes[4] = {};
     Editor::BackgroundCommand m_check;
-    Editor::Lsp::LspSession m_lsp;
+    Lsp::ClangdService m_lsp;
+    bool m_lsp_started = false;
+    uint64_t m_lsp_hover = 0;
+    uint64_t m_lsp_complete = 0;
+    uint64_t m_lsp_definition = 0;
     std::map<std::string, std::vector<Editor::Diagnostic>> m_lsp_found;
     std::string m_lsp_pending;
     uint64_t m_lsp_edit_ms = 0;
